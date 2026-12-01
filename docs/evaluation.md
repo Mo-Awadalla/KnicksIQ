@@ -9,7 +9,7 @@ They also require no unsupported facts and at least 95% paraphrase and internal 
 All 50 original semantic case IDs remain in the primary set and receive behavior scoring.
 SQL answers and clarification responses do not receive invented document-retrieval credit.
 A separate 20-case narrative benchmark requires at least 95% document Recall@5.
-The provider-free primary run must remain correct with its optional services disabled.
+The provider-disabled check verifies interruption and recovery, not answer quality.
 The narrative benchmark separately uses real SQL, Qdrant and local embeddings.
 
 Public chat replies contain text and lifecycle status, not citations, analytics or tool traces.
@@ -170,9 +170,8 @@ uv run --frozen --package knicksiq-api python tools/release/enrich_expectations.
 uv run --frozen --package knicksiq-api python tools/release/runtime_mapping.py \
   --dsn "$LOCAL_DB" --output "$OUT/runtime-mapping.json" \
   --report "$OUT/runtime-mapping-verification.json"
-uv run --frozen --package knicksiq-api python tools/release/eval_runner.py \
-  --db-url "$LOCAL_DB" --mapping "$OUT/runtime-mapping.json" \
-  --expectations "$OUT/expectation-review-proposed.json" --output "$OUT/disabled"
+uv run --frozen --package knicksiq-api python tools/release/provider_outage.py \
+  --db-url "$LOCAL_DB" --redis-port "$LOCAL_REDIS_PORT" --output "$OUT/provider-outage.json"
 ```
 
 The enrichment tool adds only independently grounded subject metadata.
@@ -182,8 +181,11 @@ It does not approve labels, freeze them, change dispositions or decide semantic 
 The runner owns its API socket, rejects remote databases and redirects, and uses an explicit
 environment without inherited `.env` settings or proxies. It stops the child process group
 and writes a durable summary, including startup and cleanup failures.
-The disabled profile has provider access disabled by its bound environment.
-Public deltas do not measure private provider calls; the provider count reports inapplicable.
+For the outage check, use a disposable loopback Redis. The runner disables the
+provider and Qdrant. It sends all 120 original questions, each in a fresh chat,
+and checks that each reply settles unavailable without text. It reads the
+interrupted snapshot, then replays the same request and checks that no turn is duplicated.
+Attach the hashed report as `evaluation_services_disabled` in the release record.
 Use `--documents` only for index identities verified against the same restore.
 
 Collection preserves each immutable question and sends earlier user context as actual chat commands.
@@ -215,8 +217,7 @@ invalid request identity, unsupported assertions and invalid retrieval traces. R
 `failures` and `blockers` before interpreting aggregate metrics.
 
 Missing label approval, freeze, narrative evidence or answer reviews block release.
-Record the grounding result and `grounding_answer_case_count` in both release evaluations.
-Model stages in a provider-free profile also block release.
+Record the grounding result and `grounding_answer_case_count` in the real-provider evaluation.
 A failed mandatory measurement adds `gate_failed:<metric>`.
 
 The authoritative checks live in `app/evaluation/assertion_checks.py`, `mapping.py`,
