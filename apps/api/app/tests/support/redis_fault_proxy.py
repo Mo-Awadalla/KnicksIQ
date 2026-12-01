@@ -47,6 +47,7 @@ class RedisFaultProxy:
         self.released = asyncio.Event()
         self.released.set()
         self.connections: set[asyncio.Task] = set()
+        self.budget_delay = 0.0
 
     async def start(self) -> None:
         self.server = await asyncio.start_server(self.handle, "127.0.0.1", 0)
@@ -96,6 +97,15 @@ class RedisFaultProxy:
                 if session and self.block_reads and self.fired.is_set():
                     self.reads_held.set()
                     await self.released.wait()
+                if (
+                    self.budget_delay
+                    and name == b"EVAL"
+                    and any(
+                        isinstance(value, bytes) and value.startswith(b"ai-budget:")
+                        for value in command[3:5]
+                    )
+                ):
+                    await asyncio.sleep(self.budget_delay)
                 upstream_writer.write(raw)
                 await upstream_writer.drain()
                 _, response = await read_resp(upstream_reader)

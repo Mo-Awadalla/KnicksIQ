@@ -108,6 +108,9 @@ async def reserve_ai_budget(estimated_cost_usd: float = 0.01) -> bool:
     settings = get_settings()
     if settings.test_mode:
         return True
-    from app.services.analyst_budget import BudgetReservation
+    from app.services.analyst_budget import BudgetReservation, BudgetStoreUnavailable
 
-    return await BudgetReservation.reserve(estimated_cost_usd) is not None
+    try:
+        return await BudgetReservation.reserve(estimated_cost_usd) is not None
+    except BudgetStoreUnavailable:
+        return False
