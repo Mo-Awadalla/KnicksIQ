@@ -11,7 +11,13 @@ import uuid
 from datetime import UTC, datetime
 
 from app.core.config import get_settings
-from app.services.runtime_store import _redis
+from app.core.logging import get_logger
+from redis.asyncio import Redis
+from redis.asyncio.retry import Retry
+from redis.backoff import NoBackoff
+from redis.exceptions import RedisError
+
+logger = get_logger("knicksiq.budget")
 
 _RESERVE = """
 local total = redis.call('GET', KEYS[1])
@@ -32,6 +38,22 @@ return 1
 """
 
 
+class BudgetStoreUnavailable(Exception):
+    """The application could not confirm a reservation."""
+
+
+async def _redis() -> Redis | None:
+    url = get_settings().redis_url
+    if not url:
+        return None
+    return Redis.from_url(
+        url,
+        socket_connect_timeout=1.0,
+        socket_timeout=1.0,
+        retry=Retry(NoBackoff(), 0),
+    )
+
+
 class BudgetReservation:
     def __init__(self, key: str, identity: str, amount: float):
         self.key, self.identity, self.amount = key, identity, amount
@@ -44,7 +66,7 @@ class BudgetReservation:
         identity = uuid.uuid4().hex
         redis = await _redis()
         if redis is None:
-            return None
+            raise BudgetStoreUnavailable
         try:
             accepted = await redis.eval(
                 _RESERVE,
@@ -56,8 +78,9 @@ class BudgetReservation:
                 get_settings().openrouter_monthly_cutoff_usd,
             )
             return cls(key, identity, amount) if accepted else None
-        except Exception:
-            return None
+        except RedisError as exc:
+            logger.warning("budget.reservation_failed", error_type=type(exc).__name__)
+            raise BudgetStoreUnavailable from exc
         finally:
             await redis.aclose()
 
@@ -72,7 +95,7 @@ class BudgetReservation:
             await redis.eval(
                 _SETTLE, 2, self.key, self.key + ":reservations", self.identity, reported_cost
             )
-        except Exception:
-            pass
+        except RedisError as exc:
+            logger.warning("budget.settlement_failed", error_type=type(exc).__name__)
         finally:
             await redis.aclose()

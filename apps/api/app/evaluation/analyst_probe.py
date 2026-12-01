@@ -11,7 +11,7 @@ import httpx
 
 from app.conversation.provider import Completion, ProviderConfig, request_body, stream_completion
 from app.core.config import get_settings
-from app.services.analyst_budget import BudgetReservation
+from app.services.analyst_budget import BudgetReservation, BudgetStoreUnavailable
 
 
 class ProbeResult(TypedDict):
@@ -42,7 +42,11 @@ async def probe() -> ProbeReport:
     ):
         result["error"] = "provider_unavailable"
         return report
-    reservation = await BudgetReservation.reserve(settings.analyst_call_reservation_usd)
+    try:
+        reservation = await BudgetReservation.reserve(settings.analyst_call_reservation_usd)
+    except BudgetStoreUnavailable:
+        result["error"] = "budget_unavailable"
+        return report
     if reservation is None:
         result["error"] = "budget_unavailable"
         return report

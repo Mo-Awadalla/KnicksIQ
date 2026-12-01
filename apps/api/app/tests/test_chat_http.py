@@ -367,12 +367,8 @@ async def test_budget_cutoff_prevents_provider_call(tmp_path):
         async with httpx.AsyncClient(
             base_url=runtime.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
         ) as client:
-            response = await client.post("/chat/turns", headers=token(), json=message())
-            assert (
-                response.status_code >= 400
-                or "recovery" in response.text
-                or "interrupted" in response.text
-            )
+            reply = settled(await turn(client, token(), message()))["exchanges"][0]["reply"]
+            assert (reply["status"], reply.get("reason")) == ("interrupted", "budget")
             assert len((await state(runtime))["requests"]) == 0
     finally:
         await runtime.stop()

@@ -23,7 +23,7 @@ from app.conversation.publication import Publication
 from app.conversation.store import Attempt, ConversationStore, Fenced, StoreUnavailable
 from app.core.config import Settings
 from app.core.logging import get_logger
-from app.services.analyst_budget import BudgetReservation
+from app.services.analyst_budget import BudgetReservation, BudgetStoreUnavailable
 
 MAX_REPLY_CHARS = 4_000
 OUTPUT_TOKENS_PER_CALL = 600
@@ -100,7 +100,7 @@ class Turn:
             current = asyncio.current_task()
             if current is not None:
                 current.uncancel()
-        except (ProviderError, StoreUnavailable):
+        except (ProviderError, StoreUnavailable, BudgetStoreUnavailable):
             reason = "unavailable"
         except Exception as exc:
             logger.error("conversation.turn_failed", error_type=type(exc).__name__)

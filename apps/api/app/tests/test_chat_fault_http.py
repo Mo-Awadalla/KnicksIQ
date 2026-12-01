@@ -2,6 +2,7 @@ import asyncio
 import uuid
 
 import httpx
+import pytest
 from app.tests.support.chat_client import (
     current,
     events,
@@ -19,6 +20,21 @@ from app.tests.support.chat_client import (
 )
 
 __all__ = ["runtime"]
+
+
+@pytest.mark.parametrize(
+    ("delay", "status", "reason"),
+    [(0.4, "complete", None), (1.5, "interrupted", "unavailable")],
+)
+async def test_budget_redis_latency_is_distinct_from_cutoff(runtime, delay, status, reason):
+    runtime.proxy.budget_delay = delay
+    await plan(runtime, [text_call("I'd give the bench more run.")])
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, timeout=15, headers={"X-Forwarded-Proto": "https"}
+    ) as client:
+        reply = settled(await turn(client, token(), message()))["exchanges"][0]["reply"]
+    assert (reply["status"], reply.get("reason")) == (status, reason)
+    assert len((await state(runtime))["requests"]) == (1 if status == "complete" else 0)
 
 
 async def test_lost_terminal_ack_requires_recovery_then_replays(runtime):
