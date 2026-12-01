@@ -93,8 +93,8 @@ def scenario_calculation_evidence_required(directory: Path) -> list[str]:
         problems,
     )
     expect(
-        metric(report, "citation_receipt_correctness")["status"] == "inapplicable",
-        "no citation value is published without content",
+        "answer-001" in metric(report, "internal_evidence_grounding")["failing_cases"],
+        "no grounding credit is given without content",
         problems,
     )
     return problems
@@ -172,8 +172,8 @@ def scenario_per_claim_support_required(directory: Path) -> list[str]:
     codes = failures(report, "answer-003")
     expect("claim_without_receipt" in codes, "the unsupported claim is explicit", problems)
     expect(
-        metric(report, "citation_receipt_correctness")["numerator"] < 58,
-        "case-wide overlap does not pass the citation metric",
+        "answer-003" in metric(report, "internal_evidence_grounding")["failing_cases"],
+        "case-wide overlap does not earn grounding credit",
         problems,
     )
     return problems
@@ -413,8 +413,8 @@ def scenario_source_content_verified(directory: Path) -> list[str]:
             problems,
         )
         expect(
-            metric(report, "citation_receipt_correctness")["status"] == "inapplicable",
-            "claimed digests never publish a citation value",
+            "answer-001" in metric(report, "internal_evidence_grounding")["failing_cases"],
+            "claimed digests do not earn grounding credit",
             problems,
         )
     return problems

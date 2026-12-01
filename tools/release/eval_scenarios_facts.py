@@ -29,8 +29,14 @@ from eval_scenario_support import RELEASE, canonical, expect, failures, metric
 def scenario_clean(directory: Path) -> list[str]:
     problems: list[str] = []
     questions_path, expectations_path = write_dataset(directory)
-    mapping = dump(directory / "runtime-mapping.json", synthetic_mapping())
+    payload = synthetic_mapping()
+    for key, source in payload["rows"].items():
+        if key.startswith("game:"):
+            source["source_row"] = {"game": source["game_id"]}
+    mapping = dump(directory / "runtime-mapping.json", payload)
     observations = baseline_observations(synthetic_questions())
+    for row in observations:
+        row.pop("calculation_audit", None)
     reviews = dump(
         directory / "review-decisions.json",
         review_payload(
@@ -68,8 +74,9 @@ def scenario_clean(directory: Path) -> list[str]:
         problems,
     )
     expect(
-        metric(report, "citation_receipt_correctness")["status"] == "inapplicable",
-        "public citations are explicitly inapplicable pending owner-approved rubric migration",
+        metric(report, "internal_evidence_grounding")["value"] == 1.0
+        and metric(report, "internal_evidence_grounding")["denominator"] == 58,
+        "all 58 answer cases must earn grounding through bound reviews and mapped evidence",
         problems,
     )
     expect(
@@ -88,6 +95,35 @@ def scenario_clean(directory: Path) -> list[str]:
         "owner approval blocker must be explicit",
         problems,
     )
+    payload["rows"]["game:0022500001"].pop("source_row")
+    dump(mapping, payload)
+    dump(
+        reviews,
+        review_payload(
+            observations,
+            questions_path=questions_path,
+            expectations_path=expectations_path,
+            mapping_path=mapping,
+        ),
+    )
+    result, incomplete = run_score(
+        directory,
+        questions=questions_path,
+        expectations=expectations_path,
+        mapping=mapping,
+        observations=observations,
+        reviews=reviews,
+    )
+    expect(result.returncode == 0, f"cli failed: {result.stderr[-800:]}", problems)
+    if incomplete is not None:
+        grounding = metric(incomplete, "internal_evidence_grounding")
+        expect(
+            grounding["status"] == "blocked"
+            and grounding["denominator"] == 58
+            and "answer-001" in grounding["failing_cases"],
+            "a matching review and row identity cannot replace missing checked source content",
+            problems,
+        )
     return problems
 
 

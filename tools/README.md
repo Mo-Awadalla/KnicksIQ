@@ -14,9 +14,8 @@ Run commands from the repository root through `uv run --package knicksiq-api`.
 - `python tools/release/runtime_mapping.py --help` describes the private canonical SQL mapping used by unchanged arithmetic checks. Narrative collection still calls `AnalystTools` directly.
 
 Public replies never carry citations, analytics, tool traces or provider metadata.
-`citation_receipt_correctness` retains its original answer-case denominator and reports
-`inapplicable: public citations retired; owner-approved rubric migration pending`.
-It has no passing value. Release remains blocked pending that approval.
+`internal_evidence_grounding` measures reviewed support from checked source rows
+over the original 58 answer cases. Missing reviews or source content block it.
 Numeric values, question IDs, semantic membership and other release thresholds are unchanged.
 
 The evaluation-only proof wrapper forwards SSE chunks immediately and appends a final

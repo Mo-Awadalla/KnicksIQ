@@ -5,7 +5,7 @@ Typed expectations describe proposed facts, entities, citations, clarification a
 Release approval requires reviews bound to the exact recorded responses.
 
 Release gates require 100% disposition, numeric, entity, scope and abstention correctness.
-They also require no unsupported facts and at least 95% paraphrase and citation correctness.
+They also require no unsupported facts and at least 95% paraphrase and internal evidence grounding.
 All 50 original semantic case IDs remain in the primary set and receive behavior scoring.
 SQL answers and clarification responses do not receive invented document-retrieval credit.
 A separate 20-case narrative benchmark requires at least 95% document Recall@5.
@@ -13,8 +13,8 @@ The provider-free primary run must remain correct with its optional services dis
 The narrative benchmark separately uses real SQL, Qdrant and local embeddings.
 
 Public chat replies contain text and lifecycle status, not citations, analytics or tool traces.
-The citation gate reports `inapplicable: public citations retired; owner-approved rubric migration pending`.
-It retains its 58-case denominator and no passing value. Release stays blocked pending approval.
+The grounding gate keeps the 58 answer cases and the 95% threshold.
+It does not require adding citations back to chat.
 The latency ceiling and error threshold remain unchanged.
 
 ## What is and is not approved
@@ -49,9 +49,12 @@ paraphrase, scope and additional assertions. Missing reviews block those measure
 The public reply does not claim a structured outcome. The reviewer records answer, clarification
 or refusal independently. Missing or interrupted replies never become correct abstentions.
 
-Legacy typed-claim arithmetic and mapping checks remain offline factual diagnostics.
-They do not establish that a chat reply exposed or used public receipts.
-`citation_receipt_correctness` is explicitly inapplicable, not passing private-fact evidence.
+Reviewers link each factual assertion in the exact reply to a canonical fact and
+record why the evidence supports it. A case earns grounding credit only when
+that review covers every expected fact, finds no unsupported assertion, and
+the checked source rows exist in the bound release mapping. Unverified sources
+or reviews block the measurement. Private calculation diagnostics cannot
+provide review credit, and any invalid private proof disqualifies the case.
 
 ## Freeze and approval artifacts
 
@@ -134,7 +137,7 @@ Every original case is scored, and every metric states its own denominator and s
 | `correct_abstention` | 62 (clarify 53 + refuse 9) |
 | `clarification_accuracy` | 53 |
 | `refusal_accuracy` | 9 |
-| `canonical_numeric_correctness`, `canonical_entity_correctness`, `scope_window_denominator_correctness`, `unsupported_additional_fact_rate`, `citation_receipt_correctness`, `paraphrase_quality`, `answer_quality` | 58 answer cases |
+| `canonical_numeric_correctness`, `canonical_entity_correctness`, `scope_window_denominator_correctness`, `unsupported_additional_fact_rate`, `internal_evidence_grounding`, `paraphrase_quality`, `answer_quality` | 58 answer cases |
 | `legacy_semantic_behavior_accuracy` | 50 original semantic cases |
 | `narrative_recall_at_5`, `narrative_recall_at_20` | 20 independently labelled narrative cases |
 
@@ -212,7 +215,7 @@ invalid request identity, unsupported assertions and invalid retrieval traces. R
 `failures` and `blockers` before interpreting aggregate metrics.
 
 Missing label approval, freeze, narrative evidence or answer reviews block release.
-The retired public-citation gate remains inapplicable and blocks release pending rubric approval.
+Record the grounding result and `grounding_answer_case_count` in both release evaluations.
 Model stages in a provider-free profile also block release.
 A failed mandatory measurement adds `gate_failed:<metric>`.
 

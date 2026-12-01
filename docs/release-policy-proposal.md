@@ -17,11 +17,10 @@ production ledger initialization, deployment or data mutation.
 
 Keep all other required checks, quality thresholds, the 120-case denominator,
 content-bound approvals and final record-hash authorization. Numeric gold values
-and all original semantic case IDs remain fixed. The public-citation gate reports
-`inapplicable: public citations retired; owner-approved rubric migration pending`.
-It does not pass as private factual evidence. The validator remains blocked pending
-an owner-approved rubric migration. The historical `analyst_p95_ms` and
-`archive_p95_ms` warm-load metric names remain, measuring chat turns and readiness.
+and all original semantic case IDs remain fixed. The internal evidence grounding
+gate replaces public citation scoring without changing its 58 answer cases or
+95% threshold. The historical `analyst_p95_ms` and `archive_p95_ms` warm-load
+metric names remain, measuring chat turns and readiness.
 
 ## Authorization sequence
 

@@ -15,7 +15,7 @@ from app.evaluation.reviews import DecisionRecord
 from app.evaluation.scoring_cases import CaseScore
 
 PARAPHRASE_THRESHOLD = 0.95
-CITATION_THRESHOLD = 0.95
+GROUNDING_THRESHOLD = 0.95
 SEMANTIC_THRESHOLD = 0.95
 EXACT_THRESHOLD = 1.0
 
@@ -139,7 +139,7 @@ def _blockers(scores: list[CaseScore], attribute: str) -> list[str]:
 
 
 def answer_metrics(answer_scores: list[CaseScore]) -> list[Metric]:
-    """Numeric, entity, scope, addition and citation correctness over answer cases."""
+    """Measure correctness and checked evidence over the answer cases."""
     entity_blockers = _blockers(answer_scores, "entity_blockers")
     assertion_blockers = _blockers(answer_scores, "assertion_blockers")
 
@@ -177,13 +177,10 @@ def answer_metrics(answer_scores: list[CaseScore]) -> list[Metric]:
         measured("canonical_entity_correctness", "entities", entity_blockers),
         measured("scope_window_denominator_correctness", "scope"),
         additions,
-        Metric(
-            "citation_receipt_correctness",
-            "inapplicable",
-            len(answer_scores),
-            blockers=[
-                "inapplicable: public citations retired; owner-approved rubric migration pending"
-            ],
+        measured(
+            "internal_evidence_grounding",
+            "grounded",
+            _blockers(answer_scores, "grounding_blockers"),
         ),
     ]
 
@@ -270,7 +267,7 @@ GATE_THRESHOLDS = {
     "canonical_entity_correctness": EXACT_THRESHOLD,
     "scope_window_denominator_correctness": EXACT_THRESHOLD,
     "unsupported_additional_fact_rate": EXACT_THRESHOLD,
-    "citation_receipt_correctness": CITATION_THRESHOLD,
+    "internal_evidence_grounding": GROUNDING_THRESHOLD,
     "legacy_semantic_behavior_accuracy": EXACT_THRESHOLD,
     "narrative_recall_at_5": SEMANTIC_THRESHOLD,
     "paraphrase_quality": PARAPHRASE_THRESHOLD,

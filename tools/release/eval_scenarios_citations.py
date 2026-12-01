@@ -165,8 +165,8 @@ def scenario_calculation_receipts(directory: Path) -> list[str]:
             problems,
         )
         expect(
-            metric(report, "citation_receipt_correctness")["status"] == "inapplicable",
-            "unresolved sources never publish a citation value",
+            "answer-005" in metric(report, "internal_evidence_grounding")["failing_cases"],
+            "unresolved sources earn no grounding credit",
             problems,
         )
     return problems

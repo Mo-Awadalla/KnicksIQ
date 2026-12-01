@@ -88,6 +88,7 @@ class CaseScore:
     citation_blockers: list[str] = field(default_factory=list)
     entity_blockers: list[str] = field(default_factory=list)
     assertion_blockers: list[str] = field(default_factory=list)
+    grounding_blockers: list[str] = field(default_factory=list)
 
     @property
     def status(self) -> str:
@@ -110,9 +111,7 @@ class CaseScore:
             "checks": self.checks,
             "failures": [failure.__dict__ for failure in self.failures],
             "citations": self.citations,
-            "citation_status": (
-                "inapplicable: public citations retired; owner-approved rubric migration pending"
-            ),
+            "grounding_blockers": self.grounding_blockers,
             "citation_blockers": self.citation_blockers,
             "entity_blockers": self.entity_blockers,
             "assertion_blockers": self.assertion_blockers,
