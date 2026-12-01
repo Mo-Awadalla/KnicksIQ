@@ -1,6 +1,8 @@
+import hashlib
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from app.services.release_evidence import validate_record
@@ -42,6 +44,46 @@ def test_boolean_status_does_not_replace_hashed_evidence(tmp_path):
     assert "backend: evidence content hash mismatch or missing file" in validate_record(
         record, tmp_path
     )
+
+
+@pytest.mark.parametrize("recovered", [True, False])
+def test_disabled_provider_gate_requires_interruption_and_recovery(tmp_path, recovered):
+    from app.evaluation import labels
+
+    questions = Path(labels.__file__).with_name("questions.jsonl")
+    rows, digest = labels.load_questions(questions)
+    candidate_questions = tmp_path / "apps/api/app/evaluation/questions.jsonl"
+    candidate_questions.parent.mkdir(parents=True)
+    candidate_questions.write_bytes(questions.read_bytes())
+    artifact = tmp_path / "provider-outage.json"
+    artifact.write_text(
+        json.dumps(
+            {
+                "schema": "provider-outage-v1",
+                "tested_commit": "a" * 40,
+                "questions_sha256": digest,
+                "data_version": "archive-v1",
+                "cases": {row["id"]: {"interrupted": True, "recovered": recovered} for row in rows},
+            }
+        )
+    )
+    failures = validate_record(
+        {
+            "tested_commit": "a" * 40,
+            "candidate": {"data_version": "archive-v1"},
+            "checks": {
+                "evaluation_services_disabled": {
+                    "status": "passed",
+                    "tested_commit": "a" * 40,
+                    "path": artifact.name,
+                    "sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
+                }
+            },
+        },
+        tmp_path,
+    )
+    assert any(item.startswith("evaluation_services_disabled:") for item in failures) != recovered
+    assert any(item.startswith("evaluation: internal_evidence_grounding") for item in failures)
 
 
 @pytest.mark.parametrize(
