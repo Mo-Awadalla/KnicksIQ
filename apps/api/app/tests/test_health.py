@@ -22,7 +22,7 @@ async def test_ready_distinguishes_disabled_optional_services(client, monkeypatc
         ai_api_key=None,
     )
     monkeypatch.setattr(health, "get_settings", lambda: settings)
-    monkeypatch.setattr(health, "is_qdrant_healthy", lambda: False)
+    monkeypatch.setattr(qdrant_client, "get_settings", lambda: settings)
 
     response = await client.get("/health/ready")
 
@@ -40,7 +40,7 @@ async def test_ready_distinguishes_pending_qdrant_checks_from_failures(client, m
     monkeypatch.setattr(qdrant_client, "get_settings", lambda: settings)
     monkeypatch.setattr(qdrant_client, "_health_future", None)
     monkeypatch.setattr(qdrant_client, "_health_checked_at", 0.0)
-    monkeypatch.setattr(qdrant_client, "_health_result", False)
+    monkeypatch.setattr(qdrant_client, "_health_result", "checking")
     clock = SimpleNamespace(now=100.0)
     monkeypatch.setattr(qdrant_client, "time", SimpleNamespace(monotonic=lambda: clock.now))
 

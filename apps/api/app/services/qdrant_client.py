@@ -5,11 +5,11 @@ from __future__ import annotations
 import logging
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from functools import lru_cache
 from threading import Lock
-from typing import Any
+from typing import Any, Literal
 
 from app.core.config import get_settings
 
@@ -153,9 +153,9 @@ def recreate_collection(collection_name: str, *, client: Any | None = None) -> N
 
 _health_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="retrieval-health")
 _health_lock = Lock()
-_health_future: Any = None
+_health_future: Future[dict[str, Any]] | None = None
 _health_checked_at = 0.0
-_health_result = False
+_health_result: Literal["checking", "ok", "degraded"] = "checking"
 
 
 def inspect_retrieval_targets(client: Any | None = None) -> dict[str, Any]:
@@ -236,34 +236,32 @@ def ensure_candidate_not_serving(collection: str) -> None:
         raise RuntimeError("Candidate collection is already serving an alias; use a new version")
 
 
-def is_qdrant_healthy(client: Any | None = None) -> bool:
-    """Cache usable-target checks for 30s; cap caller waiting at 250ms.
-
-    A single shared in-flight probe prevents request-time probe amplification.
-    Optional retrieval failure never prevents deterministic archive answers.
-    """
+def qdrant_health_status() -> Literal["disabled", "checking", "ok", "degraded"]:
+    """Cache completed checks for 30s. A pending check keeps the last known status."""
     global _health_future, _health_checked_at, _health_result
     if not get_settings().rag_qdrant_enabled:
-        return False
+        return "disabled"
     with _health_lock:
-        if client is None and time.monotonic() - _health_checked_at < 30:
+        if _health_result != "checking" and time.monotonic() - _health_checked_at < 30:
             return _health_result
         if _health_future is None:
-            _health_future = _health_pool.submit(inspect_retrieval_targets, client)
+            _health_future = _health_pool.submit(inspect_retrieval_targets)
         future = _health_future
+    done, _ = wait((future,), timeout=0.25)
+    if not done:
+        with _health_lock:
+            return _health_result
     try:
-        result = bool(future.result(timeout=0.25)["usable"])
-    except TimeoutError:
-        return False
+        result = "ok" if future.result()["usable"] else "degraded"
     except Exception:
-        result = False
+        result = "degraded"
     with _health_lock:
         # A slower waiter for an old probe must not clear a newer probe's slot.
         if _health_future is future:
             _health_result = result
             _health_checked_at = time.monotonic()
             _health_future = None
-    return result
+        return _health_result
 
 
 def _match_any(values: set[Any] | list[Any]):
