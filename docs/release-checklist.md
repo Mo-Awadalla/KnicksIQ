@@ -47,7 +47,7 @@ built web app on ports `19430`–`19433`, no provider traffic):
 uv run --frozen --all-packages python tools/release/production_e2e.py
 ```
 
-Still owed as environment verification, not merely code review:
+Verify these checks against the deployment and save the results with the release record:
 
 - An independent provider-side monthly limit exists and is consistent with the $2
   `OPENROUTER_MONTHLY_CUTOFF_USD` application cutoff. A missing Redis ledger restarts
@@ -59,8 +59,11 @@ Still owed as environment verification, not merely code review:
 - The deployed container reports healthy through its own health probe, and
   `/health/ready` returns 200 with the expected data version. Liveness alone is not a
   go-live gate.
-- Public directory endpoints serve only active validated release membership; staged-only
-  players and teams are absent and detail requests 404.
+- Send `GET` to `/games`, `/players`, `/teams`, `/reports`, `/analysis`,
+  `/api/games`, and `/api/reports` on the hosted API. Each must return `404`,
+  `405`, or `410` without serving records.
+- In the hosted chat, ask for one checked play, then ask a follow-up about the
+  same game. Refresh the page and confirm that both answers remain in the thread.
 
 See `docs/production-runbook.md` for the exact commands and procedures.
 
