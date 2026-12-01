@@ -12,6 +12,9 @@ body cap, per-client rate limits and the security headers, and allows the
 - `GET /health/ready`: Postgres and active-release readiness plus optional
   dependency status. Returns 503 without a validated active release. The
   release smoke reads `data_version` here; no paid question is sent.
+  Qdrant reports `checking` while its first probe is pending, `ok` or `degraded`
+  after a probe completes, and `disabled` when off. A pending refresh keeps the
+  last completed result.
 - `POST /chat/turns`, `GET /chat/current`, `POST /chat/cancel`: the conversation.
 
 Nothing else is routed in production. The former archive, game, player, team,
