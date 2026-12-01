@@ -40,7 +40,8 @@ def release_gates(metrics: dict[str, Any]) -> dict[str, bool]:
         "unsupported_claims": metrics.get("reviewed_answers", 0) > 0
         and metrics.get("unsupported_claims") == 0,
         "calculation_entity_scope": metrics.get("all_structured_checks_passed") is True,
-        "public_citation_rubric_migration": False,
+        "internal_evidence_grounding": metrics.get("grounding_answer_case_count") == 58
+        and metrics.get("internal_evidence_grounding", 0) >= 0.95,
         "search_recall_at_5": metrics.get("applicable_search_tasks", 0) > 0
         and metrics.get("search_recall_at_5", 0) >= 0.95,
         "answerable_completion": metrics.get("answerable_completion", 0) >= 0.95,
@@ -62,9 +63,7 @@ async def evaluate(base_url: str, repetitions: int) -> dict[str, Any]:
     report: dict[str, Any] = {
         "model": get_settings().ai_chat_model,
         "contract_version": "season-chat",
-        "citation_gate": (
-            "inapplicable: public citations retired; owner-approved rubric migration pending"
-        ),
+        "grounding_status": "pending_bound_evaluation_reviews",
         "provider_probe": capabilities,
         "repetitions": repetitions,
         "conversations": [],

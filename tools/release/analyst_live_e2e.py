@@ -57,9 +57,7 @@ async def run(base_url: str, per_category: int) -> dict:
                 results.append({"id": row["id"], "turns": turns, "error": type(exc).__name__})
     return {
         "scope": "Chat protocol collection; quality and factual attribution require review.",
-        "citation_gate": (
-            "inapplicable: public citations retired; owner-approved rubric migration pending"
-        ),
+        "grounding_status": "pending_bound_evaluation_reviews",
         "questions": len(results),
         "results": results,
     }

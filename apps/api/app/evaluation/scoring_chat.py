@@ -14,8 +14,6 @@ from typing import Any
 from app.evaluation.assertion_entity import declared_player_name
 from app.evaluation.assertion_results import AssertionFailure
 
-RETIRED = "inapplicable: public citations retired; owner-approved rubric migration pending"
-
 
 def _values(value: Any) -> list[int | float]:
     if isinstance(value, bool):
@@ -99,8 +97,6 @@ def score_chat_case(case: Any, observation: Any, mapping: Any, decisions: Any) -
         result.observation = replace(observation, outcome=decision.disposition)
     else:
         result.assertion_blockers.append("human_review_missing")
-    result.checks["citations"] = None
-    result.citation_blockers.append(RETIRED)
     if case.disposition == "answer":
         tokens = [
             Decimal(item.replace(",", ""))
@@ -138,6 +134,45 @@ def score_chat_case(case: Any, observation: Any, mapping: Any, decisions: Any) -
         if case.disposition == "answer":
             result.checks["facts"] = supported and result.checks["facts"] is True
             result.checks["scope"] = supported and result.checks["scope"] is True
+    if case.disposition == "answer":
+        for fact in case.facts:
+            references = fact.canonical_evidence_ids
+            if not references or any(
+                (row := mapping.rows.get(reference)) is None
+                or row.release_id != mapping.release_id
+                or not row.source_row
+                for reference in references
+            ):
+                result.grounding_blockers.append("canonical_grounding_evidence_unverified")
+                break
+        result.grounding_blockers.extend(result.assertion_blockers)
+        result.grounding_blockers.extend(result.citation_blockers)
+        covered = (
+            {
+                index
+                for assertion in decision.assertions
+                if assertion.decision == "supported"
+                for index in assertion.canonical_fact_indices
+            }
+            if decision
+            else set()
+        )
+        result.checks["grounded"] = (
+            result.reviewed
+            and disposition
+            and additions_ok
+            and bool(case.facts)
+            and not result.grounding_blockers
+            and set(range(len(case.facts))) <= covered
+            and all(result.checks.get(check) is True for check in ("numeric", "entities"))
+            and (
+                observation.calculation_audit is None
+                or (
+                    result.checks.get("private_receipts") is True
+                    and result.checks.get("numeric_attribution") is True
+                )
+            )
+        )
     if case.disposition == "refuse":
         from app.evaluation.scoring_cases import _dependency_failed
 
@@ -146,9 +181,7 @@ def score_chat_case(case: Any, observation: Any, mapping: Any, decisions: Any) -
         ):
             result.failures.append(AssertionFailure("refusal_dependency_failure", case.id))
             result.checks["disposition_content"] = False
-    result.checks["citations"] = None
     if not result.integrity:
         for key in result.checks:
-            if key != "citations":
-                result.checks[key] = False
+            result.checks[key] = False
     return result

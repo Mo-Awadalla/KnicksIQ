@@ -384,8 +384,8 @@ def scenario_unmapped_references_do_not_verify(directory: Path) -> list[str]:
         problems,
     )
     expect(
-        metric(report, "citation_receipt_correctness")["status"] == "inapplicable",
-        "identity coverage alone does not publish a citation value",
+        "answer-004" in metric(report, "internal_evidence_grounding")["failing_cases"],
+        "identity coverage alone does not earn grounding credit",
         problems,
     )
     return problems

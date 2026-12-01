@@ -57,4 +57,5 @@ The 50 original semantic cases receive route-aware behavior scoring.
 The separate narrative corpus requires source-first document labels and actual hybrid traces.
 Owner approval and a successful funded provider run remain separate release requirements.
 
-The public-citation gate is inapplicable pending owner-approved rubric migration, not passing.
+The internal evidence grounding gate requires bound answer reviews and checked
+source rows. Public citations are not required.

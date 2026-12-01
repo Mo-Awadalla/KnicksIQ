@@ -78,15 +78,11 @@ def validate_record(
     for mode in ("evaluation", "evaluation_services_disabled"):
         metrics = evidence.get(mode, {}).get("metrics", {})
         for name, minimum in GATE_THRESHOLDS.items():
-            if name == "citation_receipt_correctness":
-                failures.append(
-                    f"{mode}: inapplicable: public citations retired; "
-                    "owner-approved rubric migration pending"
-                )
-                continue
             value = metrics.get(name)
             if type(value) not in (int, float) or not minimum <= value <= 1:
                 failures.append(f"{mode}: {name} must be >= {minimum}")
+        if metrics.get("grounding_answer_case_count") != 58:
+            failures.append(f"{mode}: all 58 answer cases required for internal evidence grounding")
         if metrics.get("query_count") != 120 or metrics.get("missing_labels") != 0:
             failures.append(f"{mode}: all 120 reviewed labels required")
         if metrics.get("original_semantic_case_count") != 50:
