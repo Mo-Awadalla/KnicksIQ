@@ -59,8 +59,9 @@ Verify these checks against the deployment and save the results with the release
 - The deployed container reports healthy through its own health probe, and
   `/health/ready` returns 200 with the expected data version. Liveness alone is not a
   go-live gate.
-- Retired public archive routes do not serve records. Run the production route
-  rejection check in `apps/api/app/tests/test_chat_http.py`.
+- Send `GET` to `/games`, `/players`, `/teams`, `/reports`, `/analysis`,
+  `/api/games`, and `/api/reports` on the hosted API. Each must return `404`,
+  `405`, or `410` without serving records.
 - In the hosted chat, ask for one checked play, then ask a follow-up about the
   same game. Refresh the page and confirm that both answers remain in the thread.
 
