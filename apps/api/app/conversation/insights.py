@@ -164,7 +164,7 @@ def discussion_anchor(
     }
     data = scope.model_dump(mode="json", exclude_defaults=True)
     subject = claim.subject or ""
-    if subject.startswith("player:"):
+    if subject.startswith("player:") and len(scope.player_ids) < 2:
         data["player_ids"] = [int(subject.partition(":")[2])]
     verified = next((c for c in result.claims if c.claim_id == claim.authority), None)
     if verified:

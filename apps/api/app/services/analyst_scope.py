@@ -76,6 +76,10 @@ _ARCHIVE_SUBJECT = re.compile(
 )
 
 
+def compares_prior_players(q: str) -> bool:
+    return bool(re.search(r"\b(?:compare (?:their|them)|how do they compare|both of them)\b", q))
+
+
 def player_ellipsis(q: str) -> bool:
     return bool(
         re.match(
@@ -161,7 +165,8 @@ def apply_inherited_scope(
         updates: dict[str, Any] = {}
         if not own_population and (prior.get("date_start") or prior.get("date_end") or referential):
             updates["season_type"] = prior.get("season_type")
-        if phase_only(q) and prior.get("operation") in {
+        location_only = scope.home_away and not (scope.operation or scope.metric or scope.stat)
+        if (phase_only(q) or location_only) and prior.get("operation") in {
             "team_record",
             "win_count",
             "loss_count",
@@ -199,6 +204,22 @@ def apply_inherited_scope(
                 updates[key] = value
         if different_player:
             updates["player_ids"] = []
+        if (
+            referential
+            and not scope.player_ids
+            and not (scope.metric or scope.stat or scope.comparison)
+            and len(updates.get("game_ids", scope.game_ids)) == 1
+            and re.search(r"\b(?:who won|(?:final |the )score)\b", q)
+        ):
+            # A play fixes the game, not the scorer, for the next team result.
+            updates.update(player_ids=[], periods=[], game_result=None)
+            if scope.clarification_reason == "ambiguous_metric":
+                updates.update(
+                    requires_clarification=False,
+                    clarification_reason=None,
+                    clarification_question=None,
+                    clarification_options=[],
+                )
         scope = scope.model_copy(update=updates)
         previous = prior.get("comparison")
         if (
@@ -254,10 +275,19 @@ def reclassify_with_subject(scope: ResolvedQuery, question: str) -> ResolvedQuer
     clarification or a refusal is not adopted, and a comparison keeps the measure its own
     groups were resolved from.
     """
+    q = normalize_text(question)
     if scope.comparison is not None or not (
-        _ANAPHOR.search(question) or player_ellipsis(normalize_text(question))
+        _ANAPHOR.search(question) or player_ellipsis(q) or compares_prior_players(q)
     ):
         return scope
+    if len(scope.player_ids) > 1 and _ANAPHOR.search(question):
+        return scope.model_copy(
+            update={
+                "requires_clarification": True,
+                "clarification_reason": "ambiguous_player",
+                "clarification_question": "Which player do you mean?",
+            }
+        )
     decision = classify_operation(
         question,
         has_player=True,

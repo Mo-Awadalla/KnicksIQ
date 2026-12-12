@@ -26,6 +26,7 @@ from app.conversation.store import Attempt, ConversationStore, Fenced, StoreUnav
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.services.analyst_budget import BudgetReservation, BudgetStoreUnavailable
+from app.services.query_operations import normalize_text, tracking_limit
 
 MAX_REPLY_CHARS = 4_000
 OUTPUT_TOKENS_PER_CALL = 600
@@ -170,12 +171,19 @@ class Turn:
         message = self.attempt.message
         found = None
         discussion = None
+        if limit := tracking_limit(normalize_text(message)):
+            await self._publish(limit)
+            return "complete", ""
         quiz = quiz_turn(self.attempt.history, message)
         prior = self.attempt.history[-1].reply.id if self.attempt.history else ""
+        kind = persona.discussion_kind(message)
         if (
             quiz
-            or wants_facts(message, self.attempt.facts_state)
             or explains_comparison(message, self.attempt.facts_state, prior)
+            or (
+                (not kind or (kind == "interpret" and self.attempt.facts_state.get("sample")))
+                and wants_facts(message, self.attempt.facts_state)
+            )
         ):
             self.quality.prefetch = True
             self.emit("checking", {"request_id": self.attempt.request_id})
@@ -200,9 +208,9 @@ class Turn:
         else:
             context = ""
             if not found:
-                if persona.talking_hoops(message):
+                if kind or persona.talking_hoops(message):
                     context = await self.desk.season_context()
-                discussion = persona.discussion(self.attempt.history, message, context)
+                discussion = persona.discussion(self.attempt.history, message, context, kind)
             messages = discussion or persona.conversation(
                 self.attempt.history, message, settings.analyst_input_tokens
             )

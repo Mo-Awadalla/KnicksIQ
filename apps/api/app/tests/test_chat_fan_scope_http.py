@@ -1,0 +1,128 @@
+"""Check the meaning of each answer after real stream, persistence and replay."""
+
+import httpx
+import pytest
+from app.tests.support.chat_client import (
+    current,
+    message,
+    plan,
+    runtime,
+    settled,
+    state,
+    text_call,
+    token,
+    turn,
+)
+from app.tests.test_chat_fan_journeys import exchange, seed
+
+__all__ = ["runtime"]
+
+
+def connect(runtime):
+    return httpx.AsyncClient(base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"})
+
+
+@pytest.mark.parametrize(
+    ("question", "reply"),
+    [
+        ("What's an assist?", "It's a pass that creates a made basket."),
+        ("Does Brunson get an assist if Hart misses?", "No, the shot has to go in."),
+        ("Should we switch against Boston?", "I'd keep our big closer to the rim."),
+        ("Down late, would you close with Towns or Robinson at center?", "I'd play Towns."),
+        ("How do you beat a team that switches against Brunson?", "Have Hart slip the screen."),
+        (
+            "Is scoring margin the same as allowing the most points?",
+            "No. Margin counts both teams.",
+        ),
+    ],
+)
+async def test_basketball_language_is_not_a_request_for_box_scores(runtime, question, reply):
+    await plan(runtime, [text_call(reply)])
+    async with connect(runtime) as client:
+        headers = token()
+        events = await turn(client, headers, message(question))
+        saved = await current(client, headers)
+        assert saved == settled(events)
+        assert saved["exchanges"][0]["reply"]["text"] == reply
+        assert not any(kind == "checking" for kind, _ in events)
+
+
+async def test_unknown_tracking_does_not_publish_points_or_poison_next_stat(runtime):
+    await seed(runtime)
+    await plan(runtime, [])
+    async with connect(runtime) as client:
+        headers = token()
+        refusal, rev = await exchange(
+            client, headers, "What was Brunson's average defender distance on his pull-ups?", 0
+        )
+        assert "tracking" in refusal.lower() and "points" not in refusal.lower(), refusal
+        assert not any(ch.isdigit() for ch in refusal)
+        total, _ = await exchange(
+            client, headers, "How many total assists did Brunson have in the playoffs?", rev
+        )
+        assert "14 assists" in total and "playoff" in total
+    assert not (await state(runtime))["requests"]
+
+
+async def test_record_phrasing_and_location_survive_population_changes(runtime):
+    await seed(runtime)
+    await plan(runtime, [])
+    async with connect(runtime) as client:
+        headers = token()
+        record, rev = await exchange(
+            client, headers, "How many games did the Knicks win and lose in the regular season?", 0
+        )
+        assert "8 wins" in record and "5 losses" in record and "13 games" in record, record
+        playoffs, rev = await exchange(client, headers, "And just in the playoffs?", rev)
+        assert "0 wins" in playoffs and "2 losses" in playoffs, playoffs
+        home, rev = await exchange(
+            client, headers, "What was the Knicks home record in the regular season?", rev
+        )
+        assert "8 wins" in home and "5 losses" in home, home
+        home_again, _ = await exchange(client, headers, "How about at home in the playoffs?", rev)
+        assert "0 wins" in home_again and "2 losses" in home_again and "home" in home_again
+
+
+async def test_result_after_checked_play_uses_the_game_not_the_player(runtime):
+    await seed(runtime)
+    await plan(runtime, [])
+    async with connect(runtime) as client:
+        headers = token()
+        play, rev = await exchange(
+            client, headers, "Show me one actual play against Boston on January 1, 2026.", 0
+        )
+        assert "08:22" in play and "Brunson" in play
+        answer, _ = await exchange(
+            client, headers, "Who won that game and what was the score?", rev
+        )
+        assert all(part in answer for part in ("2026-01-01", "111", "100", "BOS")), answer
+        assert "per game" not in answer
+
+
+async def test_plural_players_survive_metric_change_without_turning_into_team_stats(runtime):
+    await plan(runtime, [])
+    async with connect(runtime) as client:
+        headers = token()
+        points, rev = await exchange(
+            client, headers, "Compare Brunson and Towns as scorers in the regular season.", 0
+        )
+        assert "Brunson" in points and "Towns" in points
+        boards, _ = await exchange(client, headers, "Compare their rebounds per game.", rev)
+        assert "Brunson" in boards and "Towns" in boards and "rebounds" in boards, boards
+        assert "wins" not in boards and "points" not in boards
+
+
+async def test_small_sample_followup_gets_analysis_instead_of_a_new_ranking(runtime):
+    await seed(runtime)
+    answer = "No. That's too small a sample to call it an improvement."
+    await plan(runtime, [text_call(answer)])
+    async with connect(runtime) as client:
+        headers = token()
+        stat, rev = await exchange(
+            client, headers, "What was Brunson's scoring average in his last two appearances?", 0
+        )
+        assert "2 appearances" in stat, stat
+        take, _ = await exchange(client, headers, "Is that enough to say he got better?", rev)
+        assert take == answer
+    provider = (await state(runtime))["requests"][-1]
+    assert any(m["role"] == "assistant" and m["content"] == stat for m in provider["messages"])

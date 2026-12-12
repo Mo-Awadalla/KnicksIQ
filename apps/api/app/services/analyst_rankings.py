@@ -79,9 +79,10 @@ def extremes(tools: AnalystTools, scope: ResolvedQuery, population: list[Game]) 
         elif operation in DEFENSIVE_EXTREME:
             metric = "opponent_points"
             headline = (
-                f"The Knicks' best defensive game in the available {season} archive was "
-                f"{game.game_date} against {opponent_id}: NYK {own}, {opponent_id} {other}, "
-                f"{value} points allowed."
+                f"By points allowed, the Knicks' best defensive game in the {season} archive "
+                f"was {game.game_date} against {opponent_id}: NYK {own}, {opponent_id} {other}, "
+                f"{value} points allowed. That's the fewest they gave up in a game. "
+                "The score alone can't tell us how much pace mattered."
             )
             if index:
                 headline = (

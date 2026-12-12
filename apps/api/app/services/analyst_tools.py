@@ -25,6 +25,7 @@ from app.services.analyst_provenance import (
 from app.services.analyst_scope import (
     apply_inherited_scope,
     clarification,
+    compares_prior_players,
     player_ellipsis,
     prior_scope,
     reclassify_with_subject,
@@ -76,7 +77,7 @@ class AnalystTools:
         self.rows: list[tuple[PlayerGameStat, Player]] = []
         self.scope: ResolvedQuery | None = None
         self.conferences: dict[str, str] = {}
-        self.referential = bool(REFERENTIAL_ASK.search(question))
+        self.referential = bool(REFERENTIAL_ASK.search(normalize_text(question)))
         self.different = bool(re.search(r"\bdifferent player\b", question, re.I))
 
     async def prepare(self) -> None:
@@ -87,6 +88,7 @@ class AnalystTools:
             self.referential
             or phase_only(q)
             or (len(prior.get("player_ids", [])) == 1 and player_ellipsis(q))
+            or (len(prior.get("player_ids", [])) > 1 and compares_prior_players(q))
             or re.search(
                 r"\b(he|him|his|another|different player)\b"
                 r"|^\s*(why|now|and|what about|how about)",

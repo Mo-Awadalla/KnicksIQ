@@ -253,22 +253,27 @@ def normalize_text(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", ascii_value.lower()).strip()
 
 
+_TRACKING = re.compile(
+    r"\b(?:defender distance|distance (?:to|from) (?:the |his )?(?:closest |nearest )?defender|"
+    r"average (?:running |movement )?speed|optical tracking|tracking (?:data|stats|numbers))\b"
+)
+
+
+def tracking_limit(q: str) -> str | None:
+    if _TRACKING.search(q):
+        return "I don't have player tracking data for that. The box score can't tell us."
+    return None
+
+
 def is_record_request(question: str) -> bool:
     """A record spans both outcomes; explicit subsets still take precedence."""
     q = normalize_text(question.replace("–", "-").replace("—", "-"))
     if re.search(r"\b(?:only|in)\s+(?:wins?|loss(?:es)?)\b", q):
         return False
-    if (
-        re.search(r"\bwins?\b", q)
-        and re.search(r"\bloss(?:es)?\b", q)
-        and re.search(r"\b(?:compare|comparison|versus|vs|better|by average|per game)\b", q)
-    ):
-        # Comparing the two outcomes needs their split, not one combined record.
+    both = re.search(r"\b(?:wins?|won)\b", q) and re.search(r"\b(?:loss(?:es)?|lose|lost)\b", q)
+    if both and re.search(r"\b(?:compare|comparison|versus|vs|better|by average|per game)\b", q):
         return False
-    return bool(
-        re.search(r"\brecord\b", q)
-        or (re.search(r"\bwins?\b", q) and re.search(r"\bloss(?:es)?\b", q))
-    )
+    return bool(re.search(r"\brecord\b", q) or both)
 
 
 def _threshold(q: str) -> ThresholdSpec | None:

@@ -238,11 +238,6 @@ def fact_statement(tools: AnalystTools, claim: VerifiedClaim) -> str:
     series = playoff_round(normalize_text(tools.question))
     if series and claim.season_type == "playoffs":
         phase = round_label(series)
-    if game and tools.scope and tools.scope.operation == "lowest_opponent_points_game":
-        return (
-            f"{statement} That's the fewest points they gave up in a game. "
-            "The score alone can't tell us how much pace mattered."
-        )
     scope = tools.scope
     if scope and claim.subject_id == "team:NYK" and not game:
         if text := _team_stat(scope, claim, phase):

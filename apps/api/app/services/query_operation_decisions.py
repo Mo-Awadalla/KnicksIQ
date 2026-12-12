@@ -25,6 +25,7 @@ from app.services.query_operations import (
     is_record_request,
     normalize_text,
     requested_aggregation,
+    tracking_limit,
 )
 
 UNSUPPORTED_LIVE = (
@@ -296,6 +297,8 @@ def _team_operation(q: str, *, has_player: bool = False) -> Operation | None:
         return "highest_scoring_game"
     if re.search(r"\blowest[ -]scoring\b", q):
         return "lowest_scoring_game"
+    if is_record_request(q):
+        return "team_record"
     if "how many" in q and "games" in q and re.search(r"\b(?:win|wins|won)\b", q):
         return "win_count"
     if "how many" in q and "games" in q and re.search(r"\b(?:loss|losses|lose|lost)\b", q):
@@ -308,8 +311,6 @@ def _team_operation(q: str, *, has_player: bool = False) -> Operation | None:
         r"\b(?:points?|scor(?:e|ed|ing))\b", q
     ):
         return "points_total"
-    if is_record_request(q):
-        return "team_record"
     if re.search(r"\b(?:perform|performed|performing|done|doing)\b", q) and re.search(
         r"\b(?:against|versus|vs)\b", q
     ):
@@ -332,6 +333,8 @@ def classify_operation(
     pinned_game = performance_scope == "game"
     if _LIVE_ASK.search(q):
         return OperationDecision(reason=UNSUPPORTED_LIVE)
+    if limit := tracking_limit(q):
+        return OperationDecision(reason=limit)
     if _LINEUP_ASK.search(q):
         return OperationDecision(
             clarification=(
