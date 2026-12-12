@@ -49,10 +49,19 @@ def quiz_messages(question: str, guess: str | None, answer: str, ref: str) -> li
 
 async def team_context(db: AsyncSession, release_id: int) -> str:
     players = await db.execute(
-        select(Player.full_name, Player.position)
+        select(
+            Player.full_name,
+            Player.position,
+            func.sum(PlayerGameStat.three_pointers_attempted),
+            func.sum(PlayerGameStat.field_goals_attempted),
+        )
         .join(PlayerGameStat, PlayerGameStat.player_id == Player.id)
+        .join(Game, PlayerGameStat.game_id == Game.id)
         .where(
             PlayerGameStat.release_id == release_id,
+            Game.release_id == release_id,
+            Game.season_type == "regular",
+            Game.status == "final",
             PlayerGameStat.team_id == "NYK",
             PlayerGameStat.minutes > 0,
         )
@@ -60,7 +69,14 @@ async def team_context(db: AsyncSession, release_id: int) -> str:
         .order_by(func.sum(PlayerGameStat.minutes).desc(), Player.id)
         .limit(10)
     )
-    names = ", ".join(f"{name} ({position})" if position else name for name, position in players)
+    names = []
+    for name, position, threes, attempts in players:
+        role = f"{name} ({position})" if position else name
+        if attempts and threes == 0:
+            role += " [interior option, not a floor spacer]"
+        elif attempts and threes > attempts / 2:
+            role += " [mostly shoots threes]"
+        names.append(role)
     if not names:
         return ""
     wins = await db.scalar(
@@ -74,7 +90,11 @@ async def team_context(db: AsyncSession, release_id: int) -> str:
             | ((Game.away_team_id == "NYK") & (Game.away_score > Game.home_score)),
         )
     )
-    context = f"Some players who actually played for these Knicks: {names}."
+    context = (
+        f"Knicks teammates with regular-season roles: {', '.join(names)}. "
+        "Keep them on the same side. When the Knicks attack, refer to the opposing "
+        "defender by role, not by a teammate's name."
+    )
     if wins == 16:
         context += " The Knicks won the championship that season. Speak in hindsight."
     return context

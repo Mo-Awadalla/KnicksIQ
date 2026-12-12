@@ -228,7 +228,9 @@ class Turn:
                     self.quality.continuations += 1
                     if self.text:
                         messages.append({"role": "assistant", "content": self.text})
-                    messages.append(persona.continuation_note(violation))
+                    messages.append(
+                        persona.continuation_note(violation, has_facts=bool(self.desk.facts))
+                    )
                     continue
                 if completion.tool_calls:
                     self.quality.tool_rounds += 1

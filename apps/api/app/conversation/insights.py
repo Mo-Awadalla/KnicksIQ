@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.conversation.fact_text import record_statement
 from app.conversation.metric_context import metric_question
 from app.conversation.publication import PublishedClaim
 from app.services.analyst_citations import requested_sources
@@ -14,7 +13,6 @@ from app.services.analyst_exploration import (
     available_metrics,
     compare_cohorts,
     comparison_split,
-    verified_cohort_answer,
 )
 from app.services.analyst_hidden_change import hidden_shift
 from app.services.analyst_intent import asks_three_volume, entry_mode
@@ -25,6 +23,7 @@ from app.services.analyst_stat_metrics import RADAR_METRICS
 from app.services.analyst_tools import AnalystTools
 from app.services.evidence_contracts import CohortCall, ToolResult
 from app.services.query_operations import (
+    RANKING_OPERATIONS,
     names_three_point_attempt_share,
     normalize_text,
     requested_aggregation,
@@ -93,12 +92,20 @@ def wants_facts(message: str, state: dict[str, Any] | None = None) -> bool:
     )
 
 
-def answer_refs(tools: AnalystTools, result: ToolResult, refs: list[str]) -> list[str]:
+def answer_refs(
+    tools: AnalystTools,
+    result: ToolResult,
+    facts: dict[str, PublishedClaim],
+    grouped: PublishedClaim | None,
+) -> list[str]:
     scope = tools.scope
     assert scope is not None
     q = normalize_text(tools.question)
-    if re.search(r"\b(?:think|take|opinion|quiz|why|argue|should|what if|would|explain)\b", q):
+    if re.search(r"\b(?:think|take|opinion|quiz|why|argue|should|what if|would)\b", q):
         return []
+    if "explain" in q and scope.operation != "lowest_opponent_points_game":
+        return []
+    refs = list(facts)
     if result.candidates:
         candidate = result.candidates[0]
         if candidate.fact_family == "defensive_peers":
@@ -112,12 +119,24 @@ def answer_refs(tools: AnalystTools, result: ToolResult, refs: list[str]) -> lis
         return refs if len(refs) == 1 and len(result.evidence) == 2 else []
     if requested_sources(tools.question) or not result.claims:
         return []
-    if len(refs) == 1 and record_statement(tools, result):
-        return refs
-    if len(result.claims) != len(refs):
+    if grouped:
+        return [ref for ref, fact in facts.items() if fact.authority == grouped.authority]
+    ids = {c.claim_id for c in result.claims}
+    refs = [ref for ref, fact in facts.items() if fact.authority in ids]
+    if len(refs) != len(ids):
         return []
-    if scope.operation == "team_record" or (scope.comparison and result.status == "ok"):
-        return refs
+    if scope.comparison:
+        return refs if result.status == "ok" else []
+    if scope.operation == "player_metric":
+        subjects = {c.subject_id for c in result.claims}
+        return refs if all(f"player:{p}" in subjects for p in scope.player_ids) else []
+    if scope.operation in RANKING_OPERATIONS or scope.operation in {
+        "team_record",
+        "period_scoring",
+        "result_split",
+        "player_game_summary",
+    }:
+        return refs if result.status == "ok" else []
     if len(refs) == 1 and (
         scope.metric
         or scope.stat
@@ -463,16 +482,3 @@ async def analysis_result(tools: AnalystTools) -> ToolResult | None:
             }
         )
     return await _compare(tools, windows)
-
-
-def grouped_claim(tools: AnalystTools, result: ToolResult) -> PublishedClaim | None:
-    combined = verified_cohort_answer(tools, result) or record_statement(tools, result)
-    if not combined:
-        return None
-    first = result.claims[0]
-    return PublishedClaim(
-        authority=first.claim_id,
-        text=combined,
-        subject=first.subject_id,
-        game_ids=frozenset(first.game_ids or ()),
-    )

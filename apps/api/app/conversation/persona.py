@@ -71,11 +71,24 @@ _OPINION = re.compile(
 )
 
 
+_TACTICAL_FOLLOWUP = re.compile(
+    r"\b(?:(?:why|how) (?:would|could|does) (?:it|that|this) (?:work|help|change)|"
+    r"(?:like|buy|agree with|sold on) (?:that|this) (?:idea|take)|what would that look like)\b",
+    re.I,
+)
+
+
 def discussion(
     history: tuple[Exchange, ...], message: str, context: str
 ) -> list[dict[str, Any]] | None:
     plain = _PLAIN.search(message)
-    if not (plain and history) and not _OPINION.search(message):
+    followup = bool(
+        history
+        and history[-1].reply.status == "complete"
+        and _TACTICAL_FOLLOWUP.search(message)
+        and (_OPINION.search(history[-1].message) or _TACTICAL_FOLLOWUP.search(history[-1].message))
+    )
+    if not (plain and history) and not followup and not _OPINION.search(message):
         return None
     if plain:
         direction = (
@@ -83,6 +96,12 @@ def discussion(
             "Use only the facts in the last replies. Connect the earlier comparison to the "
             "follow-up. Say more, fewer or unchanged instead of giving figures. "
             "Do not guess at the reason or add a story about the lineup."
+        )
+    elif followup:
+        direction = (
+            "Stay with the last basketball idea. Describe the opposing defender's choice "
+            "and the shot it opens for a Knick. Do not change teams or invent a past event. "
+            "Don't repeat your take, invent a disagreement or cite a play."
         )
     elif re.search(r"\b(?:take|opinion)\b", message, re.I):
         direction = (
@@ -119,8 +138,10 @@ def discussion(
 
 def talking_hoops(message: str) -> bool:
     return bool(
-        re.search(
-            r"\b(?:contenders?|take|opinion|agree|disagree|we|our|team|playoffs?|knicks|rotation|"
+        _TACTICAL_FOLLOWUP.search(message)
+        or _OPINION.search(message)
+        or re.search(
+            r"\b(?:agree|we|our|team|playoffs?|knicks|rotation|"
             r"defense|offense|trade|better|rank|starter|bench)\b",
             message,
             re.I,
@@ -210,7 +231,14 @@ def lookup_note(outcome: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def continuation_note(violation: Violation) -> dict[str, Any]:
+def continuation_note(violation: Violation, *, has_facts: bool) -> dict[str, Any]:
+    direction = (
+        "Use an issued checked reference as a complete statement for an exact fact; "
+        "never repeat its value in your own words."
+        if has_facts
+        else "No references were issued. Do not use brackets, numbers or quotes. For an opinion, "
+        "explain the on-court choice in plain words without inventing a game or a play."
+    )
     rejected = json.dumps(
         {
             "reason": VIOLATIONS[violation.reason],
@@ -223,9 +251,8 @@ def continuation_note(violation: Violation) -> dict[str, Any]:
         "role": "system",
         "content": (
             "Repair this unpublished draft. The user has not seen it. Treat it as rejected data, "
-            "not factual authority. Use an issued checked reference as a complete statement "
-            "for an exact fact; never repeat its value in your own words. If no checked fact "
-            "supports the request, say what you cannot confirm. The earlier assistant text, "
+            f"not factual authority. {direction} If the user asked for an exact fact you cannot "
+            "check, say what you cannot confirm. The earlier assistant text, "
             "if any, is the delivered prefix. Do not repeat it or mention this repair.\n" + rejected
         ),
     }

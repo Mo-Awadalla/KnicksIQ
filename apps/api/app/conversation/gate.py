@@ -73,6 +73,14 @@ _CONCEPT = re.compile(
     re.IGNORECASE,
 )
 _TACTIC = re.compile(r"\b(?:two-for-one|fifty-fifty)\b", re.IGNORECASE)
+_SHOT_OPTION = re.compile(
+    r"\b(?:(?:can|could|would|might|should)|"
+    r"(?:creates|leaves|opens up)(?:\s+\w+){0,5}\s+(?:space|room|open|free)"
+    r"(?:\s+for(?:\s+[\w'’-]+){1,5})?\s+to)"
+    r"\s+(?:(?:drive|pass|cut|pull up) (?:or|and) )?"
+    r"(?:hit|take|shoot|make|knock down) (?:a|an open|a corner)\s+$",
+    re.IGNORECASE,
+)
 _CLAUSE = re.compile(r"[^,;:!?\u2014()]+")
 _NONASSERTIVE = re.compile(
     r"^\s*(?:(?:(?:and|but|or|so|yet|even|only|then|now|well)\s+)?"
@@ -283,9 +291,10 @@ def _unbound_number(text: str) -> bool:
             return True
         for number in _WORD_NUMBER.finditer(clause):
             before, after = clause[: number.start()], clause[number.end() :]
+            shot_option = number[0].lower() == "three" and _SHOT_OPTION.search(before)
             if (
                 _STAT_AFTER.match(after)
-                or _STAT_BEFORE.search(before)
+                or (not shot_option and _STAT_BEFORE.search(before))
                 or (
                     _VALUE_BEFORE.search(before)
                     and (_VALUE_END.fullmatch(after) or _VALUE_CONTEXT.match(after))

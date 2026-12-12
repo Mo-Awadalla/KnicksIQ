@@ -8,13 +8,12 @@ from typing import Any
 
 from app.conversation.basketball import team_context
 from app.conversation.event_window import event_window
-from app.conversation.fact_text import bounded, fact_statement
+from app.conversation.fact_text import bounded, fact_statement, grouped_claim
 from app.conversation.insights import (
     analysis_result,
     answer_refs,
     discussion_anchor,
     followup_comparison,
-    grouped_claim,
     sample_detail,
     wants_facts,
 )
@@ -199,7 +198,8 @@ class FactDesk:
             result = await followup_comparison(tools, self.state)
             if result is None:
                 result = await lookup_result(tools, request_id=self.request_id)
-            outcome = self._outcome(tools, result)
+            grouped = grouped_claim(tools, result)
+            outcome = self._outcome(tools, result, grouped)
             if outcome["status"] == "found":
                 for fact in outcome["facts"]:
                     claim = self.facts[fact["ref"]]
@@ -207,7 +207,7 @@ class FactDesk:
                 refs = [fact["ref"] for fact in outcome["facts"]]
                 self.state = self._anchors[self.facts[refs[0]].authority]
                 if self.lookups == 1:
-                    self.answer_refs = answer_refs(tools, result, refs)
+                    self.answer_refs = answer_refs(tools, result, self.facts, grouped)
                     if len(result.claims) == 1 and result.claims[0].metric_id.endswith(":leader"):
                         leader = result.claims[0].value
                         if isinstance(leader, dict):
@@ -242,10 +242,11 @@ class FactDesk:
             return ToolCall(name="get_player_stats", question=question)
         return ToolCall(name="get_team_stats", question=question, aggregation="total")
 
-    def _outcome(self, tools: AnalystTools, result: ToolResult) -> dict[str, Any]:
+    def _outcome(
+        self, tools: AnalystTools, result: ToolResult, grouped: PublishedClaim | None = None
+    ) -> dict[str, Any]:
         status = _STATUS[result.status]
         event_window = any(claim.metric_id == "event_window" for claim in result.claims)
-        grouped = grouped_claim(tools, result)
         numeric = (
             [grouped]
             if grouped

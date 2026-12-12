@@ -337,6 +337,41 @@ async def test_last_appearances_count_makes_not_percentage_or_team_games(runtime
     assert "10 made threes" in answer and "5 appearances" in answer, answer
 
 
+async def test_missing_second_player_is_not_a_complete_comparison(runtime):
+    await plan(runtime, [text_call("[[f1]]")])
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
+    ) as client:
+        headers = token()
+        question = "Compare Brunson and Towns as scorers this season."
+        events = await turn(client, headers, message(question))
+        saved = await current(client, headers)
+    assert saved == settled(events)
+    reply = saved["exchanges"][-1]["reply"]
+    assert reply["status"] == "interrupted" and reply["reason"] == "incomplete", reply
+
+
+async def test_opponent_comparison_keeps_record_margin_and_games_together(runtime):
+    await seed(runtime)
+    engine = create_async_engine(runtime.url)
+    try:
+        async with async_sessionmaker(engine)() as db, db.begin():
+            for game in await db.scalars(select(Game).where(Game.nba_game_id.like("analytics-%"))):
+                game.away_team_id = "TOR"
+    finally:
+        await engine.dispose()
+    await plan(runtime, [text_call("[[f1]]")])
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
+    ) as client:
+        text, _ = await exchange(
+            client, token(), "Did the Knicks play better against Boston or Toronto?", 0
+        )
+    assert re.search(r"BOS.*5-5.*10 games.*\+2\.5", text), text
+    assert re.search(r"TOR.*3-0.*3 games.*\+12\.0", text), text
+    assert "regular season" in text and "(s)" not in text
+
+
 async def test_question_changes_phase_then_metric_without_losing_total(runtime):
     await seed(runtime)
     await plan(runtime, [text_call("[[f1]]") for _ in range(3)])
