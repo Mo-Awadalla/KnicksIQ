@@ -6,7 +6,6 @@ import json
 import math
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, fields
-from decimal import Decimal
 from typing import Any
 
 MAX_ATTEMPTS = 720
@@ -306,6 +305,7 @@ class SpendBound:
             "cost_details",
             "prompt_tokens_details",
             "completion_tokens_details",
+            "server_tool_use_details",
             "is_byok",
         }
         if (
@@ -332,13 +332,24 @@ class SpendBound:
         for name, supported in (
             (
                 "prompt_tokens_details",
-                {"cached_tokens", "cache_write_tokens", "audio_tokens", "video_tokens"},
+                {
+                    "cached_tokens",
+                    "cache_write_tokens",
+                    "audio_tokens",
+                    "video_tokens",
+                    "image_tokens",
+                },
+            ),
+            (
+                "server_tool_use_details",
+                {"tool_calls_executed", "tool_calls_requested", "web_search_requests"},
             ),
             (
                 "completion_tokens_details",
                 {
                     "reasoning_tokens",
                     "audio_tokens",
+                    "image_tokens",
                     "accepted_prediction_tokens",
                     "rejected_prediction_tokens",
                 },
@@ -350,6 +361,8 @@ class SpendBound:
             if not isinstance(details, Mapping) or set(details) - supported:
                 return None
             for key, count in details.items():
+                if count is None:
+                    continue
                 if type(count) is not int or count < 0:
                     return None
                 if key in {"cached_tokens", "cache_write_tokens"}:
@@ -363,35 +376,35 @@ class SpendBound:
             return None
         costs = value.get("cost_details")
         if costs is not None:
-            # Non-BYOK responses may omit the upstream breakdown even when billed.
-            if isinstance(costs, Mapping) and value.get("is_byok") is False and "cost" in value:
-                costs = {k: v for k, v in costs.items() if v is not None}
-            priced = {
-                "upstream_inference_cost",
-                "upstream_inference_prompt_cost",
-                "upstream_inference_completions_cost",
-            }
-            if (
-                not isinstance(costs, Mapping)
-                or set(costs) - priced
-                or any(not self._priced_cost(cost, ceiling) for cost in costs.values())
-            ):
+            if not isinstance(costs, Mapping):
                 return None
-            parts = (
-                costs.get("upstream_inference_prompt_cost", 0),
-                costs.get("upstream_inference_completions_cost", 0),
-            )
-            if sum(Decimal(str(part)) for part in parts) * 1_000_000_000 > ceiling:
+            breakdown = 0.0
+            for field, amount in costs.items():
+                if field in {"upstream_inference_request_cost", "server_tool_cost"}:
+                    if amount is not None and (type(amount) not in (int, float) or amount != 0):
+                        return None
+                elif field == "upstream_inference_cost":
+                    if amount is not None and not self._priced_cost(amount, ceiling):
+                        return None
+                elif field in {
+                    "upstream_inference_prompt_cost",
+                    "upstream_inference_completions_cost",
+                }:
+                    if not self._priced_cost(amount, ceiling):
+                        return None
+                    breakdown += amount
+                else:
+                    return None
+            if not self._priced_cost(breakdown, ceiling):
                 return None
         return usage
 
     @staticmethod
     def _priced_cost(value: Any, ceiling: int) -> bool:
-        return (
-            type(value) in (int, float)
-            and Decimal(str(value)).is_finite()
-            and value >= 0
-            and Decimal(str(value)) * 1_000_000_000 <= ceiling
+        # The provider adds binary floats. Only the adjacent float is rounding noise.
+        # Ledger charges and admission limits remain exact integer nano-dollars.
+        return type(value) in (int, float) and 0 <= value <= math.nextafter(
+            ceiling / 1_000_000_000, math.inf
         )
 
     def charge(self, usage: ReportedUsage) -> int:

@@ -358,6 +358,16 @@ def _collect_all(
             # Verified before the record is kept: an unproven answer stops the run rather
             # than joining the submission and borrowing another record's evidence.
             verify_record_proof(record, binding)
+            if not records:
+                try:
+                    state = binding.ledger().snapshot()
+                except LedgerError as exc:
+                    raise RunnerError("Cannot verify the first provider settlement") from exc
+                if (state.attempts or binding.scope == "provider") and not state.settlements:
+                    raise RunnerError(
+                        "First case has no verified provider usage. Stopping before the next "
+                        "case without releasing any outstanding reservation."
+                    )
         records.append(record)
     return records
 

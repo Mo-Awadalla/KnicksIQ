@@ -178,6 +178,53 @@ async def test_guard_admits_exact_wire_and_settles_terminal_usage(tmp_path, monk
     assert wire["usage"] == {"include": True}
 
 
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"cost": 5.9700000000000004e-06},
+        {"cost_details": {"upstream_inference_cost": None}},
+        {"completion_tokens_details": {"image_tokens": 0, "audio_tokens": None}},
+        {"prompt_tokens_details": {"image_tokens": 0, "video_tokens": None}},
+        {"server_tool_use_details": {"tool_calls_executed": 0, "web_search_requests": None}},
+        {"cost_details": {"upstream_inference_request_cost": 0, "server_tool_cost": None}},
+        {
+            "cost_details": {
+                "upstream_inference_cost": None,
+                "upstream_inference_prompt_cost": 4.050000000000001e-06,
+                "upstream_inference_completions_cost": 1.92e-06,
+            },
+        },
+    ],
+)
+async def test_nonbillable_metadata_does_not_consume_the_next_question(
+    tmp_path, monkeypatch, upstream, metadata
+):
+    source, origin, requests = upstream
+    usage = {"prompt_tokens": 81, "completion_tokens": 4, "total_tokens": 85, "cost": 0.00000597}
+    source.plan([{"steps": _complete(usage | metadata)}, {"steps": _complete()}])
+    guard = _guard(tmp_path, monkeypatch, origin)
+    config, body = _request(origin)
+    async with httpx.AsyncClient(trust_env=False) as client:
+        await _consume(client, config, body)
+        await _consume(client, config, body)
+    state = guard.ledger.snapshot()
+    assert len(requests) == len(state.settlements) == 2
+    assert state.upper_cost_nano_usd == 5970 + 5920
+
+
+async def test_null_finish_placeholder_precedes_one_final_usage(tmp_path, monkeypatch, upstream):
+    source, origin, _ = upstream
+    steps = _complete()
+    steps[1]["data"]["usage"] = None
+    source.plan([{"steps": steps}])
+    guard = _guard(tmp_path, monkeypatch, origin)
+    config, body = _request(origin)
+    async with httpx.AsyncClient(trust_env=False) as client:
+        text, completion = await _consume(client, config, body)
+    assert text == "Fixture answer" and completion.terminal_received
+    assert guard.ledger.snapshot().upper_cost_nano_usd == 5920
+
+
 @pytest.mark.parametrize("failure", ["unbound", "model", "origin", "payload", "ledger"])
 async def test_guard_failures_stop_before_http(tmp_path, monkeypatch, upstream, failure):
     source, origin, requests = upstream
@@ -209,6 +256,12 @@ async def test_guard_failures_stop_before_http(tmp_path, monkeypatch, upstream, 
         (_complete()[:-1], 200),
         (_complete({"prompt_tokens": True, "completion_tokens": 4}), 200),
         (_complete({"cost": 0}), 200),
+        (_complete(USAGE | {"cost": 0.000005921}), 200),
+        (_complete(USAGE | {"completion_tokens_details": {"image_tokens": 1}}), 200),
+        (_complete(USAGE | {"server_tool_use_details": {"web_search_requests": 1}}), 200),
+        (_complete(USAGE | {"cost_details": {"upstream_inference_request_cost": 0.001}}), 200),
+        (_complete(USAGE | {"cost_details": {"server_tool_cost": 0.1}}), 200),
+        (_complete(USAGE | {"deferred_tools_details": {"turns": 2}}), 200),
         (_complete({"prompt_tokens": 80, "completion_tokens": 1201}), 200),
         (_complete({"prompt_tokens": 80, "completion_tokens": 4, "total_tokens": 1}), 200),
         (_complete(None), 200),

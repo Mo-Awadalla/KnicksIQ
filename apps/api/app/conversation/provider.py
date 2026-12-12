@@ -9,11 +9,13 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import httpx
+from app.core.logging import get_logger
 from app.evaluation.attempt_ledger import LedgerError
 from app.evaluation.provider_approval import GuardError
 from app.evaluation.provider_guard import require_run_guard
 from app.evaluation.spend_bound import SpendError
 
+logger = get_logger("knicksiq.conversation.provider")
 MAX_STREAM_BYTES = 1_048_576
 MAX_EVENT_BYTES = 65_536
 MAX_TOOL_CALLS = 16
@@ -240,8 +242,10 @@ async def stream_completion(
                         raise ProviderError("protocol") from exc
                     text = _packet(completion, packet)
                     if guard is not None and completion.finish is not None and "usage" in packet:
-                        usage_packets += 1
-                        terminal_usage = packet["usage"]
+                        # A finish chunk can carry a placeholder before the billing chunk.
+                        if packet["usage"] is not None or usage_packets:
+                            usage_packets += 1
+                            terminal_usage = packet["usage"]
                     if text:
                         yield text
                 if done:
@@ -255,9 +259,15 @@ async def stream_completion(
             if completion.finish is None:
                 raise ProviderError("protocol")
             completion.terminal_received = True
-        if guard is not None and seq is not None and usage_packets == 1:
+        if guard is not None and seq is not None:
             try:
-                guard.settle(seq, terminal_usage)
+                if usage_packets != 1 or not guard.settle(seq, terminal_usage):
+                    logger.warning(
+                        "evaluation.usage_unsettled",
+                        attempt=seq,
+                        usage_packets=usage_packets,
+                        reason="invalid_usage" if usage_packets == 1 else "missing_or_duplicate",
+                    )
             except (GuardError, SpendError, LedgerError, OSError):
                 raise ProviderError("guard") from None
     except httpx.RemoteProtocolError as exc:
