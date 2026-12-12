@@ -50,6 +50,40 @@ async def test_basketball_language_is_not_a_request_for_box_scores(runtime, ques
         assert not any(kind == "checking" for kind, _ in events)
 
 
+async def test_named_player_in_discussion_supersedes_an_older_stat(runtime):
+    await plan(runtime, [text_call("His timing helps Brunson find the open man.")])
+    async with connect(runtime) as client:
+        headers = token()
+        _, rev = await exchange(
+            client, headers, "How many points did Brunson score on January 1, 2026?", 0
+        )
+        _, rev = await exchange(
+            client, headers, "What do you think of Karl-Anthony Towns as a passer?", rev
+        )
+        answer, _ = await exchange(
+            client, headers, "How many total points did he score in the regular season?", rev
+        )
+        assert "Towns" in answer and "51 points" in answer and "Brunson" not in answer, answer
+
+
+async def test_hypothetical_matchup_does_not_borrow_a_different_game(runtime):
+    await plan(runtime, [text_call("I'd have the wings stay home.")])
+    async with connect(runtime) as client:
+        headers = token()
+        _, rev = await exchange(client, headers, "What was the final score on January 1, 2026?", 0)
+        _, rev = await exchange(client, headers, "How would you defend Miami?", rev)
+        answer, _ = await exchange(client, headers, "Who won that game?", rev)
+        assert "?" in answer and "111" not in answer and "BOS" not in answer, answer
+
+
+async def test_ranking_verb_is_not_a_request_for_a_tactic(runtime):
+    await plan(runtime, [])
+    async with connect(runtime) as client:
+        answer, _ = await exchange(client, token(), "Who gets the most rebounds?", 0)
+        assert "Towns" in answer and "30 rebounds" in answer, answer
+    assert not (await state(runtime))["requests"]
+
+
 async def test_unknown_tracking_does_not_publish_points_or_poison_next_stat(runtime):
     await seed(runtime)
     await plan(runtime, [])

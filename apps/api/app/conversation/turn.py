@@ -10,9 +10,9 @@ from typing import Any
 import httpx
 from app.conversation import persona
 from app.conversation.basketball import quiz_messages, quiz_turn
-from app.conversation.facts import FactDesk, wants_facts
+from app.conversation.facts import FactDesk
 from app.conversation.gate import Violation
-from app.conversation.insights import explains_comparison
+from app.conversation.insights import explains_comparison, wants_facts
 from app.conversation.provider import (
     Completion,
     ProviderConfig,
@@ -208,8 +208,8 @@ class Turn:
         else:
             context = ""
             if not found:
-                if kind or persona.talking_hoops(message):
-                    context = await self.desk.season_context()
+                if kind or persona.talking_hoops(message) or self.attempt.facts_state.get("scope"):
+                    context = await self.desk.season_context(message)
                 discussion = persona.discussion(self.attempt.history, message, context, kind)
             messages = discussion or persona.conversation(
                 self.attempt.history, message, settings.analyst_input_tokens

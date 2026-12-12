@@ -54,7 +54,9 @@ owner cannot publish: its next checkpoint or settlement is fenced.
    chat publishes the checked statements together without a model call. If the
    resolver needs a game, player, or measure, chat asks for the missing detail.
    For opinions and open questions, the writer can request a bounded lookup.
-   Only the scope of published facts carries over to follow-ups.
+   Only published facts establish a game or sample for follow-ups. A change
+   to general discussion clears those anchors. A player the fan names in
+   that discussion can still be the subject of the next question.
 4. Each provider call reserves `ANALYST_CALL_RESERVATION_USD` against the
    monthly cutoff first and settles in `finally`. Only a reported `usage.cost`
    lowers the charge; unknown, cancelled, malformed and usage-less calls keep

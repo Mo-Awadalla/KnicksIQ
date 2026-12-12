@@ -20,7 +20,6 @@ from app.conversation.insights import (
     discussion_anchor,
     followup_comparison,
     sample_detail,
-    wants_facts,
 )
 from app.conversation.metric_context import metric_followup
 from app.conversation.publication import PublishedClaim
@@ -54,7 +53,6 @@ PERSISTED_STATE_KEYS = (
 )
 UNAVAILABLE = {"status": "unavailable", "message": "Exact season data is unavailable right now."}
 
-__all__ = ["FactDesk", "lookup_result", "wants_facts"]
 _NARRATIVE = re.compile(
     r"\b(?:play[- ]by[- ]play|possessions?|recaps?|reports?|what happened|describe|explain|"
     r"walk me through|tell the story|moment|sequence|comeback|clutch|late in|"
@@ -81,7 +79,7 @@ class FactDesk:
         self.season = season
         self.request_id = request_id
         self.state = {key: state[key] for key in PERSISTED_STATE_KEYS if key in state}
-        self._previous = self.state
+        self._topic: dict[str, Any] = {"scope": {}}
         self._anchors: dict[str, dict[str, Any]] = {}
         self.budget = evidence_budget
         self.facts: dict[str, PublishedClaim] = {}
@@ -100,7 +98,7 @@ class FactDesk:
             return self.state
         return next(
             (state for key, state in reversed(self._anchors.items()) if key in shown),
-            self._previous,
+            self._topic,
         )
 
     async def close(self) -> None:
@@ -122,12 +120,13 @@ class FactDesk:
             ).scalar_one_or_none()
         return self._session, self._release
 
-    async def season_context(self) -> str:
+    async def season_context(self, message: str) -> str:
         try:
             session, release = await self._open()
             if not release or release.season != self.season:
                 return ""
-            return await team_context(session, release.id)
+            text, self._topic = await team_context(session, release, message)
+            return text
         except SQLAlchemyError as exc:
             logger.warning("conversation.roster_unavailable", error_type=type(exc).__name__)
             return ""

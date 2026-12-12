@@ -5,9 +5,11 @@ from typing import Any
 
 from app.conversation.domain import Exchange
 from app.models.box_score import PlayerGameStat
+from app.models.dataset_release import DatasetRelease
 from app.models.game import Game
 from app.models.player import Player
 from app.services.query_operations import normalize_text
+from app.services.query_players import resolve_player_mentions
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -47,11 +49,13 @@ def quiz_messages(question: str, guess: str | None, answer: str, ref: str) -> li
     return [{"role": "system", "content": instruction}, {"role": "user", "content": content}]
 
 
-async def team_context(db: AsyncSession, release_id: int) -> str:
+async def team_context(
+    db: AsyncSession, release: DatasetRelease, message: str
+) -> tuple[str, dict[str, Any]]:
+    release_id = release.id
     players = await db.execute(
         select(
-            Player.full_name,
-            Player.position,
+            Player,
             func.sum(PlayerGameStat.three_pointers_attempted),
             func.sum(PlayerGameStat.field_goals_attempted),
         )
@@ -65,20 +69,28 @@ async def team_context(db: AsyncSession, release_id: int) -> str:
             PlayerGameStat.team_id == "NYK",
             PlayerGameStat.minutes > 0,
         )
-        .group_by(Player.id, Player.full_name, Player.position)
+        .group_by(Player.id)
         .order_by(func.sum(PlayerGameStat.minutes).desc(), Player.id)
-        .limit(10)
     )
+    roster = []
     names = []
-    for name, position, threes, attempts in players:
-        role = f"{name} ({position})" if position else name
+    for player, threes, attempts in players:
+        roster.append(player)
+        if len(names) == 10:
+            continue
+        role = player.full_name
+        if player.position:
+            role += f" ({player.position})"
         if attempts and threes == 0:
             role += " [interior option, not a floor spacer]"
         elif attempts and threes > attempts / 2:
             role += " [mostly shoots threes]"
         names.append(role)
     if not names:
-        return ""
+        return "", {"scope": {}}
+    subjects, ambiguous = resolve_player_mentions(
+        message, roster, typo_threshold=1.0, allow_fuzzy=False
+    )
     wins = await db.scalar(
         select(func.count())
         .select_from(Game)
@@ -97,4 +109,5 @@ async def team_context(db: AsyncSession, release_id: int) -> str:
     )
     if wins == 16:
         context += " The Knicks won the championship that season. Speak in hindsight."
-    return context
+    scope = {"player_ids": subjects} if subjects and not ambiguous else {}
+    return context, {"scope": scope, "release": release.version}

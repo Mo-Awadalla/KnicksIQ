@@ -81,7 +81,8 @@ _TACTICAL_FOLLOWUP = re.compile(
 Discussion = Literal["lesson", "strategy", "interpret"]
 _EXPLICIT_EVIDENCE = re.compile(
     r"\b(?:how many|how much|per game|average|total|record|stat line|actual play|"
-    r"box score (?:for|against)|show me (?:the )?(?:numbers|stats)|who won|final score)\b",
+    r"box score (?:for|against)|show me (?:the )?(?:numbers|stats)|who won|final score|"
+    r"who \w+ the (?:most|fewest) (?:points|assists|rebounds|blocks|steals|minutes|threes))\b",
     re.I,
 )
 _LESSON = re.compile(
@@ -99,7 +100,8 @@ _STRATEGY = re.compile(
     r"if (?:we|they|their|he|that|the|a)|if .{1,42} (?:misses|sits|helps|goes)|"
     r"pretend (?:that|we|they|the)|draw(?:ing)? up|who (?:gets|takes|handles|guards|sets)|"
     r"(?:sell me|do we rely|are you fine|would that|what if|what about the risk)|"
-    r"how does .{1,40} change|what (?:could|would) go wrong)\b",
+    r"how does .{1,40} change|what (?:could|would) go wrong|same (?:answer|idea)|"
+    r"(?:they|we) go (?:small|big)|roster|type of player|more important)\b",
     re.I,
 )
 _INTERPRET = re.compile(
@@ -135,9 +137,11 @@ def discussion(
         return None
     if kind == "lesson" or plain:
         direction = (
-            "Teach the exact idea asked about in everyday language. Use a concrete example "
-            "involving Knicks teammates. Follow the last action if the fan says 'it' or 'that'. "
-            "Be precise about who guards whom. Do not ask for a game to explain a rule."
+            "Speak to someone watching their first game. Explain the idea in everyday words "
+            "with one visible cue, like the direction a defender turns. No coaching jargon. "
+            "Explain what the player actually does and why it works. Follow the last action "
+            "if the fan says 'it' or 'that'. For rules, separate what counts from what might "
+            "happen next. Contact alone isn't a foul and a foul needn't mean free throws."
         )
     elif kind == "interpret":
         direction = (
@@ -149,11 +153,13 @@ def discussion(
         direction = (
             "Lead with your own answer to the specific question, even if it isn't about tactics. "
             "If asked to choose, pick a side. Give a concrete basketball reason, not a slogan. "
-            "For a play, name who handles the ball, the teammate he can find and why he's free. "
-            "Answer 'who' with a player's name. For counters, stick to the same players, "
-            "respect the fan's condition and explain which option it takes away. "
-            "If asked about risk, explain how the play could break down or lose the ball. "
-            "Avoid absolutes. Only push back on claims the fan actually made."
+            "For roster needs, weigh the players already filling that role. For tactics, "
+            "walk through one realistic action. Name who handles the ball and which defender "
+            "leaves which Knick open. A defender staying home is still covering his man. "
+            "For counters, keep the same players and respect what the fan changed. "
+            "Choose one coverage that fits the opposing lineup. If someone attacks the glass, "
+            "say who gets back. Explain turnover risk if asked what could go wrong. "
+            "Only challenge claims the fan made. Avoid absolutes and invented past events."
         )
     system = (
         "Talk hoops like a knowledgeable Knicks fan, in two or three short sentences. "

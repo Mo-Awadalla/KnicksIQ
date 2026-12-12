@@ -62,7 +62,7 @@ _COUNT_ASK = re.compile(r"\b(?:how many|number of|count(?:ing)?)\b")
 _MARGIN_MEASURE = re.compile(r"\b(?:margin|margins|point differential|differential)\b")
 _LEADER_ASK = re.compile(
     r"\bwho led\b|\bwho leads\b|\bwho lead\b|\bled the (?:team|knicks|club)\b"
-    r"|\bteam leader\b|\bwho (?:had|has|scored|grabbed|recorded|made) the most\b"
+    r"|\bteam leader\b|\bwho (?:had|has|gets|scored|grabbed|recorded|made) the most\b"
     r"|\bwhich player\b.*\b(?:most|led)\b|\btop scorer\b"
 )
 _SCORING_WORD = re.compile(r"\b(?:scor\w*|points?)\b")
