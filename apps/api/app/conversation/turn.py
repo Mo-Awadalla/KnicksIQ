@@ -9,8 +9,10 @@ from typing import Any
 
 import httpx
 from app.conversation import persona
+from app.conversation.basketball import quiz_messages, quiz_turn
 from app.conversation.facts import FactDesk, wants_facts
 from app.conversation.gate import Violation
+from app.conversation.insights import explains_comparison
 from app.conversation.provider import (
     Completion,
     ProviderConfig,
@@ -118,7 +120,9 @@ class Turn:
                     status,
                     reason if status == "interrupted" else "",
                     self.text,
-                    self.desk.persisted_state(),
+                    self.desk.persisted_state(self.publication.shown)
+                    if status == "complete"
+                    else None,
                 )
             self.emit("settled", {"request_id": request_id, "snapshot": snapshot.public()})
             outcome = status
@@ -163,17 +167,44 @@ class Turn:
         config = provider_config(settings)
         if config is None:
             return "interrupted", "unavailable"
-        messages = persona.conversation(
-            self.attempt.history, self.attempt.message, settings.analyst_input_tokens
-        )
-        if wants_facts(self.attempt.message):
+        message = self.attempt.message
+        found = None
+        discussion = None
+        quiz = quiz_turn(self.attempt.history, message)
+        prior = self.attempt.history[-1].reply.id if self.attempt.history else ""
+        if (
+            quiz
+            or wants_facts(message, self.attempt.facts_state)
+            or explains_comparison(message, self.attempt.facts_state, prior)
+        ):
             self.quality.prefetch = True
             self.emit("checking", {"request_id": self.attempt.request_id})
-            found = await self.desk.lookup(self.attempt.message)
-            if found["status"] == "found":
+            found = await self.desk.lookup(quiz[0] if quiz else message)
+        refs = self.desk.answer_refs
+        if quiz and self.desk.leader and len(refs) == 1:
+            messages = quiz_messages(
+                quiz[0], message if quiz[1] else None, self.desk.leader, refs[0]
+            )
+            if not quiz[1]:
+                refs = []
+                self.desk.facts.clear()
+        elif refs and not quiz:
+            messages = persona.answer_request(message, refs)
+        else:
+            context = ""
+            if not found:
+                if persona.talking_hoops(message):
+                    context = await self.desk.season_context()
+                discussion = persona.discussion(self.attempt.history, message, context)
+            messages = discussion or persona.conversation(
+                self.attempt.history, message, settings.analyst_input_tokens
+            )
+            if context and not discussion:
+                messages[0]["content"] += "\n" + context
+            if found and found["status"] == "found":
                 messages.insert(-1, persona.facts_note(found["facts"], found.get("message")))
-            elif found["status"] == "unavailable":
-                messages.insert(-1, persona.unavailable_note())
+            elif found:
+                messages.insert(-1, persona.lookup_note(found))
         timeout = httpx.Timeout(settings.ai_request_timeout_seconds, connect=5.0)
         async with httpx.AsyncClient(
             timeout=timeout, trust_env=False, follow_redirects=False
@@ -181,7 +212,12 @@ class Turn:
             while True:
                 if self.quality.calls >= settings.analyst_max_model_calls:
                     return "interrupted", "incomplete"
-                offer_tools = self.quality.tool_rounds < settings.analyst_max_tool_rounds
+                offer_tools = (
+                    not refs
+                    and not quiz
+                    and not discussion
+                    and self.quality.tool_rounds < settings.analyst_max_tool_rounds
+                )
                 completion, said, violation = await self._call(
                     client, config, messages, offer_tools
                 )
@@ -201,6 +237,10 @@ class Turn:
                     messages.extend(await self._answer(completion.tool_calls))
                     continue
                 if completion.finish == "stop":
+                    if not self.text or any(
+                        self.desk.facts[ref].authority not in self.publication.shown for ref in refs
+                    ):
+                        return "interrupted", "incomplete"
                     return "complete", ""
                 self.quality.truncated = True
                 return "interrupted", "incomplete"

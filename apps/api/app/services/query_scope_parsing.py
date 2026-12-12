@@ -9,16 +9,22 @@ from __future__ import annotations
 
 import calendar
 import re
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal
 
 from app.models.game import Game
 from app.services.query_comparison_specs import MONTH_NAMES
 from app.services.query_operations import normalize_text
 
-INTERVAL_WORDING = re.compile(r"\b(between|from|through|until)\b")
+INTERVAL_WORDING = re.compile(r"\b(between|from|through|until|since|before|after)\b")
 
 _METRICS = {
+    "ppg": "points",
+    "apg": "assists",
+    "rpg": "rebounds",
+    "mpg": "minutes",
+    "minutes": "minutes",
+    "playing time": "minutes",
     "point": "points",
     "points": "points",
     "scoring": "points",
@@ -88,6 +94,24 @@ def _month_day_dates(q: str, games: list[Game]) -> list[date]:
         except ValueError:
             continue
     return resolved
+
+
+def directional_dates(q: str, day: date) -> tuple[date | None, date | None]:
+    """Translate a single directional date into inclusive archive bounds."""
+    match = re.search(
+        r"\b(after|before|since|through|from)\s+(?=20\d{2} \d{2} \d{2}\b|(?:"
+        + "|".join(MONTH_NAMES)
+        + r") \d{1,2}\b)",
+        q,
+    )
+    if not match:
+        return day, day
+    direction = match.group(1)
+    if direction == "before":
+        return None, day - timedelta(days=1)
+    if direction == "through":
+        return None, day
+    return day + timedelta(days=direction == "after"), None
 
 
 def _named_year(q: str) -> int | None:

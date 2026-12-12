@@ -27,7 +27,12 @@ from app.services.query_comparison_specs import (
     TeamMeasure,
     WindowSpec,
 )
-from app.services.query_comparison_windows import WINDOW_ASK, window_rows
+from app.services.query_comparison_windows import (
+    WINDOW_ASK,
+    WINDOW_COUNT,
+    window_count,
+    window_rows,
+)
 from app.services.query_operations import normalize_text
 
 _ALL_STAR = re.compile(r"\ball[ -]?stars?\b")
@@ -44,8 +49,8 @@ _PHASE_SEASON = re.compile(r"\b(?:regular|post)[ -]?season\b")
 # A player comparison windows observed appearances, which the game-window grammar never
 # matches: "his last 2 appearances" is a unit of rows, not of team games.
 _APPEARANCE_WINDOW = re.compile(
-    r"\b(?P<position>first|last|final|previous)\s+(?P<count>\d{1,2})\s+"
-    r"(?:observed\s+|nba\s+)?appearances?\b"
+    rf"\b(?P<position>first|last|final|previous)\s+(?P<count>{WINDOW_COUNT})\s+"
+    r"(?:(?:regular|post)[ -]season\s+)?(?:observed\s+|nba\s+)?appearances?\b"
 )
 
 
@@ -54,7 +59,7 @@ def appearance_window(normalized: str) -> WindowSpec | None:
     matches = list(_APPEARANCE_WINDOW.finditer(normalized))
     if len(matches) != 1:
         return None
-    count = int(matches[0].group("count"))
+    count = window_count(matches[0].group("count"))
     if not count:
         return None
     position: Literal["first", "last"] = (
@@ -175,11 +180,30 @@ def _opponents(ctx: ComparisonContext) -> tuple[ComparisonGroup, ...] | None:
 
 def _windows(ctx: ComparisonContext) -> tuple[ComparisonGroup, ...] | None:
     seen: dict[str, WindowSpec] = {}
-    for match in WINDOW_ASK.finditer(ctx.normalized):
+    matches = sorted(
+        [*WINDOW_ASK.finditer(ctx.normalized), *_APPEARANCE_WINDOW.finditer(ctx.normalized)],
+        key=lambda match: match.start(),
+    )
+    if matches:
+        leading = re.search(
+            rf"\b(?P<position>first|last|final|previous)\s+(?P<count>{WINDOW_COUNT})\s+"
+            r"(?:to|and|than|vs|versus)\s+(?:(?:his|her|their|the)\s+)?$",
+            ctx.normalized[: matches[0].start()],
+        )
+        if leading:
+            matches.insert(0, leading)
+        matches.extend(
+            re.finditer(
+                rf"\b(?:to|and|than|vs|versus)\s+(?:(?:his|her|their|the)\s+)?"
+                rf"(?P<position>first|last|final|previous)\s+(?P<count>{WINDOW_COUNT})\b",
+                ctx.normalized,
+            )
+        )
+    for match in matches:
         position: Literal["first", "last"] = (
             "first" if match.group("position") == "first" else "last"
         )
-        count = int(match.group("count"))
+        count = window_count(match.group("count"))
         if count:
             seen.setdefault(f"{position}:{count}", WindowSpec(position=position, count=count))
     if len({window.position for window in seen.values()}) < 2:

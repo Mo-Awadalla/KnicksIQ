@@ -1,6 +1,6 @@
 # KnicksIQ production runbook
 
-Production serves one immutable 2025–26 archive release. The API never migrates, seeds, ingests, generates reports, or mutates basketball data at startup. Qdrant, Redis, and OpenRouter are required for the LLM-primary path but remain optional for availability; Postgres and one validated active release are the only dependencies required for deterministic answers.
+KnicksIQ uses one immutable 2025-26 archive. The API reads basketball data. It does not migrate, seed or ingest it at startup. Chat needs Redis for conversation state and the spending limit. It needs an allowed model for replies. A ready API alone does not prove chat works.
 
 ## Liveness, readiness, and the container probe
 
@@ -96,10 +96,10 @@ database grants, hosted health and directory membership remain separate producti
 
 ## Failed deployment and rollback
 
-1. Stop promotion if `/health/ready` or the synthetic archive/analyst checks fail.
+1. Stop promotion if readiness, the chat shell, the retired routes or the approved chat checks fail.
 2. Keep the previous Render image active. Migrations are expand-only, so the previous image remains compatible.
 3. If activation already occurred, mark the previous validated `dataset_releases` row active and the failed row staged. Switch Qdrant aliases back to the prior versioned collections.
-4. Verify archive totals, one known game, one box score, one report, and one deterministic analyst question.
+4. Verify the restored data version and totals against the approved bundle. With provider approval, ask for a specific play and the score of the same game. Refresh and confirm both replies remain visible.
 
 ## Database restore and rebuild
 
@@ -111,9 +111,17 @@ database grants, hosted health and directory membership remain separate producti
 
 ## Dependency outage
 
-- Qdrant: leave the API up; responses fall back to deterministic Postgres answers with `degraded=true`. Rebuild or resume the cluster, validate counts and Recall@5, then switch aliases.
-- Redis: AI synthesis and shared caching are disabled during the outage. In-process limits protect one instance and deterministic facts remain available. A restarted free Key Value instance loses only reconstructible rate-limit, cache, and AI budget state; a lost monthly ledger restarts at zero (see below).
-- OpenRouter or budget exhaustion: deterministic phrasing remains available. Production uses `OPENROUTER_MONTHLY_CUTOFF_USD=2` from `render.yaml`; the `8.0` code default applies only where the variable is absent, which is never a production figure. Do not raise the application cutoff without owner approval. The application cutoff is enforced in-process only, so an independent provider-side monthly limit is a separate control that must be set and confirmed by the owner (see verification requirements).
+- If Qdrant fails, check retrieval separately. A box score does not prove that a play or report was retrieved. Restore the index and verify the corpus and Recall@5 before promotion.
+- If Redis fails, recover conversation storage before retrying any uncertain request. A lost ledger restarts at zero. Verify the independent provider cap.
+- If the provider fails or the budget runs out, expect an interrupted reply. Preserve any delivered text. Never treat an HTTP 200 stream as proof of a complete answer.
+
+### Optional statistical profiles
+
+Leave `ANALYST_RADAR_ENABLED` off until the profiles match the active release. The offline worker uses the `radar` extra. The API reads the profiles and verifies its numbers against the archived box scores. If the profiles are unavailable, discovery can still use the existing catalog.
+
+The scheduled workflow requires `RADAR_NIGHTLY_ENABLED=true` and the `radar-staging` environment. It selects the current season. A nightly refresh does not backfill the 2025-26 archive or switch the public chat to another season. Keep the staging database and Qdrant credentials separate from the read-only API role.
+
+For a local check, set `DB_URL`, `QDRANT_URL` and `REDIS_URL` to disposable loopback services. Restore the approved archive and its profiles first. Run `uv run --frozen --package knicksiq-worker --extra radar python -m tools.radar.verify`. Verify the direct opponent sample before interpreting the separate group of similar defenses.
 
 ### Analyst reports “Model or budget unavailable”
 
@@ -130,10 +138,9 @@ The application cutoff bounds reservations only while the ledger survives.
 `PERSIST` removes expiry but does not prevent LRU eviction.
 A verified provider-side limit must independently bound total billed usage.
 
-A turn whose model call was not attempted because the ledger was exhausted still
-commits a deterministic answer. Check `llm_validated` and the response `outcome`, not
-just HTTP 200 or `state_committed`, and verify with a new turn ID: committed sessions
-replay their original response by design.
+Check the latest reply in the settled snapshot. A budget stop interrupts the reply.
+Use **Retry reply** to start another attempt after the problem is resolved.
+Replaying a request reads the saved conversation without starting another generation.
 
 Historical record (policy since superseded): on 2026-09-22 the production ledger was
 absent while Redis sessions worked; provider monthly usage was $0, lifetime usage was
@@ -170,17 +177,13 @@ and breadcrumbs.
 
 ## Verification and promotion
 
-`search_archive` records the fused ranking it actually emitted, bound to the request id
-and release, in the same `tool_calls` trace with `stage: "retrieval"`. Recovery searches
-record it too. The recorded ordering is not truncated to flatter a metric, and provider
-call timing is read only from the `orchestrate`, `revise` and `review` stages.
+Use the [release checklist](release-checklist.md) to verify the tested commit. Measure
+narrative retrieval with its own source labels and ranked results. Do not use a chat
+transcript as proof of document recall.
 
-Run `uv run --package knicksiq-api python -m app.evaluation.analyst_probe` against the
-configured provider. `ANALYST_PROVIDER_FORMAT=json_schema` enables strict schema
-and OpenRouter `require_parameters`; the explicit default `json_object` still
-requires local schema validation. No model substitution occurs.
-
-Run the repeated conversation harness against a private API:
+The streaming capability probe and repeated conversation check both use the configured
+provider. Get approval for the provider and budget before running either. Use a private
+API and the same model as the candidate:
 
 ```sh
 uv run --package knicksiq-api python -m app.evaluation.analyst_evaluation \
@@ -196,19 +199,10 @@ completion, naturalness and latency classifications must be supplied separately.
 Missing measurements fail the gate helper. Existing release approvals remain
 required; this implementation does not automatically promote or deploy.
 
-The production model is `deepseek/deepseek-v4.1-flash`, selected explicitly by the
-owner on 2026-09-22. Production uses JSON-object output with local schema checks,
-`AI_REASONING_EFFORT=none`, latency-prioritized OpenRouter routing, and required
-parameter support. This keeps provider reasoning from consuming the bounded JSON
-output allowance. The independent whole-answer review remains mandatory.
-The production application cutoff is now $2, matching the owner’s available
-credit; the original $8 default was not increased.
-
-DeepSeek passed Action, ProposedAnswer and AnswerReview capability probes and
-produced validated discovery answers against the active archive. These smoke
-checks are not a completed release evaluation: repeated six-turn completion,
-held-out human reviewer calibration, Recall@5 and warm p95 gates remain unproven.
-Earlier NVIDIA and Nex probe artifacts are historical, not evidence for DeepSeek.
+Check `AI_CHAT_MODEL` against `OPENROUTER_ALLOWED_MODELS` in the blueprint and on the
+running service. The app uses streamed replies. A capability probe cannot approve the
+quality of a reply or its supporting facts. Use the [service evaluation procedure](evaluation-service.md)
+for the signed run and independent review.
 
 Development conversations and a separate held-out reviewer challenge draft live
 under `app/evaluation/analyst-fixtures/`. Draft expected verdicts are explicitly

@@ -68,6 +68,7 @@ class Settings(BaseSettings):
     qdrant_timeout_seconds: int = Field(default=5, ge=1)
     qdrant_collection: str = "knicksiq_possessions"
     rag_qdrant_enabled: bool = False
+    analyst_radar_enabled: bool = False
     rag_qdrant_cloud_inference: bool = False
     rag_hybrid_enabled: bool = False
     rag_reranker_enabled: bool = False

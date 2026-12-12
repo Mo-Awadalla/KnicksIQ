@@ -87,7 +87,7 @@ class AnalystTools:
             REFERENTIAL_ASK.search(self.question)
             or re.search(
                 r"\b(he|him|his|another|different player)\b"
-                r"|^\s*(why|now|and|what about)",
+                r"|^\s*(why|now|and|what about|how about)",
                 self.question,
                 re.I,
             )
@@ -102,9 +102,6 @@ class AnalystTools:
             games=self.games,
         )
         if not named_player and self.scope.player_ids:
-            # This turn named no player, so the operation was decided without a subject.
-            # The inherited player is verified state, so the decision is taken again with
-            # it instead of keeping the statless premise it produced.
             self.scope = reclassify_with_subject(self.scope, self.question)
         self.scope = clarification(
             self.question,
@@ -177,6 +174,8 @@ class AnalystTools:
                 for g in games
                 if (self.score(g)[0] > self.score(g)[1]) == (scope.game_result == "W")
             ]
+        if scope.player_ids and scope.relative_game_count and "appearance" in self.question.lower():
+            return games
         return window_games(games, scope)
 
     def considered_games(self, scope: ResolvedQuery) -> list[Game]:

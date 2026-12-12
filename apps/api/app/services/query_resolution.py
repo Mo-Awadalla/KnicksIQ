@@ -22,7 +22,7 @@ from app.services.query_comparison_windows import (
     single_opponent_premise,
     single_window,
 )
-from app.services.query_comparisons import all_star_break, resolve_comparison
+from app.services.query_comparisons import all_star_break, appearance_window, resolve_comparison
 from app.services.query_operation_decisions import classify_operation
 from app.services.query_operations import (
     Operation,
@@ -42,6 +42,7 @@ from app.services.query_scope_parsing import (
     _month_interval,
     _named_year,
     _periods,
+    directional_dates,
     games_in_scope,
 )
 from app.services.team_aliases import team_ids_in_text
@@ -169,15 +170,13 @@ async def resolve_query(
         allow_fuzzy=not postgres,
     )
     if not player_ids and not ambiguous_players and postgres:
-        # pg_trgm proposes a deliberately small candidate set; the stricter
-        # deterministic similarity/margin checks above still decide whether
-        # automatic typo resolution is safe.
+        eligible = {p.id for p in players}
         proposed: dict[int, Player] = {}
         for candidate in name_candidates(question):
             similarity = func.word_similarity(candidate, func.lower(Player.full_name))
             proposal_stmt = (
                 select(Player)
-                .where(similarity >= 0.3)
+                .where(Player.id.in_(eligible), similarity >= 0.3)
                 .order_by(similarity.desc(), Player.id)
                 .limit(5)
             )
@@ -201,7 +200,8 @@ async def resolve_query(
     latest_date = games[-1].game_date if games else None
     relative_count: int | None = None
     relative_position: Literal["first", "last"] | None = None
-    window = single_window(q)
+    appearances = appearance_window(q) if player_ids else None
+    window = single_window(q) or appearances
     if window is not None:
         relative_count, relative_position = window.count, window.position
     elif re.search(r"\b(?:last|previous)\s+game\b", q):
@@ -226,11 +226,8 @@ async def resolve_query(
         date_start, date_end = _month_interval(named_months, named_year, games, q, latest_date)
     elif len(named_months) == 1:
         date_start, date_end = _month_interval(named_months, named_year, games, q, latest_date)
-    if explicit_dates and "since" in q:
-        date_end = latest_date
-    elif explicit_dates and "before" in q:
-        date_start = games[0].game_date if games else None
-        date_end = explicit_dates[0]
+    if len(explicit_dates) + len(month_days) == 1:
+        date_start, date_end = directional_dates(q, (explicit_dates or month_days)[0])
 
     season_type = (
         "playoffs"
@@ -363,7 +360,7 @@ async def resolve_query(
     resolved_game_ids: list[int] = []
     if comparison.spec is not None:
         resolved_game_ids = []
-    elif relative_count == 1 and candidates:
+    elif relative_count == 1 and candidates and appearances is None:
         # A one-game window is that game. A longer window is a property of the filtered
         # population, applied once where the population is read; pre-selecting its tail
         # here is what turned a first-N ask into the last games.

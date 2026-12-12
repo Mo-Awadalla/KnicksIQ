@@ -6,7 +6,18 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+from app.conversation.basketball import team_context
 from app.conversation.event_window import event_window
+from app.conversation.fact_text import bounded, fact_statement
+from app.conversation.insights import (
+    analysis_result,
+    answer_refs,
+    discussion_anchor,
+    followup_comparison,
+    grouped_claim,
+    sample_detail,
+    wants_facts,
+)
 from app.conversation.publication import PublishedClaim
 from app.core.db import AsyncSessionLocal
 from app.core.logging import get_logger
@@ -20,23 +31,25 @@ from app.services.query_operations import RANKING_OPERATIONS, normalize_text
 from app.services.query_players import _player_aliases
 from app.services.team_aliases import TEAM_ALIASES
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 MAX_QUESTION_CHARS = 300
 MAX_FACTS_PER_LOOKUP = 8
 MAX_NARRATIVE_FACTS = 3
 MAX_NARRATIVE_CHARS = 280
-PERSISTED_STATE_KEYS = ("scope", "scope_origin", "release")
+PERSISTED_STATE_KEYS = (
+    "scope",
+    "scope_origin",
+    "release",
+    "comparison",
+    "sample",
+    "delivered_fact_ids",
+    "last_subjects",
+)
 UNAVAILABLE = {"status": "unavailable", "message": "Exact season data is unavailable right now."}
 
-_FACT_ASK = re.compile(
-    r"\b(?:how many|how much|score[ds]?|scoring|final|points?|pts|rebounds?|boards|assists?|"
-    r"steals?|blocks?|turnovers?|minutes|threes|three[- ]pointers?|shooting|shot|percent(?:age)?|"
-    r"field goals?|free throws?|plus[- ]minus|record|averag\w*|stats?|stat ?line|box score|"
-    r"play[- ]by[- ]play|possessions?|recaps?|what happened|who (?:led|won|scored)|beat|lost to|"
-    r"margin|won by|lost by|wins?|losses|streak)\b",
-    re.IGNORECASE,
-)
+__all__ = ["FactDesk", "lookup_result", "wants_facts"]
 _NARRATIVE = re.compile(
     r"\b(?:play[- ]by[- ]play|possessions?|recaps?|reports?|what happened|describe|explain|"
     r"walk me through|tell the story|moment|sequence|comeback|clutch|late in|"
@@ -58,25 +71,17 @@ _STATUS = {
 logger = get_logger("knicksiq.conversation.facts")
 
 
-def wants_facts(message: str) -> bool:
-    return _FACT_ASK.search(message) is not None
-
-
-def _bounded(text: str, limit: int) -> str:
-    text = " ".join(text.split())
-    if len(text) <= limit:
-        return text
-    cut = text.rfind(" ", 0, limit - 1)
-    return text[: cut if cut > 0 else limit - 1] + "\u2026"
-
-
 class FactDesk:
     def __init__(self, season: str, state: dict[str, Any], evidence_budget: int, request_id: str):
         self.season = season
         self.request_id = request_id
         self.state = {key: state[key] for key in PERSISTED_STATE_KEYS if key in state}
+        self._previous = self.state
+        self._anchors: dict[str, dict[str, Any]] = {}
         self.budget = evidence_budget
         self.facts: dict[str, PublishedClaim] = {}
+        self.answer_refs: list[str] = []
+        self.leader: str | None = None
         self.lexicon: dict[str, frozenset[str]] = {}
         self._team_aliases()
         self._references: dict[tuple[str, str], str] = {}
@@ -84,8 +89,13 @@ class FactDesk:
         self._session: AsyncSession | None = None
         self._release: DatasetRelease | None = None
 
-    def persisted_state(self) -> dict[str, Any]:
-        return {key: self.state[key] for key in PERSISTED_STATE_KEYS if key in self.state}
+    def persisted_state(self, shown: set[str] | None = None) -> dict[str, Any]:
+        if shown is None:
+            return self.state
+        return next(
+            (state for key, state in reversed(self._anchors.items()) if key in shown),
+            self._previous,
+        )
 
     async def close(self) -> None:
         if self._session is not None:
@@ -105,6 +115,19 @@ class FactDesk:
                 )
             ).scalar_one_or_none()
         return self._session, self._release
+
+    async def season_context(self) -> str:
+        try:
+            session, release = await self._open()
+            if not release or release.season != self.season:
+                return ""
+            return await team_context(session, release.id)
+        except SQLAlchemyError as exc:
+            logger.warning("conversation.roster_unavailable", error_type=type(exc).__name__)
+            return ""
+        finally:
+            await self.close()
+            self._release = None
 
     def _alias(self, alias: str, identity: str) -> None:
         normalized = normalize_text(alias)
@@ -149,17 +172,41 @@ class FactDesk:
             session, release = await self._open()
             if release is None:
                 return UNAVAILABLE
-            tools = AnalystTools(session, release, question, self.season, self.state)
+            state = dict(self.state)
+            if state.get("release") != release.version:
+                state.pop("sample", None)
+                state.pop("comparison", None)
+            tools = AnalystTools(session, release, question, self.season, state)
             await tools.prepare()
+            if detail := sample_detail(tools, self.state):
+                ref = self._register(detail)
+                if not ref:
+                    return {"status": "limit", "message": "No room for the complete sample."}
+                self._anchors[detail.authority] = self.state
+                self.answer_refs = [ref]
+                return {"status": "found", "facts": [{"ref": ref, "text": detail.text}]}
             players = {player.id: player for _, player in tools.rows}
             for player in players.values():
                 for alias in _player_aliases(player):
                     self._alias(alias, f"player:{player.id}")
-            result = await lookup_result(tools, request_id=self.request_id)
-            self.state = {
-                key: tools.state[key] for key in PERSISTED_STATE_KEYS if key in tools.state
-            }
-            return self._outcome(tools, result)
+            tools.request_id = self.request_id
+            result = await followup_comparison(tools, self.state)
+            if result is None:
+                result = await lookup_result(tools, request_id=self.request_id)
+            outcome = self._outcome(tools, result)
+            if outcome["status"] == "found":
+                for fact in outcome["facts"]:
+                    claim = self.facts[fact["ref"]]
+                    self._anchors[claim.authority] = discussion_anchor(tools, result, claim)
+                refs = [fact["ref"] for fact in outcome["facts"]]
+                self.state = self._anchors[self.facts[refs[0]].authority]
+                if self.lookups == 1:
+                    self.answer_refs = answer_refs(tools, result, refs)
+                    if len(result.claims) == 1 and result.claims[0].metric_id.endswith(":leader"):
+                        leader = result.claims[0].value
+                        if isinstance(leader, dict):
+                            self.leader = leader["name"]
+            return outcome
         except Exception as exc:
             logger.warning("conversation.lookup_failed", error_type=type(exc).__name__)
             await self.close()
@@ -192,11 +239,16 @@ class FactDesk:
     def _outcome(self, tools: AnalystTools, result: ToolResult) -> dict[str, Any]:
         status = _STATUS[result.status]
         event_window = any(claim.metric_id == "event_window" for claim in result.claims)
-        numeric = [
-            self._project(tools, claim)
-            for claim in result.claims
-            if claim.metric_id != "event_window"
-        ]
+        grouped = grouped_claim(tools, result)
+        numeric = (
+            [grouped]
+            if grouped
+            else [
+                self._project(tools, claim)
+                for claim in result.claims
+                if claim.metric_id != "event_window"
+            ]
+        )
         narrative = [
             item
             for item in result.evidence
@@ -251,7 +303,7 @@ class FactDesk:
             body: dict[str, Any] = {"status": "found", "facts": facts}
             messages = [coverage_note] if coverage_note else []
             if result.status == "incomplete_coverage":
-                messages.append(_bounded(result.message, 200))
+                messages.append(bounded(result.message, 200))
             if messages:
                 body["message"] = " ".join(messages)[:200]
             return body
@@ -259,10 +311,10 @@ class FactDesk:
             status = "limit" if statements or (event_window and narrative == []) else "not_found"
         return_body: dict[str, Any] = {
             "status": status,
-            "message": _bounded(coverage_note or result.message, 200),
+            "message": bounded(coverage_note or result.message, 200),
         }
         if result.choices:
-            return_body["choices"] = [_bounded(choice, 60) for choice in result.choices[:8]]
+            return_body["choices"] = [bounded(choice, 60) for choice in result.choices[:8]]
         return return_body
 
     @staticmethod
@@ -308,7 +360,7 @@ class FactDesk:
                 pass
         return PublishedClaim(
             authority=claim.claim_id,
-            text=self._statement(tools, claim),
+            text=fact_statement(tools, claim),
             subject=claim.subject_id,
             value=value,
             metric=metric if value is not None else None,
@@ -333,66 +385,6 @@ class FactDesk:
             game_entities=self._game_entities(tools, game_ids),
         )
 
-    def _statement(self, tools: AnalystTools, claim: VerifiedClaim) -> str:
-        statement = _bounded(claim.statement, 400)
-        ids = set(claim.game_ids or [])
-        games = sorted(
-            (game for game in tools.games if game.id in ids),
-            key=lambda game: (game.game_date, game.id),
-        )
-        if len(games) != len(ids):
-            raise ValueError("Claim game is outside the resolved release")
-        game = games[0] if len(games) == 1 else None
-        game_bound = (
-            game is not None
-            and str(game.game_date) in statement
-            and all(
-                re.search(rf"\b{re.escape(team)}\b", statement)
-                for team in (game.away_team_id, game.home_team_id)
-            )
-        )
-        context = []
-        if not game_bound:
-            if claim.season not in statement:
-                context.append(claim.season)
-            phase = claim.season_type or "all season phases"
-            if phase.casefold() not in statement.casefold():
-                context.append(phase)
-        if game is not None:
-            if not game_bound:
-                context.append(f"{game.game_date}, {game.away_team_id} at {game.home_team_id}")
-        elif games:
-            opponents = sorted(
-                {
-                    game.away_team_id if game.home_team_id == "NYK" else game.home_team_id
-                    for game in games
-                }
-            )
-            opponents_label = (
-                ", ".join(opponents) if len(opponents) <= 3 else f"{len(opponents)} opponents"
-            )
-            context.append(f"{len(games)} games against {opponents_label}")
-            context.append(f"{games[0].game_date} to {games[-1].game_date}")
-        for key, labels in (
-            ("home_away", {"home": "home games", "away": "away games"}),
-            ("game_result", {"win": "wins", "loss": "losses"}),
-        ):
-            value = claim.filters.get(key)
-            if value in labels:
-                context.append(labels[value])
-        periods = claim.filters.get("periods")
-        if periods:
-            context.append("periods " + ", ".join(str(period) for period in periods))
-        window = claim.window or {}
-        for position in ("first", "last"):
-            count = window.get(f"{position}_n")
-            if count is not None:
-                basis = window.get("basis", "games").replace("_", " ")
-                context.append(f"{position} {count} {basis}")
-        if window.get("all_star_break") in {"before", "after"}:
-            context.append(f"{window['all_star_break']} the All-Star break")
-        return f"{statement.rstrip('.')} ({'; '.join(context)})." if context else statement
-
     def _narrative(self, tools: AnalystTools, text: str, game_id: int | None) -> str:
         game = next((item for item in tools.games if item.id == game_id), None)
         where = (
@@ -400,11 +392,14 @@ class FactDesk:
             if game is not None
             else f"a {tools.release.season} game"
         )
-        return f"From {where}: {_bounded(text, MAX_NARRATIVE_CHARS)}"
+        return f"From {where}: {bounded(text, MAX_NARRATIVE_CHARS)}"
 
 
 async def lookup_result(tools: AnalystTools, *, request_id: str) -> ToolResult:
     tools.request_id = request_id
+    result = await analysis_result(tools)
+    if result is not None:
+        return result
     result = await event_window(tools)
     if result is None:
         call = FactDesk._call(tools, tools.question)

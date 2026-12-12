@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from app.models.game import Game
 from app.models.game_event import GameEvent
-from app.services.analyst_citations import requested_sources
+from app.services.analyst_citations import PLAY_EXAMPLE, requested_sources
 from app.services.analyst_dispatch import season_matches
 from app.services.analyst_provenance import event_projection, row_receipt
 from app.services.archive_clock import GameMoment, moment_from_question
@@ -71,7 +71,14 @@ async def event_window(tools: AnalystTools) -> ToolResult | None:
     if (
         scope is None
         or scope.operation_reason
-        or scope.operation is not None
+        or (
+            scope.operation is not None
+            and not (
+                scope.operation == "player_metric"
+                and PLAY_EXAMPLE.search(tools.question)
+                and not (scope.metric or scope.stat or scope.threshold)
+            )
+        )
         or scope.comparison is not None
     ):
         return None
@@ -145,6 +152,19 @@ async def event_window(tools: AnalystTools) -> ToolResult | None:
             message="Play-by-play for this event window is temporarily unavailable.",
             scope={"release": tools.release.version, **scope.model_dump(mode="json")},
         )
+    if whole_game and PLAY_EXAMPLE.search(tools.question):
+        eligible = [
+            event
+            for event in events
+            if (not scope.player_ids or event.player_id in scope.player_ids)
+            and _seconds(event) is not None
+            and event.description
+        ]
+        example = next(
+            (e for e in eligible if e.team_id == "NYK" and e.event_type == "made_shot"),
+            next((e for e in eligible if e.team_id == "NYK"), None),
+        )
+        events = [example] if example else eligible[:1]
     if regulation:
         periods = [4] if duration else [1, 2, 3, 4]
     elif overtime:

@@ -25,16 +25,17 @@ _NUMBER_WORDS = {
     "nine": 9,
     "ten": 10,
 }
+WINDOW_COUNT = r"\d{1,2}|" + "|".join(_NUMBER_WORDS)
 _WINDOW_QUALIFIER = (
     r"(?:regular season|postseason|post season|playoff|playoffs|home|road|away|"
     r"conference|archived|knicks)\s+"
 )
 WINDOW_ASK = re.compile(
-    r"\b(?P<position>first|last|final|previous)\s+(?P<count>\d{1,2})\s+"
+    rf"\b(?P<position>first|last|final|previous)\s+(?P<count>{WINDOW_COUNT})\s+"
     r"(?:" + _WINDOW_QUALIFIER + r"){0,2}games?\b"
 )
 _COUNT_PREMISE = re.compile(
-    r"\b(?:the\s+)?(?P<count>one|two|three|four|five|six|seven|eight|nine|ten|\d{1,2})\s+"
+    rf"\b(?:the\s+)?(?P<count>{WINDOW_COUNT})\s+"
     r"(?:knicks\s+|archived\s+)?games?\b"
 )
 
@@ -45,7 +46,7 @@ def single_window(normalized: str) -> WindowSpec | None:
     if len(matches) != 1:
         return None
     match = matches[0]
-    count = int(match.group("count"))
+    count = window_count(match.group("count"))
     if not count:
         return None
     position: Literal["first", "last"] = "first" if match.group("position") == "first" else "last"
@@ -65,12 +66,15 @@ def window_rows(rows: list[Any], window: WindowSpec) -> list[Any]:
     return rows[:count] if window.position == "first" else rows[-count:]
 
 
+def window_count(raw: str) -> int:
+    return int(raw) if raw.isdigit() else _NUMBER_WORDS[raw]
+
+
 def _premise_count(normalized: str) -> int | None:
     match = _COUNT_PREMISE.search(normalized)
     if match is None:
         return None
-    raw = match.group("count")
-    return _NUMBER_WORDS.get(raw) or (int(raw) if raw.isdigit() else None)
+    return window_count(match.group("count"))
 
 
 def single_opponent_premise(

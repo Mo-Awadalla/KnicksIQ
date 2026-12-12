@@ -145,6 +145,11 @@ def apply_inherited_scope(
         for key in _INHERITED_KEYS:
             if whole_population and key != "player_ids":
                 continue
+            if key == "game_ids" and any(
+                getattr(scope, axis) and getattr(scope, axis) != prior.get(axis)
+                for axis in ("season_type", "home_away", "opponent_id", "game_result")
+            ):
+                continue
             if key == "game_result" and is_record_request(question):
                 continue
             if own_population and key in _POPULATION_KEYS:

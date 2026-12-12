@@ -29,6 +29,7 @@ knicksiq-export-release = "worker_app.release_export:export_main"
 knicksiq-create-report-review-pack = "worker_app.release_export:review_pack_main"
 
 [project.optional-dependencies]
+radar = ["numpy>=2.0"]
 test = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",

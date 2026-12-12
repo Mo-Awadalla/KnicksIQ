@@ -4,6 +4,8 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
+from app.services.team_aliases import team_ids_in_text
+
 MAX_SENTENCE_CHARS = 400
 MAX_REJECTED_CHARS = 448
 
@@ -148,9 +150,52 @@ def _label_comparison(text: str, quotes: _Quotes) -> bool:
     return bool(_COMPARISON_END.fullmatch(terminal))
 
 
+ViolationReason = Literal[
+    "unbound_number",
+    "unknown_reference",
+    "unsupported_quote",
+    "unsupported_transaction",
+    "unsupported_game",
+]
+
+_ROSTER_MOVE = re.compile(
+    r"\b(?:traded(?!\s+(?:baskets|buckets|shots|leads|runs|threes|wins|blows)\b)|"
+    r"waived|signed (?:with|by|a contract)|acquired (?:him|them|[A-Z]\w+)|"
+    r"(?:instead of|after|before|since|by) trading (?:for|away))\b",
+    re.I,
+)
+_COUNTERFACTUAL = re.compile(
+    r"\b(?:what if|if|imagine|suppose|hypothetically|would have|could have|should have|"
+    r"would be|could be|should be|might be|to be)\b[^,;.!?]*$",
+    re.I,
+)
+
+
+_GAME_CLAIM = re.compile(
+    r"\b(?:was|were|had|saw|won|lost|played|scored|beat|struggled|pushed|used|went|"
+    r"that (?:game|stretch|night|series))\b.*?\b(?:against|versus|vs)\b",
+    re.I,
+)
+
+
+def unverified_game(text: str) -> bool:
+    match = _GAME_CLAIM.search(text)
+    if not match or _COUNTERFACTUAL.search(text[: match.start()]):
+        return False
+    return bool(team_ids_in_text(text[match.end() :]) - {"NYK"})
+
+
+def unverified_move(text: str) -> bool:
+    for match in _ROSTER_MOVE.finditer(text):
+        before = text[: match.start()]
+        if not _COUNTERFACTUAL.search(before) or match[0].lower().startswith("instead of"):
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class Violation:
-    reason: Literal["unbound_number", "unknown_reference", "unsupported_quote"]
+    reason: ViolationReason
     detail: Literal["value", "entity", "metric", "qualifier", "owner", "none"] = "none"
     withheld: str = ""
 

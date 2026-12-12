@@ -16,9 +16,12 @@ from app.conversation.gate import (
     MAX_SENTENCE_CHARS,
     REFERENCE,
     Violation,
+    ViolationReason,
     _quotes,
     _unbound_number,
     _unsupported_quote,
+    unverified_game,
+    unverified_move,
 )
 from app.services.query_operations import normalize_text
 
@@ -102,7 +105,7 @@ class Publication:
 
     def _violation(
         self,
-        reason: Literal["unbound_number", "unknown_reference", "unsupported_quote"],
+        reason: ViolationReason,
         detail: Literal["value", "entity", "metric", "qualifier", "owner", "none"],
         draft: str,
     ) -> Violation:
@@ -176,6 +179,8 @@ class Publication:
         return None
 
     def _compile(self, draft: str) -> str | Violation:
+        if re.fullmatch(r"(?:\s*\[f\d{1,3}\])+\s*[.!]?\s*", draft):
+            draft = re.sub(r"\[f\d{1,3}\]", r"[\g<0>]", draft)
         refs = [match.group(1) for match in REFERENCE.finditer(draft)]
         if any(ref not in self.facts for ref in refs):
             return self._violation("unknown_reference", "none", draft)
@@ -188,7 +193,11 @@ class Publication:
         checked = _ERA.sub(" ", _SEASON.sub(" ", _LIST_MARKER.sub(" ", plain)))
         if _unsupported_quote(checked, previous):
             return self._violation("unsupported_quote", "none", draft)
+        if unverified_move(checked):
+            return self._violation("unsupported_transaction", "none", draft)
         claims = [self.facts[ref] for ref in dict.fromkeys(refs)]
+        if not claims and unverified_game(checked):
+            return self._violation("unsupported_game", "none", draft)
         if _unbound_number(checked):
             detail = self._bind(plain, claims)
             if detail is not None:

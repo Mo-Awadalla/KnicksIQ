@@ -47,6 +47,7 @@ STAT_ALIASES = {
 # Registry stat keys that are stored player columns, so a count aggregate can read them.
 COUNT_COLUMNS = {field: field for field in PLAYER_FIELDS}
 RATE_STATS = {
+    "three_point_attempt_share": ("three_pointers_attempted", "field_goals_attempted"),
     "field_goal_percentage": ("field_goals_made", "field_goals_attempted"),
     "three_pointers_made:percentage": ("three_pointers_made", "three_pointers_attempted"),
     "free_throws_made:percentage": ("free_throws_made", "free_throws_attempted"),

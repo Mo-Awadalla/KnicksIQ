@@ -24,6 +24,7 @@ _NAME_STOPWORDS = {
     "against",
     "average",
     "before",
+    "break",
     "compare",
     "game",
     "games",

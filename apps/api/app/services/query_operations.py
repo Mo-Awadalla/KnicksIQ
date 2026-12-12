@@ -169,7 +169,7 @@ _THRESHOLD_ASK = re.compile(
 _MARGIN_SUBJECT = re.compile(
     r"\b(?:margin|won by|lost by|win by|lose by|beat\b.*\bby|by the most)\b"
 )
-_AVERAGE_ASK = re.compile(r"\b(?:average|avg|mean|per game|per appearance)\b")
+_AVERAGE_ASK = re.compile(r"\b(?:average|avg|mean|per game|per appearance|[parm]pg)\b")
 _TOTAL_ASK = re.compile(r"\b(?:total|totals|combined)\b")
 _OPPONENT_SUBJECT = re.compile(r"\b(?:opponents?|allow\w*|held?|holding|hold)\b")
 # A follow-up that points back at an earlier game, stretch or possession. It is answerable
@@ -193,7 +193,6 @@ _PLAYER_STAT_ASKS: tuple[tuple[re.Pattern[str], str], ...] = (
         re.compile(r"\b(?:three|3)[ -]point(?:ers?)?\s+(?:percentage|pct|percent|accuracy)\b"),
         "three_point_percentage",
     ),
-    (re.compile(r"\bfrom three\b|\bthree[ -]point shooting\b"), "three_point_percentage"),
     (
         re.compile(r"\bfield[ -]goal\s+(?:percentage|pct|percent)\b"),
         "field_goal_percentage",
@@ -203,6 +202,14 @@ _PLAYER_STAT_ASKS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bassist[ -](?:to[ -])?turnover ratio\b"), "assist_turnover_ratio"),
     (re.compile(r"\btriple[ -]doubles?\b"), "triple_doubles"),
     (re.compile(r"\bdouble[ -]doubles?\b"), "double_doubles"),
+)
+_THREE_POINT_ACCURACY_SHORTHAND = re.compile(r"\bfrom three\b|\bthree[ -]point shooting\b")
+_THREE_POINT_ATTEMPT_SHARE = re.compile(
+    r"\b(?:share|percent(?:age)?|fraction|proportion)\s+of\s+"
+    r"(?:(?:all|his|her|their|the)\s+)*(?:[a-z]+(?: s|s)\s+)?(?:field goals?\s+)?"
+    r"(?:shots?|attempts?)\s+"
+    r"(?:(?:came|come|were|are|taken)\s+)?(?:from\s+(?:three|3)|threes)\b"
+    r"|\b(?:(?:three|3) point attempt share|3pa rate|3pa fga)\b"
 )
 _STARTS_ASK = re.compile(
     r"\bhow many (?:games|starts)\b[^.?!]*\bstart(?:ed|s)?\b|\bhow many starts\b"
@@ -261,10 +268,18 @@ def _threshold(q: str) -> ThresholdSpec | None:
     )
 
 
+def names_three_point_attempt_share(normalized_question: str) -> bool:
+    return bool(_THREE_POINT_ATTEMPT_SHARE.search(normalized_question))
+
+
 def _player_stat(q: str) -> str | None:
     for pattern, stat in _PLAYER_STAT_ASKS:
         if pattern.search(q):
             return stat
+    if re.search(r"\bhow many threes\b.*\b(?:make|made|hit)\b", q):
+        return None
+    if _THREE_POINT_ACCURACY_SHORTHAND.search(_THREE_POINT_ATTEMPT_SHARE.sub("", q)):
+        return "three_point_percentage"
     return "starts" if _STARTS_ASK.search(q) else None
 
 
