@@ -182,7 +182,7 @@ def discussion(
     if kind == "lesson" or plain:
         direction = (
             "Speak to someone watching their first game. Explain the idea in everyday words "
-            "with one visible cue. Explain what a player does and why. Avoid coaching jargon. "
+            "with one visible cue. Use a Knick by name in a hypothetical example. Avoid jargon. "
             "For rules, separate what counts from what might happen next. "
             "Explain advantages in words rather than counting the players involved."
         )
@@ -214,7 +214,7 @@ def discussion(
         + " "
         + context
         + " "
-        + court_context(message, history)
+        + court_context(message, history, strategy=kind == "strategy")
     )
     messages = [{"role": "system", "content": system}]
     for exchange in history[-2:]:

@@ -51,9 +51,14 @@ _READS = (
         "trap. Look for the teammate the second defender left, before the next rotation.",
     ),
     (
-        r"glass|rebound\w*|crash\w*|transition",
-        "Sending a player after a miss improves "
-        "second chances but leaves fewer defenders back. Getting back sacrifices that rebound.",
+        r"offensive (?:glass|rebounds?)|crash\w*|getting back",
+        "Sending a player after an offensive rebound improves second chances but "
+        "leaves fewer defenders back. Getting back sacrifices that rebound.",
+    ),
+    (
+        r"zone|box(?:ing)? out|defensive rebounds?",
+        "On a defensive rebound, find an opponent to box out. In a zone, guarding "
+        "an area can make it harder to tell who should block out each opponent.",
     ),
     (
         r"assists?|dimes?",
@@ -67,17 +72,51 @@ _READS = (
         "means an inbound pass. Legal defenders can slide or retreat without reaching in.",
     ),
     (
-        r"fast breaks?|transition",
+        r"fast breaks?|(?:run|running|push|pushing) in transition",
         "Push before the defense gets set. If the defense is back or passing lanes are "
         "covered, slowing down avoids a forced shot or turnover.",
     ),
 )
 
 
-def court_context(message: str, history: tuple[Exchange, ...]) -> str:
+_ATTACK = re.compile(
+    r"\b(?:we (?:have the ball|need (?:a bucket|to score))|(?:we|you) attack|our offense|"
+    r"pick and (?:roll|pop)|draw(?:ing)? up|they (?:trap|blitz)|"
+    r"(?:get|gets|getting|drive|drives|driving) (?:into|to) the (?:paint|lane|rim))\b"
+)
+_DEFEND = re.compile(
+    r"\b(?:on defense|our defense|defensive (?:game )?plan|man to man|"
+    r"(?:go|play|mix in|switch to) (?:a )?zone|need (?:a |one )?stop|"
+    r"(?:guard|defend|cover) (?:the|their) (?:best|primary|top)|they have the ball)\b"
+)
+
+
+def _possession(current: str, previous: str) -> str:
+    for q in (current, previous):
+        attack, defend = _ATTACK.search(q), _DEFEND.search(q)
+        if attack and defend:
+            break
+        if defend:
+            return (
+                "The opponent has the ball. The Knicks defend and box out on the miss. "
+                "Explain the defensive choice, not our scoring."
+            )
+        if attack:
+            return (
+                "The Knicks have the ball. Follow the ball handler, a teammate and the "
+                "opponent guarding him. If asked about risk, explain where the ball could be lost."
+            )
+    return ""
+
+
+def court_context(message: str, history: tuple[Exchange, ...], *, strategy: bool) -> str:
     prior = history[-1].message if history and history[-1].reply.status == "complete" else ""
-    topic = normalize_text(f"{message} {prior}")
-    return " ".join(note for terms, note in _READS if re.search(rf"\b(?:{terms})\b", topic))
+    current, previous = normalize_text(message), normalize_text(prior)
+    topic = f"{current} {previous}"
+    notes = [note for terms, note in _READS if re.search(rf"\b(?:{terms})\b", topic)]
+    if strategy and (side := _possession(current, previous)):
+        notes.append(side)
+    return " ".join(notes)
 
 
 def quiz_turn(history: tuple[Exchange, ...], message: str) -> tuple[str, bool] | None:
@@ -156,10 +195,10 @@ async def team_context(
         message, roster, typo_threshold=1.0, allow_fuzzy=False
     )
     context = (
-        "Knicks teammates and where they took shots in the regular season:\\n"
+        "Some Knicks teammates and where they took shots in the regular season:\n"
         + "\\n".join(names)
         + "\\nUse shot locations for offense only. Keep teammates on the same side. "
-        "Refer to opponents by role."
+        "Refer to opponents by role. Don't claim that only one player has a skill."
     )
     if re.search(
         r"\b(?:title|champions?|championship|contenders?|won it all|win it all)\b", message, re.I
