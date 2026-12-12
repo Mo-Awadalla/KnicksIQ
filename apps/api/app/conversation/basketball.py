@@ -91,23 +91,26 @@ async def team_context(
     subjects, ambiguous = resolve_player_mentions(
         message, roster, typo_threshold=1.0, allow_fuzzy=False
     )
-    wins = await db.scalar(
-        select(func.count())
-        .select_from(Game)
-        .where(
-            Game.release_id == release_id,
-            Game.season_type == "playoffs",
-            Game.status == "final",
-            ((Game.home_team_id == "NYK") & (Game.home_score > Game.away_score))
-            | ((Game.away_team_id == "NYK") & (Game.away_score > Game.home_score)),
-        )
-    )
     context = (
         f"Knicks teammates with regular-season roles: {', '.join(names)}. "
         "Keep them on the same side. When the Knicks attack, refer to the opposing "
         "defender by role, not by a teammate's name."
     )
-    if wins == 16:
-        context += " The Knicks won the championship that season. Speak in hindsight."
+    if re.search(
+        r"\b(?:title|champions?|championship|contenders?|won it all|win it all)\b", message, re.I
+    ):
+        wins = await db.scalar(
+            select(func.count())
+            .select_from(Game)
+            .where(
+                Game.release_id == release_id,
+                Game.season_type == "playoffs",
+                Game.status == "final",
+                ((Game.home_team_id == "NYK") & (Game.home_score > Game.away_score))
+                | ((Game.away_team_id == "NYK") & (Game.away_score > Game.home_score)),
+            )
+        )
+        if wins == 16:
+            context += " The Knicks won the championship that season."
     scope = {"player_ids": subjects} if subjects and not ambiguous else {}
     return context, {"scope": scope, "release": release.version}

@@ -69,7 +69,9 @@ _QUANTITY_FILLER = re.compile(
 _REPORTED_QUANTITY = re.compile(r"\b(?:according to|in the official report)\b", re.IGNORECASE)
 _CONCEPT = re.compile(
     r"\b(?:two-way|one-on-one|three-and-d|one-two punch|two-man game|"
-    r"three-point(?:ers?| shooting| line)?|zero-sum|one-off|at one point)\b",
+    r"three-point(?:ers?| shooting| line)?|zero-sum|one-off|at one point|"
+    r"(?:2[-–]3|3[-–]2|1[-–]3[-–]1|two-three|three-two|one-three-one) (?:matchup )?zone|"
+    r"per (?:100|one hundred) possessions)\b",
     re.IGNORECASE,
 )
 _TACTIC = re.compile(r"\b(?:two-for-one|fifty-fifty)\b", re.IGNORECASE)

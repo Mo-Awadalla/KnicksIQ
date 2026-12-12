@@ -50,6 +50,39 @@ async def test_basketball_language_is_not_a_request_for_box_scores(runtime, ques
         assert not any(kind == "checking" for kind, _ in events)
 
 
+@pytest.mark.parametrize(
+    ("opener", "counter"),
+    [
+        ("Should we close with Jalen Brunson?", "But he can cut if his man ignores him, right?"),
+        ("Would you use Towns or Robinson?", "Now we need a stop. Still your guy?"),
+        ("Do we rely on Brunson too much?", "How do you open it up if the defense crowds him?"),
+    ],
+)
+async def test_tactical_counter_does_not_request_an_unrelated_stat(runtime, opener, counter):
+    take = "I'd keep him involved."
+    reply = "Send him behind the help defender for a cut."
+    await plan(runtime, [text_call(take), text_call(reply)])
+    async with connect(runtime) as client:
+        headers = token()
+        _, rev = await exchange(client, headers, opener, 0)
+        answer, _ = await exchange(client, headers, counter, rev)
+    assert answer == reply
+    assert "tools" not in (await state(runtime))["requests"][-1]
+
+
+async def test_clarify_an_unnamed_subject_and_distinguish_a_future_trade_from_a_proposal(runtime):
+    proposal = "I'd keep Hart for his rebounding."
+    await plan(runtime, [text_call(proposal)])
+    async with connect(runtime) as client:
+        first, _ = await exchange(client, token(), "Explain their offense.", 0)
+        assert "?" in first and "game" in first.lower()
+        headers = token()
+        news, rev = await exchange(client, headers, "What trade should New York make tomorrow?", 0)
+        assert "can't" in news and "trade" in news
+        take, _ = await exchange(client, headers, "Would you trade Hart for a shooter?", rev)
+        assert take == proposal
+
+
 async def test_named_player_in_discussion_supersedes_an_older_stat(runtime):
     await plan(runtime, [text_call("His timing helps Brunson find the open man.")])
     async with connect(runtime) as client:

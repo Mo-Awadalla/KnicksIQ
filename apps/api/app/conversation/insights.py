@@ -91,7 +91,7 @@ def wants_facts(message: str, state: dict[str, Any] | None = None) -> bool:
         or _DISCOVERY.search(message)
         or _MATCHUP.search(message)
         or (state and state.get("sample") and metric_question(message))
-        or (state and state.get("scope") and (_FOLLOW.search(message) or phase_only(q)))
+        or (state and state.get("scope_origin") and (_FOLLOW.search(message) or phase_only(q)))
     )
 
 

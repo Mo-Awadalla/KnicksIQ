@@ -171,12 +171,14 @@ class Turn:
         message = self.attempt.message
         found = None
         discussion = None
-        if limit := tracking_limit(normalize_text(message)):
+        if limit := tracking_limit(normalize_text(message)) or persona.missing_context(
+            message, self.attempt.history
+        ):
             await self._publish(limit)
             return "complete", ""
         quiz = quiz_turn(self.attempt.history, message)
         prior = self.attempt.history[-1].reply.id if self.attempt.history else ""
-        kind = persona.discussion_kind(message)
+        kind = persona.discussion_kind(message, self.attempt.history)
         if (
             quiz
             or explains_comparison(message, self.attempt.facts_state, prior)
