@@ -5,7 +5,12 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.conversation.metric_context import metric_question, short_average
+from app.conversation.metric_context import (
+    discovery_state,
+    metric_question,
+    sample_population,
+    short_average,
+)
 from app.conversation.publication import PublishedClaim
 from app.services.analyst_citations import requested_sources
 from app.services.analyst_dispatch import season_matches
@@ -218,9 +223,7 @@ def discussion_anchor(
             }
     candidate = next((c for c in result.candidates if claim.authority in c.claim_ids), None)
     if candidate:
-        seen = tools.state.get("delivered_fact_ids", [])
-        state["delivered_fact_ids"] = [*seen[-9:], candidate.fact_id]
-        state["last_subjects"] = [subject]
+        state.update(discovery_state(tools, candidate, verified))
     state["scope"] = data
     return state
 
@@ -246,8 +249,7 @@ def sample_detail(tools: AnalystTools, state: dict[str, Any]) -> PublishedClaim 
     target = value["sample_size_games"]
     base = value.get("baseline_sample_size")
     if not base:
-        units = value["denominator_name"].replace("_", " ")
-        text = f"For {name}, that's {value['denominator_value']:g} {units} across {target} games."
+        text = sample_population(name, sample)
     elif plain:
         text = _plain_comparison(name, sample["directions"], state["comparison"]["split"])
     elif sample["metric"] == "3pa_rate":

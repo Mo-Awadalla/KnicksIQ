@@ -52,8 +52,14 @@ _READS = (
     ),
     (
         r"foul\w*|whistle|contact",
-        "Legal defenders may move laterally or retreat. Planted "
-        "feet don't guarantee legal contact. Free throws depend on shooting and bonus rules.",
+        "A scorer draws a foul when a defender makes illegal contact. Shooting fouls earn "
+        "free throws even before the bonus. An ordinary non-shooting foul before the bonus "
+        "means an inbound pass. Legal defenders can slide or retreat without reaching in.",
+    ),
+    (
+        r"fast breaks?|transition",
+        "Push before the defense gets set. If the defense is back or passing lanes are "
+        "covered, slowing down avoids a forced shot or turnover.",
     ),
 )
 

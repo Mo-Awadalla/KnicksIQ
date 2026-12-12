@@ -4,11 +4,12 @@ import re
 from typing import Any
 
 from app.conversation.publication import PublishedClaim
+from app.services.analyst_discovery import BOX_STATS, box_line
 from app.services.analyst_dispatch import season_matches
 from app.services.analyst_player_stats import observed_appearances
 from app.services.analyst_stat_metrics import METRICS, RADAR_METRICS, summarize
 from app.services.analyst_tools import AnalystTools
-from app.services.evidence_contracts import SampleFloor, ToolResult, VerifiedClaim
+from app.services.evidence_contracts import Candidate, SampleFloor, ToolResult, VerifiedClaim
 from app.services.query_operations import normalize_text
 from app.services.query_resolution import ResolvedQuery
 from app.services.season_scope import PHASE_LABELS, phase_only
@@ -60,11 +61,61 @@ def short_average(claim: VerifiedClaim) -> dict[str, Any] | None:
     return None
 
 
+_BOX_METRICS = {f"{stat}_per_game": METRICS[f"{stat}_per_game"] for stat in BOX_STATS}
+
+
+def discovery_state(
+    tools: AnalystTools, candidate: Candidate, claim: VerifiedClaim | None
+) -> dict[str, Any]:
+    seen = tools.state.get("delivered_fact_ids", [])
+    state: dict[str, Any] = {
+        "delivered_fact_ids": [*seen[-9:], candidate.fact_id],
+        "last_subjects": [candidate.subject_id],
+    }
+    if claim and claim.metric_id == "box_score" and isinstance(claim.value, dict):
+        state["sample"] = {
+            "subject": claim.subject_id,
+            "authority": claim.claim_id,
+            "reply_id": tools.request_id,
+            "metric": "box_score",
+            "values": {**claim.value, "sample_size_games": 1, "low_sample_warning": True},
+        }
+    return state
+
+
+def sample_population(name: str, sample: dict[str, Any]) -> str:
+    value = sample["values"]
+    n = value["sample_size_games"]
+    if sample["metric"] == "box_score":
+        if n == 1:
+            return f"{name} had {box_line(value)} in that game."
+        return f"{name} averaged {box_line(value)} across {n} appearances."
+    units = value["denominator_name"].replace("_", " ")
+    return f"For {name}, that's {value['denominator_value']:g} {units} across {n} games."
+
+
 def _explain(sample: dict[str, Any], name: str, question: str) -> str:
     value = sample["values"]
     key = sample["metric"]
-    label = (METRICS.get(key) or RADAR_METRICS[key]).name.lower()
     count = value["sample_size_games"]
+    if key == "box_score":
+        if _PROOF.search(question):
+            limit = "That's a small sample. " if value["low_sample_warning"] else ""
+            return (
+                f"No. {limit}{name}'s box score alone doesn't show improvement. "
+                "Compare similar minutes, opponents and responsibilities first."
+            )
+        if count == 1 and value["assists"] and not value["turnovers"]:
+            return (
+                f"{name} set up {value['assists']} made "
+                f"{'basket' if value['assists'] == 1 else 'baskets'} without a turnover. "
+                "His point total misses that part of his contribution."
+            )
+        return (
+            sample_population(name, sample)
+            + " The scoring alone misses his work on the boards and as a passer."
+        )
+    label = (METRICS.get(key) or RADAR_METRICS[key]).name.lower()
     if _PROOF.search(question):
         limit = (
             "That's a small sample." if value["low_sample_warning"] else "That's just one measure."
@@ -163,25 +214,20 @@ async def metric_followup(
     games = {g.id: g for g in tools.selected_games(target) if g.status == "final"}
     observed, _, _ = observed_appearances(tools, player_id, games)
     key = sample["metric"]
-    metric = METRICS.get(key) or RADAR_METRICS[key]
+    metrics = _BOX_METRICS if key == "box_score" else {key: METRICS.get(key) or RADAR_METRICS[key]}
     rows = [stat for stat, _ in observed]
-    summaries = await summarize(tools, {phase: rows}, player_id, {key: metric}) if rows else None
-    if not summaries or summaries[phase][key] is None:
+    summaries = await summarize(tools, {phase: rows}, player_id, metrics) if rows else None
+    if not summaries or any(summaries[phase][k] is None for k in metrics):
         return ToolResult(
             status="no_matching_results",
-            message=(
-                f"No usable denominator for {metric.name.lower()} here. Do not substitute points."
-            ),
+            message="No usable sample for that measure here. Do not substitute a different stat.",
         )
     totals = summaries[phase]
     name = observed[0][1].full_name
-    measured = totals[key]
-    denominator = totals[metric.denominator]
     n = totals["appearances"]
-    small = n < 5 or totals["minutes"] < 100 or (metric.scale == 100 and denominator < 25)
-    unit = "%" if metric.scale == 100 and key != "ft_rate" else ""
+    floor = SampleFloor(minutes=100)
+    small = n < floor.games or totals["minutes"] < floor.minutes
     label = PHASE_LABELS[phase]
-    display = f"{measured:.2f}".rstrip("0").rstrip(".")
     if target.opponent_id:
         label += f" against {target.opponent_id}"
     if target.home_away:
@@ -189,25 +235,49 @@ async def metric_followup(
     if target.game_result:
         label += " in wins" if target.game_result == "W" else " in losses"
     text = "I can't verify his current injury status. " if mixed else ""
-    text += (
-        f"In the {label}, {name}'s {metric.name.lower()} was {display}{unit} "
-        f"over {n} games ({totals['minutes']:.1f} minutes"
-    )
-    if metric.denominator == "field_goals_attempted":
-        text += f", {denominator} shots"
-    text += ")."
+    if key == "box_score":
+        measured = {stat: totals[f"{stat}_per_game"] for stat in BOX_STATS}
+        values: dict[str, Any] = {stat: round(v, 1) for stat, v in measured.items()}
+        if n == 1:
+            text += (
+                f"In the {label}, {name} had {box_line(values)} in his only observed appearance."
+            )
+        else:
+            text += f"In the {label}, {name} averaged {box_line(values)} across {n} appearances."
+        denominator, numerator, units = n, None, "box score per appearance"
+    else:
+        metric = metrics[key]
+        measured = totals[key]
+        denominator = totals[metric.denominator]
+        numerator = totals[metric.numerator]
+        units = metric.name
+        small = small or (metric.scale == 100 and denominator < 25)
+        unit = "%" if metric.scale == 100 and key != "ft_rate" else ""
+        display = f"{measured:.2f}".rstrip("0").rstrip(".")
+        text += (
+            f"In the {label}, {name}'s {metric.name.lower()} was {display}{unit} "
+            f"over {n} games ({totals['minutes']:.1f} minutes"
+        )
+        if metric.denominator == "field_goals_attempted":
+            text += f", {denominator} shots"
+        text += ")."
+        values = {
+            "denominator_value": denominator,
+            "numerator": numerator,
+            "denominator_name": metric.denominator,
+        }
     if small:
         text += " That's a small sample."
     claim = tools.claim(
         subject=sample["subject"],
         metric=key,
         value=measured,
-        unit=metric.name,
+        unit=units,
         games=[games[row.game_id] for row in rows],
         scope=target,
         sample=n,
         denominator=denominator,
-        numerator=totals[metric.numerator],
+        numerator=numerator,
         statement=text,
         evidence=[tools.receipt(games[s.game_id], s, p) for s, p in observed],
     )
@@ -223,12 +293,13 @@ async def metric_followup(
             "values": {
                 "sample_size_games": n,
                 "low_sample_warning": small,
-                "denominator_value": denominator,
-                "numerator": totals[metric.numerator],
-                "denominator_name": metric.denominator,
+                **values,
             },
         },
     }
+    if prior.get("last_subjects") == [sample["subject"]]:
+        data["last_subjects"] = prior["last_subjects"]
+        data["delivered_fact_ids"] = prior["delivered_fact_ids"]
     return PublishedClaim(
         authority=claim.claim_id,
         subject=sample["subject"],

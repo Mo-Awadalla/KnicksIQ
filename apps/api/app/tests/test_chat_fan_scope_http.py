@@ -83,6 +83,62 @@ async def test_clarify_an_unnamed_subject_and_distinguish_a_future_trade_from_a_
         assert take == proposal
 
 
+async def test_explaining_a_discovery_preserves_the_subject_for_the_next_five_turns(runtime):
+    engine = create_async_engine(runtime.url)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                update(Game).where(Game.nba_game_id == "analytics-1").values(season_type="playoffs")
+            )
+    finally:
+        await engine.dispose()
+    await plan(runtime, [text_call("A single game can't establish a trend.")] * 3)
+    async with connect(runtime) as client:
+        headers = token()
+        first, rev = await exchange(client, headers, "Give me an interesting stat.", 0)
+        assert "Towns" in first and "18 points" in first
+        assert "1 turnover on" in first
+        explanation, rev = await exchange(client, headers, "Why is that interesting?", rev)
+        other, rev = await exchange(client, headers, "Another one about a different player.", rev)
+        assert "Brunson" in other and "Towns" not in other, other
+        assert "Towns" in explanation and "rebounds" in explanation
+        playoffs, rev = await exchange(client, headers, "Now only playoff games.", rev)
+        proof, rev = await exchange(client, headers, "Does that prove he was playing better?", rev)
+        mixed, _ = await exchange(
+            client,
+            headers,
+            "Is he injured today, and how did he perform in the archived playoffs?",
+            rev,
+        )
+    for answer in (playoffs, mixed):
+        assert all(
+            x in answer for x in ("Brunson", "playoffs", "20", "rebounds", "assists", "turnovers")
+        ), answer
+        assert "Towns" not in answer and "30 points" not in answer
+    assert "No" in proof and "Brunson" in proof and "sample" in proof
+    assert "can't verify" in mixed and "injury" in mixed
+
+
+@pytest.mark.parametrize(
+    ("lesson", "followup"),
+    [
+        ("What exactly is a fast break against Boston?", "When would we NOT want to do that?"),
+        (
+            "What does it mean when a guard draws a foul?",
+            "What could a defender do about it against Boston?",
+        ),
+    ],
+)
+async def test_followup_to_a_rules_question_stays_a_lesson(runtime, lesson, followup):
+    await plan(runtime, [text_call("Watch where the defenders are.")] * 2)
+    async with connect(runtime) as client:
+        headers = token()
+        for revision, question in enumerate((lesson, followup)):
+            events = await turn(client, headers, message(question, revision * 2))
+            assert not any(kind == "checking" for kind, _ in events), question
+            assert settled(events)["exchanges"][-1]["reply"]["status"] == "complete"
+
+
 async def test_named_player_in_discussion_supersedes_an_older_stat(runtime):
     await plan(runtime, [text_call("His timing helps Brunson find the open man.")])
     async with connect(runtime) as client:

@@ -89,7 +89,7 @@ _EXPLICIT_EVIDENCE = re.compile(
     re.I,
 )
 _LESSON = re.compile(
-    r"\b(?:what(?:'s| is) (?:a|an|the difference|the point of)|what does .{1,50} mean|"
+    r"\b(?:what(?:'s|(?: exactly)? is) (?:a|an|the difference|the point of)|what does .{1,50} mean|"
     r"(?:is|are) .{1,55} the same as|how (?:can|do) i (?:tell|know)|"
     r"what should i (?:watch|look for)|what happens (?:if|when|after|to)|"
     r"what does .{1,55} do (?:after|when|if)|(?:job|role) as (?:a|the)|"
@@ -137,7 +137,14 @@ def missing_context(message: str, history: tuple[Exchange, ...]) -> str | None:
 def discussion_kind(message: str, history: tuple[Exchange, ...]) -> Discussion | None:
     if _EXPLICIT_EVIDENCE.search(message):
         return None
-    if _LESSON.search(message):
+    if _LESSON.search(message) or (
+        history
+        and history[-1].reply.status == "complete"
+        and _LESSON.search(history[-1].message)
+        and re.search(
+            r"\b(?:what|when|why|how) (?:could|would|should|can)\b.+\b(?:that|it)\b", message, re.I
+        )
+    ):
         return "lesson"
     if _INTERPRET.search(message):
         return "interpret"
@@ -174,7 +181,8 @@ def discussion(
         direction = (
             "Speak to someone watching their first game. Explain the idea in everyday words "
             "with one visible cue. Explain what a player does and why. Avoid coaching jargon. "
-            "For rules, separate what counts from what might happen next."
+            "For rules, separate what counts from what might happen next. "
+            "Explain advantages in words rather than counting the players involved."
         )
     elif kind == "interpret":
         direction = (
