@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.conversation.metric_context import metric_question
+from app.conversation.metric_context import metric_question, short_average
 from app.conversation.publication import PublishedClaim
 from app.services.analyst_citations import requested_sources
 from app.services.analyst_dispatch import season_matches
@@ -169,6 +169,8 @@ def discussion_anchor(
     verified = next((c for c in result.claims if c.claim_id == claim.authority), None)
     if verified:
         metric, _, aggregation = verified.metric_id.partition(":")
+        if len(result.claims) == 1 and (small := short_average(verified)):
+            state["short_average"] = small
         if metric in METRICS and aggregation in {"total", "average"}:
             data.update(metric=metric, aggregation=aggregation, operation="player_metric")
     if claim.single_game:

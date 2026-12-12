@@ -48,6 +48,7 @@ PERSISTED_STATE_KEYS = (
     "release",
     "comparison",
     "sample",
+    "short_average",
     "delivered_fact_ids",
     "last_subjects",
 )

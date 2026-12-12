@@ -8,7 +8,7 @@ from app.services.analyst_dispatch import season_matches
 from app.services.analyst_player_stats import observed_appearances
 from app.services.analyst_stat_metrics import METRICS, RADAR_METRICS, summarize
 from app.services.analyst_tools import AnalystTools
-from app.services.evidence_contracts import ToolResult
+from app.services.evidence_contracts import SampleFloor, ToolResult, VerifiedClaim
 from app.services.query_operations import normalize_text
 from app.services.query_resolution import ResolvedQuery
 from app.services.season_scope import PHASE_LABELS, phase_only
@@ -18,7 +18,7 @@ _MEANING = re.compile(
     r"why (?:does|did) (?:that|this|it) matter|what does (?:that|this|it) (?:mean|tell us))"
 )
 _PROOF = re.compile(
-    r"^(?:does|did|would|can|is) (?:this|that|it) (?:prove|mean|show|proof)\b"
+    r"^(?:does|did|would|can|is) (?:this|that|it) (?:prove|mean|show|proof|enough)\b"
     r".*\b(?:better|worse|improv\w+|declin\w+|a trend|a fluke)\b"
 )
 _LIVE = re.compile(r"\b(?:injur\w*|hurt|healthy|out today|playing tonight)\b")
@@ -39,6 +39,25 @@ def _mixed_phase(question: str) -> bool:
 def metric_question(message: str) -> bool:
     q = normalize_text(message)
     return bool(_MEANING.fullmatch(q) or _PROOF.search(q) or phase_only(q) or _mixed_phase(q))
+
+
+def short_average(claim: VerifiedClaim) -> dict[str, Any] | None:
+    count = claim.sample_size
+    if (
+        claim.subject_id
+        and claim.subject_id.startswith("player:")
+        and claim.metric_id.endswith(":average")
+        and count
+        and count == claim.denominator
+        and count < SampleFloor().games
+    ):
+        return {
+            "authority": claim.claim_id,
+            "subject": claim.subject_id,
+            "count": count,
+            "measure": claim.metric_id.partition(":")[0].replace("_", " "),
+        }
+    return None
 
 
 def _explain(sample: dict[str, Any], name: str, question: str) -> str:
@@ -82,17 +101,31 @@ def _explain(sample: dict[str, Any], name: str, question: str) -> str:
 async def metric_followup(
     tools: AnalystTools, prior: dict[str, Any]
 ) -> tuple[PublishedClaim, dict[str, Any]] | ToolResult | None:
-    sample = prior.get("sample")
     scope = tools.scope
-    if (
-        not sample
-        or not scope
-        or not season_matches(tools)
-        or prior.get("release") != tools.release.version
-    ):
+    if not scope or not season_matches(tools) or prior.get("release") != tools.release.version:
         return None
     question = normalize_text(tools.question)
     if not metric_question(question):
+        return None
+    recent = prior.get("short_average")
+    if recent and _PROOF.search(question):
+        player_id = int(recent["subject"].partition(":")[2])
+        if scope.player_ids and scope.player_ids != [player_id]:
+            return None
+        name = next(p.full_name for _, p in tools.rows if p.id == player_id)
+        count = recent["count"]
+        unit = "appearance" if count == 1 else "appearances"
+        return PublishedClaim(
+            authority=recent["authority"],
+            subject=recent["subject"],
+            text=(
+                f"No. {name}'s average for {recent['measure']} covers {count} {unit}. "
+                "That's too small a sample to call a trend. Compare a longer stretch "
+                "with similar minutes and opponents."
+            ),
+        ), prior
+    sample = prior.get("sample")
+    if not sample:
         return None
     player_id = int(sample["subject"].partition(":")[2])
     if scope.player_ids and scope.player_ids != [player_id]:

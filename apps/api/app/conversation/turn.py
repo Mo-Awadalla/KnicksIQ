@@ -179,13 +179,12 @@ class Turn:
         quiz = quiz_turn(self.attempt.history, message)
         prior = self.attempt.history[-1].reply.id if self.attempt.history else ""
         kind = persona.discussion_kind(message, self.attempt.history)
+        state = self.attempt.facts_state
         if (
             quiz
-            or explains_comparison(message, self.attempt.facts_state, prior)
-            or (
-                (not kind or (kind == "interpret" and self.attempt.facts_state.get("sample")))
-                and wants_facts(message, self.attempt.facts_state)
-            )
+            or explains_comparison(message, state, prior)
+            or (kind == "interpret" and (state.get("sample") or state.get("short_average")))
+            or (not kind and wants_facts(message, state))
         ):
             self.quality.prefetch = True
             self.emit("checking", {"request_id": self.attempt.request_id})

@@ -8,7 +8,12 @@ from app.services.analyst_exploration import verified_cohort_answer
 from app.services.analyst_player_stats import METRICS
 from app.services.analyst_tools import AnalystTools
 from app.services.evidence_contracts import ToolResult, VerifiedClaim
-from app.services.query_operations import CLOSEST_GAME, GAME_SUMMARY_STATS, normalize_text
+from app.services.query_operations import (
+    CLOSEST_GAME,
+    GAME_CHOICES,
+    GAME_SUMMARY_STATS,
+    normalize_text,
+)
 from app.services.query_resolution import ResolvedQuery
 from app.services.season_scope import PHASE_LABELS, playoff_round, round_label
 
@@ -29,11 +34,13 @@ def clarification_question(tools: AnalystTools, result: ToolResult) -> str | Non
         or result.message != scope.clarification_question
     ):
         return None
-    if scope.clarification_reason == "ambiguous_game" and CLOSEST_GAME.search(
-        normalize_text(tools.question)
+    q = normalize_text(tools.question)
+    if scope.clarification_reason == "ambiguous_game" and (
+        CLOSEST_GAME.search(q) or GAME_CHOICES.search(q)
     ):
         games = "\n".join(scope.clarification_options)
-        return f"These games tied for the smallest final margin. Which one did you mean?\n{games}"
+        note = "These games tied for the smallest final margin. " if CLOSEST_GAME.search(q) else ""
+        return f"{note}Which game did you mean?\n{games}"
     if scope.clarification_reason in {"ambiguous_game", "missing_reference"}:
         opponent = f" against {scope.opponent_id}" if scope.opponent_id else ""
         return f"Which game{opponent} do you mean? A date would help."

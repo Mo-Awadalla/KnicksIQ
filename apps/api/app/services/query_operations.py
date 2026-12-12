@@ -185,6 +185,7 @@ REFERENTIAL_ASK = re.compile(
     r"|\bdid they recover\b|\bcompare that with\b"
 )
 CLOSEST_GAME = re.compile(r"\bclosest (?:(?:new york )?knicks |nyk )?game\b")
+GAME_CHOICES = re.compile(r"^which (?:\w+ ){0,4}games? (?:do|did) you mean$")
 _RANKING_WORD = re.compile(
     r"\b(?:most|best|worst|longest|highest|lowest|fewest|biggest|largest|top|rank|ranked)\b"
 )
@@ -198,6 +199,8 @@ _KEY_SEQUENCE = re.compile(r"\b(?:key|decisive) (?:sequences?|possessions?|plays
 def needs_game_scope(q: str) -> bool:
     return bool(
         CLOSEST_GAME.search(q)
+        or GAME_CHOICES.search(q)
+        or re.fullmatch(r"who (?:is|was) (?:better|worse|stronger)", q)
         or _UNIT_COMPARISON.search(q)
         or _KEY_SEQUENCE.search(q)
         or _SCORING_RUN.search(q)

@@ -27,6 +27,7 @@ from app.services.query_operations import (
     requested_aggregation,
     tracking_limit,
 )
+from app.services.team_aliases import team_ids_in_text
 
 UNSUPPORTED_LIVE = (
     "I can only answer from the archived Knicks games in this release. I have no live, "
@@ -185,6 +186,13 @@ def _clarify_run(q: str, *, pinned_game: bool) -> OperationDecision:
         return OperationDecision(
             clarification="Which game was that? A date and a quarter would help me find the run."
         )
+    elif team_ids_in_text(q) - {"NYK"} and "season" not in q:
+        clarification = "Which game? Unanswered points or a margin swing over a fixed interval?"
+    elif "deficit" in q:
+        clarification = (
+            "Across the season, how should I rank each game's comeback? "
+            "The definition could be deficit erased or lead swing over a set interval."
+        )
     else:
         clarification = (
             "To rank each game across the season, which definition fits better: "
@@ -248,27 +256,21 @@ def _clarify_superlative(q: str) -> OperationDecision:
     if _UNIT_COMPARISON.search(q) or re.search(r"\bstronger\b", q):
         return OperationDecision(
             clarification=(
-                "Which measure do you mean? Points scored and allowed show the margin, "
-                "but judging which side was stronger needs a league benchmark."
+                "Which measure do you mean? Scoring margin alone doesn't say how either "
+                "side compares with the league."
             ),
             options=("points scored versus points allowed per game", "average margin"),
         )
     if re.search(r"\bback[ -]to[ -]backs?\b", q):
         return OperationDecision(
-            clarification=(
-                "The archive stores game dates but no back-to-back flag. Which games should "
-                "count as a back-to-back?"
-            ),
+            clarification="Do you mean winning the second night or winning both games?",
             options=(
                 "wins in the second game of consecutive dates",
                 "wins in both games on consecutive dates",
             ),
         )
     return OperationDecision(
-        clarification=(
-            "Which players, teams or games should I compare, and which statistic and dates "
-            "should I use?"
-        ),
+        clarification=("Which players, teams or games should I compare, and by what statistic?"),
         options=(
             "points, rebounds, assists, steals, blocks or turnovers",
             "scoring margin or record",
@@ -337,10 +339,7 @@ def classify_operation(
         return OperationDecision(reason=limit)
     if _LINEUP_ASK.search(q):
         return OperationDecision(
-            clarification=(
-                "Lineup performance needs a game, the players on the floor and a defined "
-                "measure. Which game and measure do you want to examine?"
-            ),
+            clarification="Which game and time? I'd need substitutions to verify the lineup.",
             options=("a player's game statline", "the team's game result"),
         )
     if _EVENT_INTERVAL.search(q):

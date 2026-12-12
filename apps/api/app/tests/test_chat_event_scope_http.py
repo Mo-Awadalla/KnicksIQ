@@ -11,6 +11,27 @@ from sqlalchemy.ext.asyncio import create_async_engine
 __all__ = ["runtime"]
 
 
+@pytest.mark.parametrize(
+    ("message", "terms"),
+    [
+        ("How many back-to-backs did they win?", ("both", "second")),
+        ("Which Boston game do you mean?", ("2026-01-01", "2026-01-03")),
+        ("Who was better?", ("players", "statistic")),
+        ("Who was on the floor then?", ("game", "time", "substitution")),
+        ("What was their largest scoring run against Boston?", ("game", "unanswered", "margin")),
+        ("How did they erase their largest deficit?", ("comeback", "deficit", "interval")),
+    ],
+)
+async def test_clarification_names_the_actual_missing_decision(runtime, message, terms):
+    await plan(runtime, [])
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
+    ) as client:
+        answer, _ = await exchange(client, token(), message, 0)
+    assert "?" in answer and all(t in answer.lower() for t in terms), answer
+    assert not (await state(runtime))["requests"]
+
+
 async def test_run_followup_needs_one_game_not_a_season_ranking(runtime):
     await plan(runtime, [])
     async with httpx.AsyncClient(

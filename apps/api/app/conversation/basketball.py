@@ -19,6 +19,51 @@ _QUIZZES = tuple(
 )
 
 
+_READS = (
+    (
+        r"switch\w*|screens?",
+        "A switch trades assignments. A switch-back restores the original "
+        "matchups. The opening is during the exchange, not a guaranteed mismatch afterward.",
+    ),
+    (
+        r"cut\w*|sag\w*|ignor\w*",
+        "A timely cut can pull a helper away from the ball even "
+        "without a pass. Cutting too soon can crowd the driver.",
+    ),
+    (
+        r"paint|kick\w*|driv\w*|corner",
+        "Driving into the paint can draw help. The helper "
+        "makes the drive harder but leaves his shooter open for a kickout.",
+    ),
+    (
+        r"blitz\w*|trap\w*|double\w*",
+        "A trap puts two on the ball. The trapping defender's "
+        "original assignment can catch in space. A covered corner is not the outlet.",
+    ),
+    (
+        r"glass|rebound\w*|crash\w*|transition",
+        "Sending a player after a miss improves "
+        "second chances but leaves fewer defenders back. Getting back sacrifices that rebound.",
+    ),
+    (
+        r"assists?|dimes?",
+        "An assist is a pass leading directly to a made basket. A dribble "
+        "doesn't automatically cancel it. No assist on a missed shot.",
+    ),
+    (
+        r"foul\w*|whistle|contact",
+        "Legal defenders may move laterally or retreat. Planted "
+        "feet don't guarantee legal contact. Free throws depend on shooting and bonus rules.",
+    ),
+)
+
+
+def court_context(message: str, history: tuple[Exchange, ...]) -> str:
+    prior = history[-1].message if history and history[-1].reply.status == "complete" else ""
+    topic = normalize_text(f"{message} {prior}")
+    return " ".join(note for terms, note in _READS if re.search(rf"\b(?:{terms})\b", topic))
+
+
 def quiz_turn(history: tuple[Exchange, ...], message: str) -> tuple[str, bool] | None:
     q = normalize_text(message)
     if re.fullmatch(r"(?:quiz me|give me (?:a |another )?quiz)(?: on (?:the |this )?season)?", q):

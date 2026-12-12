@@ -209,14 +209,28 @@ async def test_plural_players_survive_metric_change_without_turning_into_team_st
 
 async def test_small_sample_followup_gets_analysis_instead_of_a_new_ranking(runtime):
     await seed(runtime)
-    answer = "No. That's too small a sample to call it an improvement."
-    await plan(runtime, [text_call(answer)])
+    await plan(runtime, [text_call("He averaged 99 points.")] * 2)
     async with connect(runtime) as client:
         headers = token()
         stat, rev = await exchange(
             client, headers, "What was Brunson's scoring average in his last two appearances?", 0
         )
         assert "2 appearances" in stat, stat
+        take, _ = await exchange(client, headers, "Is that enough to say he got better?", rev)
+        assert "Brunson" in take and "2 appearances" in take and "too small" in take.lower(), take
+        assert "99" not in take
+    assert not (await state(runtime))["requests"]
+
+
+async def test_interpreting_a_full_season_still_uses_the_right_player_and_metric(runtime):
+    await seed(runtime)
+    answer = "Not on its own. Compare his role across seasons."
+    await plan(runtime, [text_call(answer)])
+    async with connect(runtime) as client:
+        headers = token()
+        stat, rev = await exchange(
+            client, headers, "What was Brunson's regular season scoring average?", 0
+        )
         take, _ = await exchange(client, headers, "Is that enough to say he got better?", rev)
         assert take == answer
     provider = (await state(runtime))["requests"][-1]
