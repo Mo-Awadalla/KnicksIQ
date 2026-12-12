@@ -20,6 +20,21 @@ def bounded(text: str, limit: int) -> str:
     return text[: cut if cut > 0 else limit - 1] + "\u2026"
 
 
+def clarification_question(scope: ResolvedQuery | None, result: ToolResult) -> str | None:
+    if (
+        not scope
+        or not scope.requires_clarification
+        or result.message != scope.clarification_question
+    ):
+        return None
+    if scope.clarification_reason in {"ambiguous_game", "missing_reference"}:
+        opponent = f" against {scope.opponent_id}" if scope.opponent_id else ""
+        return f"Which game{opponent} do you mean? A date would help."
+    if scope.clarification_reason in {"ambiguous_metric", "ambiguous_player"}:
+        return scope.clarification_question
+    return None
+
+
 def grouped_claim(tools: AnalystTools, result: ToolResult) -> PublishedClaim | None:
     text = (
         verified_cohort_answer(tools, result)

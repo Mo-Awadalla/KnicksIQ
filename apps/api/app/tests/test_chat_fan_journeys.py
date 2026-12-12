@@ -282,13 +282,13 @@ async def test_standalone_reference_variants_and_unissued_facts(runtime):
     ) as client:
         headers = token()
         points, rev = await exchange(
-            client, headers, "How many points did Brunson score on January 1, 2026?", 0
+            client, headers, "What do you think of Brunson's points on January 1, 2026?", 0
         )
         record, rev = await exchange(
-            client, headers, "What was the Knicks record in January 2026?", rev
+            client, headers, "What do you think of the Knicks record in January 2026?", rev
         )
         repaired, _ = await exchange(
-            client, headers, "How many points did Brunson score on January 3, 2026?", rev
+            client, headers, "What do you think of Brunson's points on January 3, 2026?", rev
         )
     assert "20 points" in points and "30 points" in repaired
     assert "3" in record and "0" in record and "wins" in record and "losses" in record
@@ -337,8 +337,8 @@ async def test_last_appearances_count_makes_not_percentage_or_team_games(runtime
     assert "10 made threes" in answer and "5 appearances" in answer, answer
 
 
-async def test_missing_second_player_is_not_a_complete_comparison(runtime):
-    await plan(runtime, [text_call("[[f1]]")])
+async def test_direct_comparison_publishes_both_players_together(runtime):
+    await plan(runtime, [])
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
     ) as client:
@@ -348,7 +348,9 @@ async def test_missing_second_player_is_not_a_complete_comparison(runtime):
         saved = await current(client, headers)
     assert saved == settled(events)
     reply = saved["exchanges"][-1]["reply"]
-    assert reply["status"] == "interrupted" and reply["reason"] == "incomplete", reply
+    assert reply["status"] == "complete", reply
+    assert "Brunson" in reply["text"] and "Towns" in reply["text"]
+    assert not (await state(runtime))["requests"]
 
 
 async def test_opponent_comparison_keeps_record_margin_and_games_together(runtime):

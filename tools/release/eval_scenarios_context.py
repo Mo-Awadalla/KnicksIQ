@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import uuid
 from collections.abc import Callable
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -80,26 +82,41 @@ def _write_context_dataset(directory: Path) -> tuple[Path, Path]:
 
 
 def context_observations() -> list[dict[str, Any]]:
-    """Baseline responses whose recorded requests carry the original turns verbatim."""
+    """Keep the frozen fixture and the actual earlier response independently verifiable."""
     original = {row["id"]: row.get("context") or [] for row in context_questions()}
     rows = baseline_observations(synthetic_questions())
     for row in rows:
         turns = original[row["case_id"]]
         if turns:
-            snapshot = row["response"]["snapshot"]
-            snapshot["exchanges"].insert(
-                0,
+            earlier_id = str(uuid.uuid4())
+            answer = "Which Boston game do you mean?"
+            earlier = {
+                "id": earlier_id,
+                "message": turns[0]["content"],
+                "reply": {"id": earlier_id, "text": answer, "status": "complete"},
+            }
+            row["declared_context"] = turns
+            row["context_turns"] = [
                 {
-                    "message": turns[0]["content"],
-                    "reply": {
-                        "id": "earlier-turn",
-                        "text": turns[1]["content"],
-                        "status": "complete",
+                    "request": {
+                        "kind": "message",
+                        "request_id": earlier_id,
+                        "message": earlier["message"],
+                        "expected_revision": 0,
                     },
-                },
-            )
-            row["request"]["expected_revision"] = 1
-            snapshot["revision"] = 2
+                    "response": {
+                        "request_id": earlier_id,
+                        "status": "complete",
+                        "text": answer,
+                        "revision": 2,
+                        "snapshot": {"revision": 2, "exchanges": [deepcopy(earlier)]},
+                    },
+                }
+            ]
+            snapshot = row["response"]["snapshot"]
+            snapshot["exchanges"].insert(0, earlier)
+            row["request"]["expected_revision"] = 2
+            row["response"]["revision"] = snapshot["revision"] = 4
         bind_fixture_response(row)
     return rows
 

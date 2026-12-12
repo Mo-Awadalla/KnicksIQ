@@ -169,16 +169,19 @@ def _operation_aggregation(
     return requested or _DEFAULT_AGGREGATION.get(operation or "")
 
 
+def ranks_run(q: str) -> bool:
+    return bool(_RANKING_WORD.search(q) and _RUN_ASK.search(q))
+
+
 def _clarify_run(*, pinned_game: bool) -> OperationDecision:
     if pinned_game:
         clarification = (
-            "The game is anchored, but a scoring run still needs one definition. Which one?"
+            "Should I look for the biggest unanswered run or the largest swing in the lead?"
         )
     else:
         clarification = (
-            "No single game is pinned. A season-wide ranking needs an event interval "
-            "(time window) and a definition of the scoring run or margin change. "
-            "Which time window and definition should I use?"
+            "To rank each game across the season, which definition fits better: "
+            "the biggest unanswered run or the largest lead swing over a set time interval?"
         )
     return OperationDecision(
         clarification=clarification,
@@ -202,9 +205,8 @@ def _clarify_narrative(q: str) -> OperationDecision:
         return _clarify_run(pinned_game=False)
     return OperationDecision(
         clarification=(
-            "That sequence needs a pinned game, the event interval it covers (which minutes "
-            "or possessions) and a measurable definition before I describe it from the "
-            "archive. Which game date and which measure should I use?"
+            "Which game and time interval should I check? A date and a quarter or play "
+            "would help me find the right stretch."
         ),
         options=(
             "largest scoring run in one game",
@@ -217,10 +219,8 @@ def _clarify_narrative(q: str) -> OperationDecision:
 def _clarify_sequence() -> OperationDecision:
     return OperationDecision(
         clarification=(
-            "I have kept the archived game you named, but a full-game box-score total does "
-            "not answer an event-level question. A sequence or cause needs matching "
-            "play-by-play evidence and a measurable definition. I will not substitute the "
-            "game's record for that evidence. Which supported measure should I report?"
+            "Which stretch of that game do you mean? I can check the play-by-play "
+            "if you give me the quarter and time."
         ),
         options=(
             "a player's points, rebounds and assists in that game",

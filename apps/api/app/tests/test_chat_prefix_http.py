@@ -24,7 +24,9 @@ __all__ = ["runtime"]
 async def test_settlement_and_replay_preserve_every_emitted_character(runtime, draft):
     await plan(runtime, [text_call(draft)])
     headers = token()
-    command = message("How many points did Jalen Brunson score against Boston on January 1, 2026?")
+    command = message(
+        "What do you think of Jalen Brunson's points against Boston on January 1, 2026?"
+    )
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
     ) as client:

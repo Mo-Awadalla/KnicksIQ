@@ -17,7 +17,6 @@ from app.tests.support.chat_client import (
     runtime,
     settled,
     state,
-    text_call,
     token,
     turn,
 )
@@ -80,7 +79,7 @@ async def test_one_checked_reference_describes_one_play_without_source_boilerpla
             )
     finally:
         await engine.dispose()
-    await plan(runtime, [text_call("Here's one. [[f1]]"), text_call("[[f1]]")])
+    await plan(runtime, [])
     subject = "Jalen Brunson " if named_player else ""
     question = f"Show me one {subject}play from the play-by-play against Boston on January 1, 2026."
     headers = token()
@@ -100,4 +99,4 @@ async def test_one_checked_reference_describes_one_play_without_source_boilerpla
         assert "Jump ball" not in reply["text"] and "Boston 2PT" not in reply["text"]
     assert settled(updates) == persisted
     assert "".join(value["text"] for kind, value in updates if kind == "delta") == reply["text"]
-    assert len((await state(runtime))["requests"]) == 1
+    assert not (await state(runtime))["requests"]

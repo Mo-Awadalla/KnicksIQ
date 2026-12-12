@@ -44,7 +44,7 @@ async def test_best_defensive_game_keeps_its_numeric_claim_when_receipts_are_pro
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
     ) as client:
-        updates = await turn(client, headers, message(question))
+        updates = await turn(client, headers, message("Tell me about our defense."))
         snapshot = await current(client, headers)
     public_only(updates)
     reply = snapshot["exchanges"][0]["reply"]

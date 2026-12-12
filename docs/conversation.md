@@ -50,10 +50,11 @@ owner cannot publish: its next checkpoint or settlement is fenced.
    `OPENROUTER_ALLOWED_MODELS` settles `interrupted`/`unavailable`. There is no
    mock fallback; `report_llm` keeps its separate offline report adapter.
 3. If the current message explicitly asks for an exact metric, score, record or
-   game detail, the desk looks it up first and the writer sees those facts.
-   Opinions and greetings are not prefetched. The writer is instructed to lead
-   with basketball reasoning, but may request a bounded lookup. Earlier claims
-   are never reused; only resolved scope persists for referential follow-ups.
+   game detail, the desk looks it up first. When the desk has the complete answer,
+   chat publishes the checked statements together without a model call. If the
+   resolver needs a game, player, or measure, chat asks for the missing detail.
+   For opinions and open questions, the writer can request a bounded lookup.
+   Only the scope of published facts carries over to follow-ups.
 4. Each provider call reserves `ANALYST_CALL_RESERVATION_USD` against the
    monthly cutoff first and settles in `finally`. Only a reported `usage.cost`
    lowers the charge; unknown, cancelled, malformed and usage-less calls keep

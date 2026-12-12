@@ -217,7 +217,7 @@ async def test_lookup_reference_expands_real_fixture_fact(runtime):
         items = await turn(
             client,
             token(),
-            message("How many points did Jalen Brunson score against Boston on January 1, 2026?"),
+            message("Tell me about Brunson and Boston."),
         )
         public_only(items)
         text = settled(items)["exchanges"][0]["reply"]["text"]
@@ -331,7 +331,7 @@ async def test_fragmented_tool_call_and_usage_only_packet(runtime):
         items = await turn(
             client,
             token(),
-            message("How many points did Brunson score against Boston on January 1, 2026?"),
+            message("Tell me about Brunson and Boston."),
         )
         text = settled(items)["exchanges"][0]["reply"]["text"]
         assert "20" in text and "Brunson" in text

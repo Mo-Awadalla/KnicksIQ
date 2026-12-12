@@ -190,7 +190,11 @@ Use `--documents` only for index identities verified against the same restore.
 
 Collection preserves each immutable question and sends earlier user context as actual chat commands.
 Recorded commands, revisions, request IDs and response digests must verify.
-The transcript records actual generated context replies, not the historic assistant fixtures.
+The frozen context still identifies the case. Only user turns become commands.
+For every earlier reply, the scorer checks the recorded command, revision, reply,
+and conversation snapshot against the same turn in the final snapshot.
+The live assistant can ask for a game date even if the fixture describes a play.
+Passing this check verifies the conversation history, not answer quality.
 
 ### Approved service execution
 

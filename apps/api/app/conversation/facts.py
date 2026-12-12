@@ -8,7 +8,12 @@ from typing import Any
 
 from app.conversation.basketball import team_context
 from app.conversation.event_window import event_window
-from app.conversation.fact_text import bounded, fact_statement, grouped_claim
+from app.conversation.fact_text import (
+    bounded,
+    clarification_question,
+    fact_statement,
+    grouped_claim,
+)
 from app.conversation.insights import (
     analysis_result,
     answer_refs,
@@ -81,6 +86,7 @@ class FactDesk:
         self.budget = evidence_budget
         self.facts: dict[str, PublishedClaim] = {}
         self.answer_refs: list[str] = []
+        self.clarification: str | None = None
         self.leader: str | None = None
         self.lexicon: dict[str, frozenset[str]] = {}
         self._team_aliases()
@@ -246,6 +252,8 @@ class FactDesk:
         self, tools: AnalystTools, result: ToolResult, grouped: PublishedClaim | None = None
     ) -> dict[str, Any]:
         status = _STATUS[result.status]
+        if status == "ambiguous" and self.lookups == 1:
+            self.clarification = clarification_question(tools.scope, result)
         event_window = any(claim.metric_id == "event_window" for claim in result.claims)
         numeric = (
             [grouped]

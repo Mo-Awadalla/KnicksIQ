@@ -22,6 +22,7 @@ from app.services.analyst_stat_metrics import METRICS as COHORT_METRICS
 from app.services.analyst_stat_metrics import RADAR_METRICS
 from app.services.analyst_tools import AnalystTools
 from app.services.evidence_contracts import CohortCall, ToolResult
+from app.services.query_operation_decisions import ranks_run
 from app.services.query_operations import (
     RANKING_OPERATIONS,
     REFERENTIAL_ASK,
@@ -83,6 +84,7 @@ def wants_facts(message: str, state: dict[str, Any] | None = None) -> bool:
     reference = REFERENTIAL_ASK.search(q)
     return bool(
         _FACT_ASK.search(message)
+        or ranks_run(q)
         or (reference and reference[0] not in {"tell me more", "why was that"})
         or names_three_point_attempt_share(q)
         or requested_sources(message)
@@ -102,7 +104,9 @@ def answer_refs(
     scope = tools.scope
     assert scope is not None
     q = normalize_text(tools.question)
-    if re.search(r"\b(?:think|take|opinion|quiz|why|argue|should|what if|would)\b", q):
+    if re.search(r"\?\s*\w|[.!]\s+[A-Za-z]", tools.question) or re.search(
+        r"\b(?:think|take|opinion|quiz|why|argue|should|what if|would)\b", q
+    ):
         return []
     if "explain" in q and scope.operation != "lowest_opponent_points_game":
         return []

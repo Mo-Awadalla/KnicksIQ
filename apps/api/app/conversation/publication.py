@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Literal
@@ -181,6 +181,14 @@ class Publication:
                     return "entity"
         return None
 
+    def checked(self, claims: Iterable[PublishedClaim]) -> str:
+        output = []
+        for claim in claims:
+            if claim.authority not in self.shown:
+                self.shown.add(claim.authority)
+                output.append(claim.text)
+        return " ".join(output)
+
     def _compile(self, draft: str) -> str | Violation:
         if _TOOL_MARKUP.search(draft):
             return self._violation("tool_markup", "none", draft)
@@ -207,12 +215,7 @@ class Publication:
             detail = self._bind(plain, claims)
             if detail is not None:
                 return self._violation("unbound_number", detail, draft)
-            output = []
-            for claim in claims:
-                if claim.authority not in self.shown:
-                    self.shown.add(claim.authority)
-                    output.append(claim.text)
-            return " ".join(output)
+            return self.checked(claims)
 
         def expand(match: re.Match[str]) -> str:
             claim = self.facts[match.group(1)]

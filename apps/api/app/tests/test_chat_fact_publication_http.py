@@ -43,7 +43,7 @@ async def test_tool_markup_never_reaches_the_stream_or_replay(runtime, fragments
     }
     await plan(runtime, [draft, text_call(safe)])
     headers = token()
-    command = message("Which drought cost the Knicks the Boston game?")
+    command = message("Give me your take on the Boston matchup.")
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
     ) as client:
@@ -90,7 +90,9 @@ async def test_checked_fact_survives_writer_placement_or_bounded_repair(
         updates = await turn(
             client,
             headers,
-            message("How many points did Jalen Brunson score against Boston on January 1, 2026?"),
+            message(
+                "What do you think of Jalen Brunson's points against Boston on January 1, 2026?"
+            ),
         )
         persisted = await current(client, headers)
     public_only(updates)
@@ -129,7 +131,9 @@ async def test_pending_fact_stays_out_of_stream_checkpoints_and_replay(runtime, 
     }
     await plan(runtime, [first, text_call("[[f1]]")])
     headers = token()
-    command = message("How many points did Jalen Brunson score against Boston on January 1, 2026?")
+    command = message(
+        "What do you think of Jalen Brunson's points against Boston on January 1, 2026?"
+    )
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
     ) as client:

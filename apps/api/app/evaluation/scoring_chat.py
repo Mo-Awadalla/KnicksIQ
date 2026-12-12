@@ -51,10 +51,17 @@ def score_chat_case(case: Any, observation: Any, mapping: Any, decisions: Any) -
         result.failures.append(AssertionFailure(problem.split(":", 1)[0], problem))
     if observation.request.get("message") != case.question:
         result.failures.append(AssertionFailure("request_case_mismatch", case.id))
-    # Earlier user messages must have been accepted as real commands, not a context field.
+    # Only user turns are inputs. The signed snapshot contains the live assistant replies.
     expected = case.context
     sent = observation.context
-    if sent != expected:
+    if (
+        observation.declared_context != expected
+        or len(sent) != len(expected)
+        or any(
+            actual["role"] != original["role"] or (actual["role"] == "user" and actual != original)
+            for actual, original in zip(sent, expected, strict=True)
+        )
+    ):
         result.failures.append(AssertionFailure("request_context_mismatch", case.id))
     for entry in observation.traces:
         for problem in entry.rank_problems():

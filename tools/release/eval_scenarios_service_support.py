@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import subprocess
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -39,6 +39,7 @@ from eval_scenarios_budget_support import proof_key_for
 
 class StageCandidate(BaseHTTPRequestHandler):
     signer: Any = None
+    on_turn: Callable[[int], None] | None = None
 
     def do_POST(self) -> None:  # noqa: N802
         length = int(self.headers.get("Content-Length", "0"))
@@ -47,6 +48,8 @@ class StageCandidate(BaseHTTPRequestHandler):
             self._preflight(body)
             return
         self.server.requests.append(body)  # type: ignore[attr-defined]
+        if self.on_turn:
+            self.on_turn(len(self.server.requests))  # type: ignore[attr-defined]
         from app.evaluation.chat_stream import response_from_events
 
         request_id = body["request_id"]
@@ -127,6 +130,8 @@ class StageCandidate(BaseHTTPRequestHandler):
 @contextmanager
 def candidate(
     binding: RunBinding | None = None,
+    *,
+    on_turn: Callable[[int], None] | None = None,
 ) -> Iterator[tuple[str, list[dict[str, Any]]]]:
     """Serve a stand-in candidate; bound to a run, it signs like the real entrypoint."""
     signer = None
@@ -138,7 +143,11 @@ def candidate(
             config_sha256=binding.config_sha256,
             scope=binding.scope,
         )
-    handler = type("StageCandidateForRun", (StageCandidate,), {"signer": signer})
+    handler = type(
+        "StageCandidateForRun",
+        (StageCandidate,),
+        {"signer": signer, "on_turn": staticmethod(on_turn) if on_turn else None},
+    )
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     server.requests = []  # type: ignore[attr-defined]
     thread = threading.Thread(target=server.serve_forever, daemon=True)

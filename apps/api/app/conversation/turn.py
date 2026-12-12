@@ -183,6 +183,9 @@ class Turn:
         refs = self.desk.answer_refs
         clarification = found if found and found["status"] == "ambiguous" and not quiz else None
         if clarification:
+            if self.desk.clarification:
+                await self._publish(self.desk.clarification)
+                return "complete", ""
             messages = persona.clarification_request(self.attempt.history, message, clarification)
         elif quiz and self.desk.leader and len(refs) == 1:
             messages = quiz_messages(
@@ -192,7 +195,8 @@ class Turn:
                 refs = []
                 self.desk.facts.clear()
         elif refs and not quiz:
-            messages = persona.answer_request(message, refs)
+            await self._publish(self.publication.checked(self.desk.facts[ref] for ref in refs))
+            return "complete", ""
         else:
             context = ""
             if not found:
@@ -216,8 +220,7 @@ class Turn:
                 if self.quality.calls >= settings.analyst_max_model_calls:
                     return "interrupted", "incomplete"
                 offer_tools = (
-                    not refs
-                    and not clarification
+                    not clarification
                     and not quiz
                     and not discussion
                     and self.quality.tool_rounds < settings.analyst_max_tool_rounds
