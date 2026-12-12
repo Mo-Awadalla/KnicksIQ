@@ -316,6 +316,8 @@ def attest(
             problems.append("guard_never_bound")
         if not current.attempts:
             problems.append("no_attempts_admitted")
+        if len(current.attempts) != len(current.settlements):
+            problems.append("unsettled_attempts")
         if current.refused:
             problems.append("attempts_refused")
         if require_sealed and not current.sealed:

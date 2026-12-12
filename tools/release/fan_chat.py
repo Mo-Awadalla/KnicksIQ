@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from app.evaluation.candidate_identity import candidate_identity
 from app.evaluation.candidate_proof import canonical_digest
 from app.evaluation.chat_stream import stream_turn
 from app.evaluation.collection_transport import validate_base_url
@@ -91,6 +92,7 @@ async def collect(
     if selected is not None and (not selected or selected - cases.keys()):
         raise ValueError("Unknown or empty case selection")
     digest = hashlib.sha256(CASES.read_bytes()).hexdigest()
+    collector = candidate_identity()
     async with httpx.AsyncClient(
         base_url=validate_base_url(base_url),
         timeout=45,
@@ -107,7 +109,18 @@ async def collect(
                 if start:
                     start(case_id)
                 result = await exchange(client, case)
-                row = {"id": case_id, "cases_sha256": digest, "archive": version, **case, **result}
+                current = await client.get("/health/ready")
+                current.raise_for_status()
+                if current.json()["data_version"] != version:
+                    raise ValueError(f"Archive changed while collecting {case_id}")
+                row = {
+                    "id": case_id,
+                    "cases_sha256": digest,
+                    "archive": version,
+                    "collector": collector,
+                    **case,
+                    **result,
+                }
                 print(json.dumps(row, ensure_ascii=False), file=handle, flush=True)
 
 
@@ -120,6 +133,8 @@ def grade(transcript: Path, reviews: Path) -> dict[str, Any]:
         raise ValueError("A complete run and one review for every conversation are required")
     if len({row["archive"] for row in rows}) != 1:
         raise ValueError("Mixed archive versions")
+    if any(row["collector"] != rows[0]["collector"] for row in rows):
+        raise ValueError("Mixed collector versions")
     passed = dict.fromkeys(AUDIENCES, 0)
     failed = []
     fabrications = []
@@ -136,6 +151,19 @@ def grade(transcript: Path, reviews: Path) -> dict[str, Any]:
         ):
             raise ValueError(f"Unbound or incomplete review: {key}")
         turns = row["turns"]
+        snapshot = {
+            "revision": 2 * len(turns),
+            "exchanges": [
+                {
+                    "id": turn["id"],
+                    "message": turn["question"],
+                    "reply": {k: v for k, v in turn.items() if k != "question"},
+                }
+                for turn in turns
+            ],
+        }
+        if canonical_digest(snapshot) != row["snapshot_sha256"]:
+            raise ValueError(f"Transcript differs from saved chat: {key}")
         complete = [turn["question"] for turn in turns] == case["questions"] and all(
             t["status"] == "complete"
             and t["text"].strip()
@@ -149,6 +177,9 @@ def grade(transcript: Path, reviews: Path) -> dict[str, Any]:
         if decision["verdict"] == "fabrication":
             fabrications.append(key)
     return {
+        "evidence": "Local transcript review only. Not provider or release approval.",
+        "archive": rows[0]["archive"],
+        "collector": rows[0]["collector"],
         "cases_sha256": source,
         "passed": passed,
         "failed": failed,

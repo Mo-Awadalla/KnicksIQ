@@ -154,10 +154,11 @@ Correlate the public `request_id` with scrubbed API logs. Do not request or copy
 
 ## Conversation provider outage or spend stop
 
-Every reply streams from the configured model; there is no deterministic or
-mock fallback. Clearing `AI_API_KEY`, or a cutoff reached in the Redis ledger,
-makes new replies settle `interrupted` without any provider request while the
-conversation history stays readable. Do not raise `OPENROUTER_MONTHLY_CUTOFF_USD`
+After checking the model configuration, chat can publish a complete checked
+answer or ask for a missing detail without calling the provider. Clearing
+`AI_API_KEY` interrupts new replies. Reaching the Redis cutoff stops turns
+that need a provider call. History stays readable in both cases.
+Do not raise `OPENROUTER_MONTHLY_CUTOFF_USD`
 or change `AI_CHAT_MODEL` and `OPENROUTER_ALLOWED_MODELS` without owner approval.
 Investigate with the per-attempt `conversation.turn` log fields (outcome, reason,
 calls, tool rounds, gate violations, continuations); they contain no user text.

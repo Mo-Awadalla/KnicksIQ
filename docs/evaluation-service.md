@@ -22,9 +22,9 @@ Only valid prompt and completion token counters release the unused reservation.
 Missing usage and failed calls keep their full reservation. The same ledger
 covers each streamed chat attempt, including lookups and repairs. A reservation
 is a conservative upper bound, not the amount OpenRouter billed.
-Checked answers can precede the first paid case. The collector stops if any
-attempt in that first paid case lacks a receipt. A provider run with no
-metered calls cannot pass.
+Checked answers can precede the first paid case. After each case the collector
+stops if any attempt lacks a receipt. The ledger keeps the full reservation.
+A run with outstanding charges or no metered calls cannot pass.
 An attempt ceiling alone is not a dollar bound.
 
 The funding check normalizes provider URLs and permits exemptions only for local fakes.

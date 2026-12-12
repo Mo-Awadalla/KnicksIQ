@@ -148,6 +148,66 @@ def scenario_first_metered_case(directory: Path) -> list[str]:
     return problems
 
 
+def scenario_late_missing_receipt(directory: Path) -> list[str]:
+    """A first settlement cannot certify a later unanswered request."""
+    from app.evaluation.attempt_ledger import attest
+
+    questions, expectations = write_dataset(directory)
+    identity, labels, _ = synthetic_identity(directory, questions, expectations)
+    _, binding = approval_for(
+        directory, base_url="http://127.0.0.1:9/v1", identity=identity, labels=labels
+    )
+    config, announced = issue(directory, binding, "late")
+    ledger = binding.ledger()
+    ledger.claim()
+
+    def reserve(turn: int) -> None:
+        if turn > 2:
+            return
+        seq = ledger.admit(
+            stage="chat",
+            model=binding.provider_model,
+            base_url=binding.provider_base_url,
+            request_sha256=str(turn) * 64,
+            output_limit=600,
+        )
+        if turn == 1:
+            ledger.settle(seq, {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5})
+
+    problems: list[str] = []
+    with candidate(binding, on_turn=reserve) as (base_url, requests):
+        result = service_collect(
+            directory,
+            base_url,
+            questions,
+            expectations,
+            directory / "responses.jsonl",
+            config,
+            announced,
+        )
+        expect(
+            len(requests) == 2 and result.returncode != 0,
+            f"expected to stop on the missing second receipt, saw {len(requests)}",
+            problems,
+        )
+    sealed(binding)
+    proof = attest(ledger)
+    expect(
+        proof.admitted == 2 and proof.settled_attempts == 1, "one paid turn lacked usage", problems
+    )
+    expect(
+        not proof.ok and "unsettled_attempts" in proof.problems,
+        "a missing receipt cannot attest a paid run",
+        problems,
+    )
+    expect(
+        proof.outstanding_nano_usd == binding.spend_bound.reservation_nano_usd,
+        "a missing receipt must retain its reservation",
+        problems,
+    )
+    return problems
+
+
 def scenario_collect_service_run_stamp(directory: Path) -> list[str]:
     """A guarded collection stamps the run and scores only against its sealed ledger."""
     problems: list[str] = []

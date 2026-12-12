@@ -27,7 +27,7 @@ class FakeAPI(BaseHTTPRequestHandler):
         self.server.requests.append(body)  # type: ignore[attr-defined]
         request_id = body["request_id"]
         snapshot = {
-            "revision": body["expected_revision"] + 1,
+            "revision": body["expected_revision"] + 2,
             "exchanges": [
                 {
                     "id": request_id,
