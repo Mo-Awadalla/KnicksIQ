@@ -253,8 +253,21 @@ def parse_record(record: dict[str, Any]) -> Observation:
             audit = CalculationAudit(
                 str(raw_audit.get("response_sha256") or ""), season, claims, citations, evidence
             )
+    from app.evaluation.chat_stream import validate_snapshot
+
     context: list[dict[str, str]] = []
     snapshot = response.get("snapshot")
+    try:
+        validate_snapshot(snapshot)
+    except ValueError:
+        problems.append("chat_terminal_invalid")
+    if (
+        response.get("status") != "complete"
+        or not isinstance(response.get("text"), str)
+        or not response["text"].strip()
+        or record.get("http_status") != 200
+    ):
+        problems.append("chat_terminal_incomplete")
     if not isinstance(snapshot, dict) or not isinstance(snapshot.get("exchanges"), list):
         problems.append("request_context_missing")
     else:
@@ -283,8 +296,12 @@ def parse_record(record: dict[str, Any]) -> Observation:
                 last["message"] != request.get("message")
                 or last["reply"].get("id") != record.get("request_id")
                 or last["reply"]["text"] != response.get("text")
+                or last["reply"].get("status") != response.get("status")
+                or last["reply"].get("reason") != response.get("reason")
+                or response.get("revision") != snapshot.get("revision")
                 or type(expected_revision) is not int
-                or snapshot.get("revision") != expected_revision + 1
+                or type(snapshot.get("revision")) is not int
+                or snapshot["revision"] != expected_revision + 2
             ):
                 problems.append("request_context_mismatch")
 

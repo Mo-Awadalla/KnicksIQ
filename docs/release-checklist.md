@@ -19,6 +19,30 @@ is inside `OPENROUTER_ALLOWED_MODELS` in `render.yaml`, not just the record. The
 from `--tested-root` while resolving evidence artifacts from the evidence checkout.
 A missing or invalid blueprint blocks promotion.
 
+Keep the tested checkout clean. Set `tested_commit` and `candidate.source_sha256`
+from that checkout's `candidate_identity()`. Set `candidate.data_version` to the tested
+archive version. Both `candidate.bundle_sha256` and `hashes.bundle` must identify its bundle.
+
+Point `checks.evaluation.path` to the full provider scorer report. Use that file's SHA-256
+for both `checks.evaluation.sha256` and `hashes.evaluation`. A label file or a copied
+score summary cannot replace the report. The deploy command checks the clean checkout,
+question IDs, scored denominators, provider proofs and separate narrative results.
+
+On a clean candidate, run the provider outage check against a disposable local archive
+restore and a dedicated loopback Redis instance. Run the separate retry rehearsal too.
+
+```sh
+uv run --frozen --all-packages python tools/release/provider_outage.py \
+  --db-url "$LOCAL_API_DB_URL" --redis-port "$LOCAL_REDIS_PORT" \
+  --output release-artifacts/provider-outage.json
+uv run --frozen --all-packages python tools/release/provider_outage.py \
+  --rehearse-recovery --output release-artifacts/retry-rehearsal.json
+```
+
+The first report covers all 120 interruptions, refreshes and replays. The second uses
+a scripted local provider to check that retry replaces the interrupted reply exactly once.
+Neither measures live answer quality.
+
 The published October 28 observations remain in
 [the historical readiness snapshot](release-evidence/readiness-20261028.json).
 They do not replace current-worktree checks, exact-commit CI or owner approval.

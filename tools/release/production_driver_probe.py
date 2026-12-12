@@ -53,13 +53,11 @@ def serve(port, hits):
 
 if tool == "web-server":
     serve(int(args[0]), None)
-if tool == "uv":
-    if "uvicorn" in args:
-        if os.environ.get("FAKE_API_MODE", "serve") == "exit":
-            sys.exit(int(os.environ.get("FAKE_API_EXIT_CODE", "3")))
-        Path(os.environ["FAKE_API_PID"]).write_text(str(os.getpid()))
-        serve(int(args[args.index("--port") + 1]), os.environ["FAKE_API_HITS"])
-    sys.exit(0)
+if tool == "uvicorn.py":
+    if os.environ.get("FAKE_API_MODE", "serve") == "exit":
+        sys.exit(int(os.environ.get("FAKE_API_EXIT_CODE", "3")))
+    Path(os.environ["FAKE_API_PID"]).write_text(str(os.getpid()))
+    serve(int(args[args.index("--port") + 1]), os.environ["FAKE_API_HITS"])
 if tool != "docker":
     sys.exit(0)
 
@@ -175,7 +173,7 @@ class Probe:
         self.bin, self.state, self.out = root / "bin", root / "state", root / "out"
         self.bin.mkdir(parents=True)
         self.state.mkdir()
-        for tool in ("docker", "uv", "pnpm"):
+        for tool in ("docker", "uv", "pnpm", "uvicorn.py"):
             install(self.bin / tool, FAKE_BIN)
         install(root / "web-server", FAKE_BIN)
         self.sockets = []
@@ -188,6 +186,7 @@ class Probe:
         environment.update(
             {
                 "PATH": f"{self.bin}{os.pathsep}{environment.get('PATH', '')}",
+                "PYTHONPATH": str(self.bin),
                 "FAKE_DOCKER_STATE": str(self.state / "docker-state.json"),
                 "FAKE_CHILD_ENV": str(self.state / "events.jsonl"),
                 "FAKE_API_HITS": str(self.state / "api-hits.txt"),

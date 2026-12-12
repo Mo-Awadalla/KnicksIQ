@@ -112,3 +112,58 @@ def test_interrupted_publication_persists_the_attempted_component_before_io(tmp_
     persisted = json.loads(path.read_text())
     assert persisted["rollout"]["status"] == "starting"
     assert persisted["rollout"]["attempted_components"] == ["api"]
+
+
+RETIRED = ("/games", "/players", "/teams", "/reports", "/analysis", "/api/games", "/api/reports")
+
+
+def _hosted(overrides=None):
+    responses = {
+        "https://api.example/health/live": (200, "application/json", b'{"status":"ok"}'),
+        "https://api.example/health/ready": (
+            200,
+            "application/json",
+            b'{"status":"ready","data_version":"v2"}',
+        ),
+        "https://web.example/": (200, "text/html; charset=utf-8", b"<!doctype html><div id=root>"),
+        **{
+            "https://api.example" + path: (404, "application/json", b'{"detail":"Not Found"}')
+            for path in RETIRED
+        },
+    }
+    responses.update(overrides or {})
+    requested = []
+
+    def fetch(url):
+        requested.append(url)
+        return responses[url]
+
+    return fetch, requested
+
+
+def test_smoke_covers_api_readiness_retired_routes_and_the_web_app():
+    from app.services.deploy_release import smoke
+
+    fetch, requested = _hosted()
+    smoke("https://api.example/", "https://web.example", "v2", fetch=fetch)
+    assert "https://web.example/" in requested
+    assert {"https://api.example" + path for path in RETIRED} <= set(requested)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"https://web.example/": (503, "text/html", b"unavailable")},
+        {"https://web.example/": (200, "application/json", b"{}")},
+        {"https://api.example/health/ready": (503, "application/json", b'{"data_version":"v2"}')},
+        {"https://api.example/health/ready": (200, "application/json", b'{"data_version":"v1"}')},
+        {"https://api.example/games": (200, "application/json", b"[]")},
+        {"https://api.example/api/reports": (301, "text/html", b"")},
+    ],
+)
+def test_smoke_fails_closed_for_either_service(overrides):
+    from app.services.deploy_release import smoke
+
+    fetch, _ = _hosted(overrides)
+    with pytest.raises(RuntimeError):
+        smoke("https://api.example", "https://web.example", "v2", fetch=fetch)

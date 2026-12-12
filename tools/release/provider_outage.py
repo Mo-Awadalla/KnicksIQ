@@ -15,8 +15,6 @@ from pathlib import Path
 import httpx
 from app.evaluation.chat_stream import stream_turn
 from app.evaluation.labels import load_questions
-from eval_process import bind_listener, clean_env, stop_process, validate_db_url, wait_ready
-from eval_runner import DISABLED_ENTRYPOINT, QUESTIONS, REPO, _start_candidate
 
 
 async def verify_cases(base_url: str, rows: list[dict]) -> dict[str, dict]:
@@ -55,12 +53,92 @@ async def verify_cases(base_url: str, rows: list[dict]) -> dict[str, dict]:
     return results
 
 
+async def rehearse_recovery(runtime) -> dict:
+    """Exercise retry and replay through real HTTP with a local scripted provider."""
+    from app.tests.support.chat_client import current, message, plan, state, text_call, token
+
+    await plan(runtime, [{"status": 503}, text_call("The bench gives them a real chance.")])
+    headers, command = token(), message("What do you think of our bench?")
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
+    ) as client:
+        interrupted, _ = await stream_turn(client, command, headers["X-Chat-Token"])
+        before_retry = await state(runtime)
+        retry = {
+            "kind": "retry",
+            "request_id": str(uuid.uuid4()),
+            "expected_revision": interrupted["revision"],
+            "exchange_id": command["request_id"],
+        }
+        completed, _ = await stream_turn(client, retry, headers["X-Chat-Token"])
+        after_retry = await state(runtime)
+        replay, replay_events = await stream_turn(client, retry, headers["X-Chat-Token"])
+        snapshot = await current(client, headers)
+        after_replay = await state(runtime)
+    checks = {
+        "outage_interrupted": interrupted["status"] == "interrupted"
+        and interrupted["reason"] == "unavailable"
+        and interrupted["text"] == "",
+        "outage_called_provider_once": len(before_retry["requests"]) == 1,
+        "fresh_retry_identity": retry["request_id"] != command["request_id"],
+        "retry_completed": completed["status"] == "complete"
+        and completed["text"] == "The bench gives them a real chance.",
+        "one_exchange": len(snapshot["exchanges"]) == 1
+        and snapshot["exchanges"][0]["id"] == command["request_id"]
+        and snapshot["exchanges"][0]["reply"]["id"] == retry["request_id"],
+        "recovery_called_provider_once": len(after_retry["requests"]) == 2,
+        "replay_did_not_regenerate": len(after_replay["requests"]) == 2
+        and [name for name, _ in replay_events] == ["settled"],
+        "persisted_reply_matches": completed["snapshot"] == replay["snapshot"] == snapshot,
+    }
+    return {
+        "schema": "provider-recovery-rehearsal-v1",
+        "evidence_kind": "provider-free-protocol-only",
+        "paid_model_quality_verified": False,
+        "checks": checks,
+        "passed": all(checks.values()),
+        "command": command,
+        "retry": retry,
+        "interrupted": interrupted,
+        "completed": completed,
+        "replay": replay,
+        "provider_calls": len(after_replay["requests"]),
+    }
+
+
+async def recovery_report() -> dict:
+    from app.tests.support.conversation_runtime import ConversationRuntime, free_port
+
+    with tempfile.TemporaryDirectory(prefix="provider-recovery-") as directory:
+        runtime = ConversationRuntime(Path(directory), free_port(), free_port(), free_port())
+        await runtime.start()
+        try:
+            return await rehearse_recovery(runtime)
+        finally:
+            await runtime.stop()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db-url", required=True, help="Disposable loopback PostgreSQL restore")
-    parser.add_argument("--redis-port", type=int, required=True, help="Disposable loopback Redis")
+    parser.add_argument("--db-url", help="Disposable loopback PostgreSQL restore")
+    parser.add_argument("--redis-port", type=int, help="Disposable loopback Redis")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--rehearse-recovery",
+        action="store_true",
+        help="Run the provider-free retry rehearsal instead of the 120-case outage evidence",
+    )
     args = parser.parse_args()
+    if args.rehearse_recovery:
+        report = asyncio.run(recovery_report())
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        return int(not report["passed"])
+    if args.db_url is None or args.redis_port is None:
+        parser.error("--db-url and --redis-port are required for the 120-case outage evidence")
+    from eval_process import bind_listener, clean_env, stop_process, validate_db_url, wait_ready
+    from eval_runner import DISABLED_ENTRYPOINT, QUESTIONS, REPO, _start_candidate
+
     db_url = validate_db_url(args.db_url)
     if not 1 <= args.redis_port <= 65535:
         parser.error("--redis-port must be a valid port")

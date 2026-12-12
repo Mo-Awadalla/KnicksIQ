@@ -64,7 +64,9 @@ def score_chat_case(case: Any, observation: Any, mapping: Any, decisions: Any) -
             result.failures.append(AssertionFailure("trace_release_mismatch", entry.data_version))
         if entry.request_id != observation.sent_request_id:
             result.failures.append(AssertionFailure("trace_request_mismatch", entry.request_id))
-    result.integrity = not bool(result.codes & INTEGRITY_CODES)
+    result.integrity = not bool(
+        result.codes & (INTEGRITY_CODES | {"chat_terminal_invalid", "chat_terminal_incomplete"})
+    )
     decision = decisions.for_case(case.id, observation.response_sha256) if decisions else None
     reviewed, failures, blockers, additions_ok = _review_state(case, observation, decision)
     result.failures.extend(failures)

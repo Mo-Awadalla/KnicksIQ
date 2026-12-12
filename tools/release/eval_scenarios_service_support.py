@@ -50,7 +50,7 @@ class StageCandidate(BaseHTTPRequestHandler):
         from app.evaluation.chat_stream import response_from_events
 
         request_id = body["request_id"]
-        revision = body["expected_revision"] + 1
+        revision = body["expected_revision"] + 2
         snapshot = {
             "revision": revision,
             "exchanges": [
