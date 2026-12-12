@@ -146,8 +146,12 @@ def test_smoke_covers_api_readiness_retired_routes_and_the_web_app():
 
     fetch, requested = _hosted()
     smoke("https://api.example/", "https://web.example", "v2", fetch=fetch)
-    assert "https://web.example/" in requested
-    assert {"https://api.example" + path for path in RETIRED} <= set(requested)
+    assert set(requested) == {
+        "https://api.example/health/live",
+        "https://api.example/health/ready",
+        "https://web.example/",
+        *("https://api.example" + path for path in RETIRED),
+    }
 
 
 @pytest.mark.parametrize(
@@ -155,6 +159,7 @@ def test_smoke_covers_api_readiness_retired_routes_and_the_web_app():
     [
         {"https://web.example/": (503, "text/html", b"unavailable")},
         {"https://web.example/": (200, "application/json", b"{}")},
+        {"https://api.example/health/live": (503, "application/json", b'{"status":"unavailable"}')},
         {"https://api.example/health/ready": (503, "application/json", b'{"data_version":"v2"}')},
         {"https://api.example/health/ready": (200, "application/json", b'{"data_version":"v1"}')},
         {"https://api.example/games": (200, "application/json", b"[]")},
