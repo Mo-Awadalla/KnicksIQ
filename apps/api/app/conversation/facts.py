@@ -253,7 +253,7 @@ class FactDesk:
     ) -> dict[str, Any]:
         status = _STATUS[result.status]
         if status == "ambiguous" and self.lookups == 1:
-            self.clarification = clarification_question(tools.scope, result)
+            self.clarification = clarification_question(tools, result)
         event_window = any(claim.metric_id == "event_window" for claim in result.claims)
         numeric = (
             [grouped]

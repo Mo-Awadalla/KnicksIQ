@@ -7,7 +7,7 @@ from app.services.analyst_exploration import verified_cohort_answer
 from app.services.analyst_player_stats import METRICS
 from app.services.analyst_tools import AnalystTools
 from app.services.evidence_contracts import ToolResult, VerifiedClaim
-from app.services.query_operations import GAME_SUMMARY_STATS, normalize_text
+from app.services.query_operations import CLOSEST_GAME, GAME_SUMMARY_STATS, normalize_text
 from app.services.query_resolution import ResolvedQuery
 from app.services.season_scope import PHASE_LABELS, playoff_round, round_label
 
@@ -20,13 +20,19 @@ def bounded(text: str, limit: int) -> str:
     return text[: cut if cut > 0 else limit - 1] + "\u2026"
 
 
-def clarification_question(scope: ResolvedQuery | None, result: ToolResult) -> str | None:
+def clarification_question(tools: AnalystTools, result: ToolResult) -> str | None:
+    scope = tools.scope
     if (
         not scope
         or not scope.requires_clarification
         or result.message != scope.clarification_question
     ):
         return None
+    if scope.clarification_reason == "ambiguous_game" and CLOSEST_GAME.search(
+        normalize_text(tools.question)
+    ):
+        games = "\n".join(scope.clarification_options)
+        return f"These games tied for the smallest final margin. Which one did you mean?\n{games}"
     if scope.clarification_reason in {"ambiguous_game", "missing_reference"}:
         opponent = f" against {scope.opponent_id}" if scope.opponent_id else ""
         return f"Which game{opponent} do you mean? A date would help."

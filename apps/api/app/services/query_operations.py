@@ -184,6 +184,28 @@ REFERENTIAL_ASK = re.compile(
     r"|\bwho was on the floor then\b|\bwhy was that\b|\bhow long did that\b"
     r"|\bdid they recover\b|\bcompare that with\b"
 )
+CLOSEST_GAME = re.compile(r"\bclosest (?:(?:new york )?knicks |nyk )?game\b")
+_RANKING_WORD = re.compile(
+    r"\b(?:most|best|worst|longest|highest|lowest|fewest|biggest|largest|top|rank|ranked)\b"
+)
+_RUN_ASK = re.compile(r"\b(?:runs?|stretch(?:es)?|deficits?|collapses?|collpase|droughts?)\b")
+_QUARTER_ASK = re.compile(r"\b(?:quarter|q[1-4])\b")
+_UNIT_COMPARISON = re.compile(r"\b(?:offense or (?:the )?defense|defense or (?:the )?offense)\b")
+_SCORING_RUN = re.compile(r"\b(?:late|scoring|unanswered|opponent|decisive) runs?\b")
+_KEY_SEQUENCE = re.compile(r"\b(?:key|decisive) (?:sequences?|possessions?|plays?|moments?)\b")
+
+
+def needs_game_scope(q: str) -> bool:
+    return bool(
+        CLOSEST_GAME.search(q)
+        or _UNIT_COMPARISON.search(q)
+        or _KEY_SEQUENCE.search(q)
+        or _SCORING_RUN.search(q)
+        or (_RUN_ASK.search(q) and REFERENTIAL_ASK.search(q))
+        or (_RANKING_WORD.search(q) and (_RUN_ASK.search(q) or _QUARTER_ASK.search(q)))
+    )
+
+
 _PLAYER_STAT_ASKS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(r"\beffective field[ -]goal\s+(?:percentage|pct|percent)\b"),

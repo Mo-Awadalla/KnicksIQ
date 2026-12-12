@@ -22,11 +22,11 @@ from app.services.analyst_stat_metrics import METRICS as COHORT_METRICS
 from app.services.analyst_stat_metrics import RADAR_METRICS
 from app.services.analyst_tools import AnalystTools
 from app.services.evidence_contracts import CohortCall, ToolResult
-from app.services.query_operation_decisions import ranks_run
 from app.services.query_operations import (
     RANKING_OPERATIONS,
     REFERENTIAL_ASK,
     names_three_point_attempt_share,
+    needs_game_scope,
     normalize_text,
     requested_aggregation,
 )
@@ -84,7 +84,7 @@ def wants_facts(message: str, state: dict[str, Any] | None = None) -> bool:
     reference = REFERENTIAL_ASK.search(q)
     return bool(
         _FACT_ASK.search(message)
-        or ranks_run(q)
+        or needs_game_scope(q)
         or (reference and reference[0] not in {"tell me more", "why was that"})
         or names_three_point_attempt_share(q)
         or requested_sources(message)

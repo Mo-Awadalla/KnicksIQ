@@ -6,9 +6,16 @@ import re
 from typing import Literal
 
 from app.services.query_operations import (
+    _KEY_SEQUENCE,
+    _QUARTER_ASK,
+    _RANKING_WORD,
+    _RUN_ASK,
+    _SCORING_RUN,
+    _UNIT_COMPARISON,
     PERCENTAGE_STATS,
     PLAYER_SUBJECT_OPERATIONS,
     RATIO_STATS,
+    REFERENTIAL_ASK,
     Operation,
     OperationDecision,
     RequestedAggregation,
@@ -61,9 +68,6 @@ _SCORING_WORD = re.compile(r"\b(?:scor\w*|points?)\b")
 _SHOOTING_WORD = re.compile(r"\b(?:shoot\w*|field goals?|fg)\b")
 _WINS = re.compile(r"\bwins?\b")
 _LOSSES = re.compile(r"\bloss(?:es)?\b")
-_RANKING_WORD = re.compile(
-    r"\b(?:most|best|worst|longest|highest|lowest|fewest|biggest|largest|top|rank|ranked)\b"
-)
 _NARRATIVE_ASK = re.compile(
     r"\b(?:walk me through|tell the story|what happened|what changed|what decided|"
     r"explain|influence[sd]?|affect(?:ed|s)?|shape[ds]?|decided|good game|was that|"
@@ -77,10 +81,9 @@ _NARRATIVE_ASK = re.compile(
     r"|\bwho was on the floor\b|\bhow long did that run\b|\bwhat did .{0,30} do during\b"
     r"|\bshow me the receipts\b"
 )
-_RUN_ASK = re.compile(r"\b(?:runs?|stretch(?:es)?|deficits?|collapses?|collpase|droughts?)\b")
 _LINEUP_ASK = re.compile(r"\b(?:lineups?|on court|off court|on the floor)\b")
 _DEFINITION_ASK = re.compile(
-    r"\bclose games?\b|\bblowouts?\b|\boffense or (?:the )?defense\b"
+    r"\bclose games?\b|\bblowouts?\b"
     r"|\bstronger\b|\bback[ -]to[ -]backs?\b"
 )
 _COMPARATIVE_ASK = re.compile(r"\b(?:better|worse)\b")
@@ -104,8 +107,7 @@ _PERFORMANCE_ASK = re.compile(
     r"|\b(?:play|played|playing)\s+(?:well|good|great|bad|poorly)\b"
 )
 _SEQUENCE_ASK = re.compile(
-    r"\b(?:key|decisive)\s+(?:sequence|sequences|possessions?|plays?|moments?)\b"
-    r"|\bsequence\b|\bturning point\b|\bmomentum\b|\bclutch\b"
+    r"\bsequence\b|\bturning point\b|\bmomentum\b|\bclutch\b"
     r"|\b(?:runs?|stretches?|comebacks?|came back|come from behind)\b"
     r"|\b(?:lead changes?|collapses?|drought|stall\w*|broke open|broke it open)\b"
     r"|\bfinal (?:two minutes|possessions?|minute)\b"
@@ -169,14 +171,18 @@ def _operation_aggregation(
     return requested or _DEFAULT_AGGREGATION.get(operation or "")
 
 
-def ranks_run(q: str) -> bool:
-    return bool(_RANKING_WORD.search(q) and _RUN_ASK.search(q))
-
-
-def _clarify_run(*, pinned_game: bool) -> OperationDecision:
+def _clarify_run(q: str, *, pinned_game: bool) -> OperationDecision:
     if pinned_game:
         clarification = (
             "Should I look for the biggest unanswered run or the largest swing in the lead?"
+        )
+    elif (
+        not _RANKING_WORD.search(q)
+        or REFERENTIAL_ASK.search(q)
+        or re.search(r"\b(?:was|is) (?:that|this)\b", q)
+    ):
+        return OperationDecision(
+            clarification="Which game was that? A date and a quarter would help me find the run."
         )
     else:
         clarification = (
@@ -190,19 +196,8 @@ def _clarify_run(*, pinned_game: bool) -> OperationDecision:
 
 
 def _clarify_narrative(q: str) -> OperationDecision:
-    if re.search(r"\bquarter\b|\bq[1-4]\b", q):
-        return OperationDecision(
-            clarification=(
-                "A narrative account of a quarter needs a game and a measure. Which quarter "
-                "measure should I rank instead?"
-            ),
-            options=(
-                "fewest points scored in that quarter",
-                "worst scoring margin in that quarter",
-            ),
-        )
-    if _RUN_ASK.search(q):
-        return _clarify_run(pinned_game=False)
+    if _RUN_ASK.search(q) or (_QUARTER_ASK.search(q) and _RANKING_WORD.search(q)):
+        return _clarify_superlative(q)
     return OperationDecision(
         clarification=(
             "Which game and time interval should I check? A date and a quarter or play "
@@ -232,23 +227,29 @@ def _clarify_sequence() -> OperationDecision:
 
 def _clarify_superlative(q: str) -> OperationDecision:
     if _RUN_ASK.search(q):
-        return _clarify_run(pinned_game=False)
-    if re.search(r"\bquarter\b|\bq[1-4]\b", q):
+        return _clarify_run(q, pinned_game=False)
+    if _QUARTER_ASK.search(q):
+        high = re.search(r"\b(?:most|best|highest)\b", q)
+        points = "most" if high else "fewest"
+        margin = "best" if high else "worst"
         return OperationDecision(
-            clarification="Which quarter measure should I rank the games by?",
-            options=(
-                "fewest points scored in that quarter",
-                "worst scoring margin in that quarter",
+            clarification=(
+                f"Do you mean the quarter with the {points} Knicks points or the "
+                f"{margin} scoring margin?"
             ),
+            options=(f"{points} points scored in that quarter", f"{margin} scoring margin"),
         )
     if re.search(r"\bclose games?\b|\bblowouts?\b", q):
         return OperationDecision(
             clarification="Which final-margin cutoffs should define close games and blowouts?",
             options=("close: margin under 6; blowout: margin over 15",),
         )
-    if re.search(r"\boffense or (?:the )?defense\b|\bstronger\b", q):
+    if _UNIT_COMPARISON.search(q) or re.search(r"\bstronger\b", q):
         return OperationDecision(
-            clarification="Which measure should decide it?",
+            clarification=(
+                "Which measure do you mean? Points scored and allowed show the margin, "
+                "but judging which side was stronger needs a league benchmark."
+            ),
             options=("points scored versus points allowed per game", "average margin"),
         )
     if re.search(r"\bback[ -]to[ -]backs?\b", q):
@@ -341,7 +342,7 @@ def classify_operation(
         )
     if _EVENT_INTERVAL.search(q):
         if _RUN_ASK.search(q):
-            return _clarify_run(pinned_game=pinned_game)
+            return _clarify_run(q, pinned_game=pinned_game)
         return _clarify_sequence() if pinned_game else _clarify_narrative(q)
     stat = _player_stat(q)
     aggregation = requested_aggregation(q)
@@ -425,9 +426,9 @@ def classify_operation(
         and stat is None
         and metric is None
         and aggregation is None
-        and _SEQUENCE_ASK.search(q)
+        and (_SEQUENCE_ASK.search(q) or _KEY_SEQUENCE.search(q))
     ):
-        return _clarify_run(pinned_game=True) if _RUN_ASK.search(q) else _clarify_sequence()
+        return _clarify_run(q, pinned_game=True) if _RUN_ASK.search(q) else _clarify_sequence()
     operation = _team_operation(q, has_player=has_player)
     if periods and _SCORING_WORD.search(q) and not has_player:
         return OperationDecision(operation="period_scoring", stat=stat, aggregation=aggregation)
@@ -454,9 +455,9 @@ def classify_operation(
         and not periods
     ):
         return OperationDecision()
-    if _NARRATIVE_ASK.search(q):
+    if _NARRATIVE_ASK.search(q) or _SCORING_RUN.search(q) or _KEY_SEQUENCE.search(q):
         return _clarify_narrative(q)
-    if _DEFINITION_ASK.search(q):
+    if _DEFINITION_ASK.search(q) or _UNIT_COMPARISON.search(q):
         return _clarify_superlative(q)
     if (has_player or ambiguous_player) and (
         metric or stat or not (_WINS.search(q) or _LOSSES.search(q))

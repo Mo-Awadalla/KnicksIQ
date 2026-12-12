@@ -8,6 +8,7 @@ from datetime import date
 from typing import Any
 
 from app.services.query_comparisons import all_star_break
+from app.services.query_operations import CLOSEST_GAME
 from app.services.season_scope import admits_phase, season_filter
 from app.services.team_aliases import team_ids_in_text
 
@@ -40,7 +41,7 @@ def scores(game: Any) -> tuple[int, int]:
 
 
 def closest_games(question: str, games: list[Any]) -> list[Any] | None:
-    if not re.search(r"\bclosest\s+game\b", question) or not games:
+    if not CLOSEST_GAME.search(question) or not games:
         return None
     smallest_margin = min(abs(game.home_score - game.away_score) for game in games)
     return [game for game in games if abs(game.home_score - game.away_score) == smallest_margin]
