@@ -32,8 +32,18 @@ _READS = (
     ),
     (
         r"paint|kick\w*|driv\w*|corner|help\w*|weak ?side",
-        "A defender leaving his shooter to help can open a kickout. If he stays "
-        "home he still covers the shooter, leaving less help inside.",
+        "A paint touch can draw a helper and open a pass back out to his shooter. "
+        "Staying home covers that shooter but leaves less help inside.",
+    ),
+    (
+        r"roam\w*|guarding|matchup|best wing|on defense",
+        "When a Knick is defending, his assignment is an opponent. If he helps off "
+        "a shooter, the opponent can get a shot before the next defender rotates.",
+    ),
+    (
+        r"cold|hot|streak\w*|miss\w*",
+        "Judge the look and the defender's position. A recent streak of makes or "
+        "misses doesn't make the next shot due.",
     ),
     (
         r"blitz\w*|trap\w*|double\w*",
@@ -132,10 +142,13 @@ async def team_context(
         role = player.full_name
         if player.position:
             role += f" ({player.position})"
-        if attempts and threes == 0:
-            role += " [interior option, not a floor spacer]"
-        elif attempts and threes > attempts / 2:
-            role += " [mostly shoots threes]"
+        if attempts:
+            if threes == 0:
+                role += " inside the arc only"
+            elif threes > attempts / 2:
+                role += " mostly outside the arc"
+            else:
+                role += " inside and outside the arc"
         names.append(role)
     if not names:
         return "", {"scope": {}}
@@ -143,9 +156,10 @@ async def team_context(
         message, roster, typo_threshold=1.0, allow_fuzzy=False
     )
     context = (
-        f"Knicks teammates with regular-season roles: {', '.join(names)}. "
-        "Keep them on the same side. When the Knicks attack, refer to the opposing "
-        "defender by role, not by a teammate's name."
+        "Knicks teammates and where they took shots in the regular season:\\n"
+        + "\\n".join(names)
+        + "\\nUse shot locations for offense only. Keep teammates on the same side. "
+        "Refer to opponents by role."
     )
     if re.search(
         r"\b(?:title|champions?|championship|contenders?|won it all|win it all)\b", message, re.I

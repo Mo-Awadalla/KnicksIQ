@@ -36,6 +36,25 @@ async def test_clarification_names_the_actual_missing_decision(runtime, message,
     assert not (await state(runtime))["requests"]
 
 
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What was the score?",
+        "Tell me more about the final possession.",
+        "What changed after halftime against Boston?",
+        "What happened agianst the Celts?",
+    ],
+)
+async def test_game_clarification_does_not_demand_an_unneeded_interval(runtime, question):
+    await plan(runtime, [])
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
+    ) as client:
+        answer, _ = await exchange(client, token(), question, 0)
+    assert "game" in answer.lower() and "date" in answer.lower() and "?" in answer
+    assert not any(term in answer.lower() for term in ("quarter", "interval", "clock")), answer
+
+
 @pytest.mark.parametrize("corrected", [False, True])
 async def test_key_stretch_is_an_example_not_proof_of_the_outcome(runtime, corrected):
     engine = create_async_engine(runtime.url)

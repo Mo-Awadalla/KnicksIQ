@@ -207,17 +207,7 @@ def _clarify_run(q: str, *, pinned_game: bool) -> OperationDecision:
 def _clarify_narrative(q: str) -> OperationDecision:
     if _RUN_ASK.search(q) or (_QUARTER_ASK.search(q) and _RANKING_WORD.search(q)):
         return _clarify_superlative(q)
-    return OperationDecision(
-        clarification=(
-            "Which game and time interval should I check? A date and a quarter or play "
-            "would help me find the right stretch."
-        ),
-        options=(
-            "largest scoring run in one game",
-            "largest margin change in one game",
-            "points, rebounds or assists by one player",
-        ),
-    )
+    return OperationDecision(clarification="Which game do you mean? A date would help.")
 
 
 def _clarify_sequence() -> OperationDecision:
@@ -345,7 +335,11 @@ def classify_operation(
     if _EVENT_INTERVAL.search(q):
         if _RUN_ASK.search(q):
             return _clarify_run(q, pinned_game=pinned_game)
-        return _clarify_sequence() if pinned_game else _clarify_narrative(q)
+        if pinned_game:
+            return _clarify_sequence()
+        return OperationDecision(
+            clarification="Which game should I check for that interval? A date would help."
+        )
     stat = _player_stat(q)
     aggregation = requested_aggregation(q)
     threshold = _threshold(q)
