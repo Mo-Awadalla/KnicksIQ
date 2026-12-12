@@ -107,10 +107,10 @@ async def rehearse_recovery(runtime) -> dict:
 
 
 async def recovery_report() -> dict:
-    from app.tests.support.conversation_runtime import ConversationRuntime, free_port
+    from app.tests.support.conversation_runtime import ConversationRuntime
 
     with tempfile.TemporaryDirectory(prefix="provider-recovery-") as directory:
-        runtime = ConversationRuntime(Path(directory), free_port(), free_port(), free_port())
+        runtime = ConversationRuntime(Path(directory))
         await runtime.start()
         try:
             return await rehearse_recovery(runtime)

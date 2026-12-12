@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 import httpx
 import pytest
-from app.tests.support.conversation_runtime import ConversationRuntime, free_port
+from app.tests.support.conversation_runtime import ConversationRuntime
 from redis.asyncio import Redis
 
 
@@ -43,7 +43,7 @@ def token():
 
 @pytest.fixture
 async def runtime(tmp_path):
-    service = ConversationRuntime(tmp_path, free_port(), free_port(), free_port())
+    service = ConversationRuntime(tmp_path)
     try:
         yield await service.start()
     finally:
@@ -125,7 +125,7 @@ def public_only(items):
 
 
 async def ledger(runtime):
-    redis = Redis(host="127.0.0.1", port=runtime.redis_port)
+    redis = Redis(unix_socket_path=runtime.redis_socket)
     try:
         value = await redis.get(f"ai-budget:{datetime.now(UTC):%Y-%m}")
         return float(value or 0)

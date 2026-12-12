@@ -35,8 +35,8 @@ async def read_resp(reader: asyncio.StreamReader) -> tuple[object, bytes]:
 
 
 class RedisFaultProxy:
-    def __init__(self, redis_port: int):
-        self.redis_port = redis_port
+    def __init__(self, redis_socket: str):
+        self.redis_socket = redis_socket
         self.server: asyncio.Server | None = None
         self.port = 0
         self.armed = False
@@ -68,7 +68,7 @@ class RedisFaultProxy:
 
     async def expire_lease(self, token: str) -> None:
         digest = hashlib.sha256(token.encode()).hexdigest()
-        redis = Redis(host="127.0.0.1", port=self.redis_port)
+        redis = Redis(unix_socket_path=self.redis_socket)
         try:
             key = f"chat:session:{digest}:lease"
             if not await redis.pexpire(key, 1):
@@ -82,9 +82,7 @@ class RedisFaultProxy:
             self.connections.add(task)
         upstream_writer = None
         try:
-            upstream_reader, upstream_writer = await asyncio.open_connection(
-                "127.0.0.1", self.redis_port
-            )
+            upstream_reader, upstream_writer = await asyncio.open_unix_connection(self.redis_socket)
             while True:
                 command, raw = await read_resp(reader)
                 if not isinstance(command, list) or not command:

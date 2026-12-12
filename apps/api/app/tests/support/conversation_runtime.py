@@ -10,20 +10,16 @@ import sys
 import tempfile
 import time
 import uuid
+from contextlib import ExitStack
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
+from app.tests.support.conversation_stream import serve_upstream
 from app.tests.support.redis_fault_proxy import RedisFaultProxy
 
 API_ROOT = Path(__file__).resolve().parents[3]
 MODEL = "deepseek/deepseek-v4.1-flash"
-
-
-def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
 
 
 def database_url(directory: Path) -> str:
@@ -90,9 +86,9 @@ class ConversationRuntime:
     def __init__(
         self,
         directory: Path,
-        api_port: int,
-        redis_port: int,
-        upstream_port: int,
+        api_port: int = 0,
+        redis_port: int = 0,
+        upstream_port: int = 0,
         overrides: dict[str, str] | None = None,
     ):
         self.directory = directory
@@ -104,7 +100,11 @@ class ConversationRuntime:
         self.url = database_url(directory)
         self.base_database_url = self.url
         self.owned_database: str | None = None
-        self.proxy = RedisFaultProxy(redis_port)
+        self.resources = ExitStack()
+        # Pytest paths can exceed the platform's Unix socket path limit.
+        private = self.resources.enter_context(tempfile.TemporaryDirectory(dir="/tmp"))
+        self.redis_socket = str(Path(private) / "redis.sock")
+        self.proxy = RedisFaultProxy(self.redis_socket)
 
     @property
     def base_url(self) -> str:
@@ -114,8 +114,12 @@ class ConversationRuntime:
     def upstream_url(self) -> str:
         return f"http://127.0.0.1:{self.upstream_port}"
 
-    def _spawn(self, args: list[str], env: dict[str, str]) -> None:
-        self.processes.append(subprocess.Popen(args, cwd=self.directory, env=env))
+    def _spawn(
+        self, args: list[str], env: dict[str, str], *, pass_fds: tuple[int, ...] = ()
+    ) -> None:
+        self.processes.append(
+            subprocess.Popen(args, cwd=self.directory, env=env, pass_fds=pass_fds)
+        )
 
     async def _ready(self, url: str) -> None:
         deadline = time.monotonic() + 45
@@ -153,6 +157,7 @@ class ConversationRuntime:
                     .render_as_string(hide_password=False)
                 )
             await seed(self.url)
+            self.upstream_port = self.resources.enter_context(serve_upstream(self.upstream_port))
             await self.proxy.start()
             env = {
                 key: os.environ[key]
@@ -186,6 +191,8 @@ class ConversationRuntime:
                     "127.0.0.1",
                     "--port",
                     str(self.redis_port),
+                    "--unixsocket",
+                    self.redis_socket,
                     "--save",
                     "",
                     "--appendonly",
@@ -195,25 +202,15 @@ class ConversationRuntime:
                 ],
                 env,
             )
-            self._spawn(
-                [
-                    sys.executable,
-                    "-m",
-                    "app.tests.support.conversation_stream",
-                    "--port",
-                    str(self.upstream_port),
-                ],
-                env,
-            )
-            await self._ready(self.upstream_url + "/__control__/state")
-            script = (
-                "from app.core.config import Settings; "
-                "Settings.model_config['env_file'] = None; import uvicorn; "
-                "uvicorn.run('app.main:app', host='127.0.0.1', port="
-                + str(self.api_port)
-                + ", log_level='warning')"
-            )
-            self._spawn([sys.executable, "-c", script], env)
+            with socket.create_server(("127.0.0.1", self.api_port)) as listener:
+                self.api_port = listener.getsockname()[1]
+                fd = listener.fileno()
+                script = (
+                    "from app.core.config import Settings; "
+                    "Settings.model_config['env_file'] = None; import uvicorn; "
+                    f"uvicorn.run('app.main:app', fd={fd}, log_level='warning')"
+                )
+                self._spawn([sys.executable, "-c", script], env, pass_fds=(fd,))
             await self._ready(self.base_url + "/health/live")
             return self
         except BaseException:
@@ -232,6 +229,7 @@ class ConversationRuntime:
                 await asyncio.to_thread(process.wait, timeout=5)
         self.processes.clear()
         await self.proxy.stop()
+        await asyncio.to_thread(self.resources.close)
         if self.owned_database is not None:
             await database_command(self.base_database_url, f'DROP DATABASE "{self.owned_database}"')
             self.owned_database = None

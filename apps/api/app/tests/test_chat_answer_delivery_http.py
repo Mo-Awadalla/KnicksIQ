@@ -22,7 +22,7 @@ from app.tests.support.chat_client import (
     token,
     turn,
 )
-from app.tests.support.conversation_runtime import ConversationRuntime, free_port
+from app.tests.support.conversation_runtime import ConversationRuntime
 from app.tests.test_chat_fan_journeys import exchange
 
 __all__ = ["runtime"]
@@ -81,10 +81,33 @@ async def test_unspecified_sequence_asks_for_the_game_not_an_invented_quote(runt
     assert not (await state(runtime))["requests"]
 
 
+async def test_parallel_chat_runtimes_do_not_share_a_provider_or_conversation(tmp_path):
+    headers = token()
+
+    async def run(name, response):
+        directory = tmp_path / name
+        directory.mkdir()
+        service = ConversationRuntime(directory)
+        try:
+            await service.start()
+            await plan(service, [text_call(response)])
+            async with httpx.AsyncClient(
+                base_url=service.base_url, headers={"X-Forwarded-Proto": "https"}
+            ) as client:
+                answer, _ = await exchange(client, headers, "Give me a Knicks take.", 0)
+                return answer
+        finally:
+            await service.stop()
+
+    async with asyncio.TaskGroup() as group:
+        first = group.create_task(run("first", "I'd start Hart."))
+        second = group.create_task(run("second", "I'd bring Hart off the bench."))
+    assert first.result() == "I'd start Hart."
+    assert second.result() == "I'd bring Hart off the bench."
+
+
 async def test_scoring_binds_each_live_reply_to_its_own_command_and_snapshot(tmp_path):
-    runtime = ConversationRuntime(
-        tmp_path, free_port(), free_port(), free_port(), {"ENVIRONMENT": "development"}
-    )
+    runtime = ConversationRuntime(tmp_path, overrides={"ENVIRONMENT": "development"})
     prior = "What's your take on Hart?"
     second = "What about his passing?"
     case = ExpectationCase.from_dict(

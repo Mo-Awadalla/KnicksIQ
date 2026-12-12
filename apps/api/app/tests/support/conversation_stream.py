@@ -9,9 +9,10 @@ never supplies a production fallback or evidence of real-model quality.
 
 from __future__ import annotations
 
-import argparse
 import json
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -181,20 +182,16 @@ class StreamingUpstream:
         return Handler
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--port", type=int, required=True)
-    args = parser.parse_args()
+@contextmanager
+def serve_upstream(port: int) -> Iterator[int]:
     upstream = StreamingUpstream()
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), upstream.handler())
-    print(f"Conversation upstream ready on {args.port}", flush=True)
-    try:
-        server.serve_forever()
-    finally:
-        for gate in upstream.gates.values():
-            gate.set()
-        server.server_close()
-
-
-if __name__ == "__main__":
-    main()
+    with ThreadingHTTPServer(("127.0.0.1", port), upstream.handler()) as server:
+        thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+        try:
+            yield server.server_port
+        finally:
+            for gate in upstream.gates.values():
+                gate.set()
+            server.shutdown()
+            thread.join()
