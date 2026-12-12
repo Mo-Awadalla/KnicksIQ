@@ -43,6 +43,9 @@ class PublishedClaim:
 
 EntityNames = Mapping[str, frozenset[str]]
 MAX_REFERENCE_LOOKAHEAD = 48
+_TOOL_MARKUP = re.compile(
+    r"<\s*/?\s*(?:[|｜]|(?:tool_calls?|function_calls?|invoke|parameter)\b)", re.I
+)
 
 _METRICS = {
     "point": "points",
@@ -179,6 +182,8 @@ class Publication:
         return None
 
     def _compile(self, draft: str) -> str | Violation:
+        if _TOOL_MARKUP.search(draft):
+            return self._violation("tool_markup", "none", draft)
         if re.fullmatch(r"(?:\s*\[f\d{1,3}\])+\s*[.!]?\s*", draft):
             draft = re.sub(r"\[f\d{1,3}\]", r"[\g<0>]", draft)
         refs = [match.group(1) for match in REFERENCE.finditer(draft)]

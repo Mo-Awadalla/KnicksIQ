@@ -144,7 +144,15 @@ def record_statement(tools: AnalystTools, result: ToolResult) -> str | None:
         label = round_label(series) if series else PHASE_LABELS[phase]
         win_unit = "win" if wins.value == 1 else "wins"
         loss_unit = "loss" if losses.value == 1 else "losses"
-        parts.append(f"{wins.value} {win_unit} and {losses.value} {loss_unit} in the {label}")
+        count = len(wins.game_ids)
+        sample = (
+            ""
+            if scope.relative_game_count
+            else f" across {count} {'game' if count == 1 else 'games'}"
+        )
+        parts.append(
+            f"{wins.value} {win_unit} and {losses.value} {loss_unit}{sample} in the {label}"
+        )
     return f"The Knicks had {', then '.join(parts)}{qualifiers} ({tools.release.season})."
 
 

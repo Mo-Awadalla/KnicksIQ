@@ -24,6 +24,7 @@ from app.services.analyst_tools import AnalystTools
 from app.services.evidence_contracts import CohortCall, ToolResult
 from app.services.query_operations import (
     RANKING_OPERATIONS,
+    REFERENTIAL_ASK,
     names_three_point_attempt_share,
     normalize_text,
     requested_aggregation,
@@ -38,6 +39,7 @@ _FACT_ASK = re.compile(
     r"what happened|who (?:led|won|scored)|beat|lost to|margin|won by|lost by|wins?|losses|"
     r"streak|[parm]pg|3pa|playing time|numbers behind|sample size|big enough sample|"
     r"compare\b.{0,60}\b(?:offense|defense|games)|scorers?|rebounding|best defensive game|"
+    r"(?:the|that|this) \w+ game|droughts?|lead changes?|"
     r"how did .{1,36} (?:do|perform|fare|look)|"
     r"(?:play|fare|shoot) (?:well|better)|more productive|(?:vs|versus|against|aginst) [a-z]+)\b",
     re.I,
@@ -77,18 +79,17 @@ def wants_facts(message: str, state: dict[str, Any] | None = None) -> bool:
         r"\b(?:numbers|back it up|stats?|how many|using|cite|show me)\b", message, re.I
     ):
         return False
+    q = normalize_text(message)
+    reference = REFERENTIAL_ASK.search(q)
     return bool(
         _FACT_ASK.search(message)
-        or names_three_point_attempt_share(normalize_text(message))
+        or (reference and reference[0] not in {"tell me more", "why was that"})
+        or names_three_point_attempt_share(q)
         or requested_sources(message)
         or _DISCOVERY.search(message)
         or _MATCHUP.search(message)
         or (state and state.get("sample") and metric_question(message))
-        or (
-            state
-            and state.get("scope")
-            and (_FOLLOW.search(message) or phase_only(normalize_text(message)))
-        )
+        or (state and state.get("scope") and (_FOLLOW.search(message) or phase_only(q)))
     )
 
 

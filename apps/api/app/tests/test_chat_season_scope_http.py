@@ -44,6 +44,7 @@ async def test_team_record_switches_between_three_populations(runtime):
         (reset, 8, 5, "regular season"),
     ]:
         assert phase in text and f"{wins} wins" in text and f"{losses} losses" in text, text
+        assert f"{wins + losses} games" in text, text
         assert text.count("2025-26") == 1, text
     assert "regular season" in combined and "playoff" not in regular
 
@@ -85,6 +86,7 @@ async def test_regular_versus_playoffs_is_not_a_blended_average(runtime):
         assists
     )
     assert re.search(r"8 wins.*5 losses.*regular season.*0 wins.*2 losses.*playoff", team), team
+    assert "13 games" in team and "2 games" in team and "15 games" not in team
 
 
 async def test_nba_finals_filter_does_not_expand_to_the_full_playoffs(runtime):

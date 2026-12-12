@@ -161,6 +161,7 @@ def _label_comparison(text: str, quotes: _Quotes) -> bool:
 ViolationReason = Literal[
     "unbound_number",
     "unknown_reference",
+    "tool_markup",
     "unsupported_quote",
     "unsupported_transaction",
     "unsupported_game",

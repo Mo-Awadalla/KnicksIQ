@@ -67,16 +67,15 @@ def extremes(tools: AnalystTools, scope: ResolvedQuery, population: list[Game]) 
         if operation in MARGIN_EXTREMES:
             metric = "win_margin" if operation == "largest_win_margin" else "loss_margin"
             label = "largest win" if operation == "largest_win_margin" else "largest loss"
-            headline = (
-                f"The Knicks' {label} in the available {season} archive was {game.game_date} "
-                f"against {opponent_id}: NYK {own}, {opponent_id} {other}, "
-                f"a {value}-point margin."
+            lead = (
+                f"Tied for that {label}"
+                if index
+                else f"The Knicks' {label} in the {season} archive"
             )
-            if index:
-                headline = (
-                    f"The same {value}-point margin also occurred on {game.game_date} "
-                    f"against {opponent_id}: NYK {own}, {opponent_id} {other}."
-                )
+            headline = (
+                f"{lead} on {game.game_date}: NYK {own}, {opponent_id} {other} "
+                f"({own - other:+d} for New York)."
+            )
         elif operation in DEFENSIVE_EXTREME:
             metric = "opponent_points"
             headline = (

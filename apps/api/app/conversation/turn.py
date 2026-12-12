@@ -181,7 +181,10 @@ class Turn:
             self.emit("checking", {"request_id": self.attempt.request_id})
             found = await self.desk.lookup(quiz[0] if quiz else message)
         refs = self.desk.answer_refs
-        if quiz and self.desk.leader and len(refs) == 1:
+        clarification = found if found and found["status"] == "ambiguous" and not quiz else None
+        if clarification:
+            messages = persona.clarification_request(self.attempt.history, message, clarification)
+        elif quiz and self.desk.leader and len(refs) == 1:
             messages = quiz_messages(
                 quiz[0], message if quiz[1] else None, self.desk.leader, refs[0]
             )
@@ -214,6 +217,7 @@ class Turn:
                     return "interrupted", "incomplete"
                 offer_tools = (
                     not refs
+                    and not clarification
                     and not quiz
                     and not discussion
                     and self.quality.tool_rounds < settings.analyst_max_tool_rounds
@@ -233,6 +237,8 @@ class Turn:
                     )
                     continue
                 if completion.tool_calls:
+                    if clarification:
+                        return "interrupted", "incomplete"
                     self.quality.tool_rounds += 1
                     self.emit("checking", {"request_id": self.attempt.request_id})
                     messages.append(self._assistant_tools(said, completion.tool_calls))
