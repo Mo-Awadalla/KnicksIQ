@@ -291,10 +291,10 @@ def player_stat(question: str) -> str | None:
 def requested_aggregation(question: str) -> RequestedAggregation | None:
     """The aggregation the question itself asks for, never a model's suggestion."""
     q = normalize_text(question)
+    if _AVERAGE_ASK.search(q) and not re.search(r"\btotals?\b", q):
+        return "average"
     if _TOTAL_ASK.search(q):
         return "total"
-    if _AVERAGE_ASK.search(q):
-        return "average"
     if re.search(r"\bhow many\b", q):
         return "total"
     return None

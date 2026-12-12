@@ -15,13 +15,14 @@ from typing import Any
 from app.models.box_score import PlayerGameStat
 from app.models.game import Game
 from app.models.player import Player
+from app.services.query_comparison_specs import ComparisonSpec
 from app.services.query_operation_decisions import classify_operation
-from app.services.query_operations import is_record_request
+from app.services.query_operations import is_record_request, normalize_text, requested_aggregation
 from app.services.query_resolution import ResolvedQuery
+from app.services.season_scope import explicit_phase, phase_only, resets_season
 
 _INHERITED_KEYS = (
     "player_ids",
-    "season_type",
     "opponent_id",
     "home_away",
     "game_result",
@@ -31,6 +32,7 @@ _INHERITED_KEYS = (
     "periods",
     "relative_game_count",
     "relative_game_position",
+    "team_game_window",
 )
 
 # The keys that name a population rather than qualify one. They are inherited together
@@ -42,6 +44,7 @@ _POPULATION_KEYS = frozenset(
         "date_end",
         "relative_game_count",
         "relative_game_position",
+        "team_game_window",
     }
 )
 
@@ -68,7 +71,20 @@ def _names_its_own_population(scope: ResolvedQuery) -> bool:
 
 _ANAPHOR = re.compile(r"\b(he|him|his)\b", re.I)
 _NAMED_SUBJECT = re.compile(r"\babout\s+(.+?)[?.!]*$", re.I)
-_ARCHIVE_SUBJECT = re.compile(r"\b(knicks|nyk|season|archive|team|playoff|game)\b", re.I)
+_ARCHIVE_SUBJECT = re.compile(
+    r"\b(knicks|nyk|season|archive|team|playoffs?|postseason|game)\b", re.I
+)
+
+
+def player_ellipsis(q: str) -> bool:
+    return bool(
+        re.match(
+            r"^(?:how many |what about |and |what was )?(?:total |average )?"
+            r"(?:points|assists|rebounds|steals|blocks|turnovers|minutes|threes|[par]pg)"
+            r"(?:$| (?:in|during|for|against|over|after|before|this)\b)",
+            q,
+        )
+    )
 
 
 def prior_scope(
@@ -111,6 +127,8 @@ def clarification(
         return scope
     if scope.player_ids:
         return scope
+    if phase_only(normalize_text(question)):
+        return scope
     subject = _NAMED_SUBJECT.search(question)
     unnamed = (
         subject is not None and not different_player and not _ARCHIVE_SUBJECT.search(subject[1])
@@ -137,11 +155,25 @@ def apply_inherited_scope(
         return scope
     if scope.comparison is None and followup and prior:
         known_games = {game.id for game in games}
-        own_population = _names_its_own_population(scope)
-        whole_population = bool(
-            re.search(r"\b(?:whole|entire|full)\s+(?:season|archive)\b", question, re.I)
-        )
-        updates = {}
+        q = normalize_text(question)
+        own_population = _names_its_own_population(scope) or bool(explicit_phase(q))
+        whole_population = resets_season(q) or "archive" in q
+        updates: dict[str, Any] = {}
+        if not own_population and (prior.get("date_start") or prior.get("date_end") or referential):
+            updates["season_type"] = prior.get("season_type")
+        if phase_only(q) and prior.get("operation") in {
+            "team_record",
+            "win_count",
+            "loss_count",
+            "game_count",
+            "average_margin",
+            "points_average",
+            "points_total",
+            "points_allowed",
+            "player_leaderboard",
+        }:
+            for field in ("operation", "aggregation", "metric", "stat"):
+                updates[field] = prior.get(field)
         for key in _INHERITED_KEYS:
             if whole_population and key != "player_ids":
                 continue
@@ -152,7 +184,7 @@ def apply_inherited_scope(
                 continue
             if key == "game_result" and is_record_request(question):
                 continue
-            if own_population and key in _POPULATION_KEYS:
+            if own_population and (key in _POPULATION_KEYS or key == "periods"):
                 # An explicit new interval or window replaces the previous population
                 # instead of combining with it, which would match nothing or the wrong
                 # games (and would apply an old window to the new interval).
@@ -168,6 +200,25 @@ def apply_inherited_scope(
         if different_player:
             updates["player_ids"] = []
         scope = scope.model_copy(update=updates)
+        previous = prior.get("comparison")
+        if (
+            previous
+            and previous.get("measure") == "player_metric"
+            and previous["groups"][0]["kind"] == "season_phase"
+            and not own_population
+            and not different_player
+            and scope.metric
+            and scope.player_ids == prior.get("player_ids")
+            and not (scope.opponent_id or scope.home_away or scope.game_result or scope.periods)
+        ):
+            comparison = ComparisonSpec.model_validate(previous).model_copy(
+                update={
+                    "metric": scope.metric,
+                    "stat": scope.stat,
+                    "aggregation": requested_aggregation(q) or previous.get("aggregation"),
+                }
+            )
+            scope = scope.model_copy(update={"comparison": comparison})
     if (
         referential
         and not scope.requires_clarification
@@ -203,7 +254,9 @@ def reclassify_with_subject(scope: ResolvedQuery, question: str) -> ResolvedQuer
     clarification or a refusal is not adopted, and a comparison keeps the measure its own
     groups were resolved from.
     """
-    if scope.comparison is not None or not _ANAPHOR.search(question):
+    if scope.comparison is not None or not (
+        _ANAPHOR.search(question) or player_ellipsis(normalize_text(question))
+    ):
         return scope
     decision = classify_operation(
         question,
@@ -242,7 +295,7 @@ def reclassify_with_subject(scope: ResolvedQuery, question: str) -> ResolvedQuer
     return scope.model_copy(update=updates)
 
 
-def window_games(games: list[Game], scope: ResolvedQuery) -> list[Game]:
+def window_games[T](games: list[T], scope: ResolvedQuery) -> list[T]:
     """Apply the requested first/last window once, over the filtered population."""
     if not scope.relative_game_count:
         return games

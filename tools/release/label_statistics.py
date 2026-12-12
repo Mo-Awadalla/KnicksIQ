@@ -97,7 +97,7 @@ def review_date_range_last_n(review, n):
         review.record(selected, "January 2026")
     elif n == 5:
         selected = [x for x in review.canonical.games if x["game_date"] > ALL_STAR_END]
-        review.record(selected, "after February 15, 2026 (including postseason)")
+        review.record(selected, "after February 15, 2026")
     elif n == 6:
         selected = [x for x in review.canonical.month(12) if x["away_team_id"] == "NYK"]
         review.fact(
@@ -229,7 +229,9 @@ def review_comparisons(review, n):
             rows = [
                 r
                 for r in review.canonical.data["period_scores"]
-                if r["team_id"] == "NYK" and r["period"] == period
+                if r["team_id"] == "NYK"
+                and r["period"] == period
+                and r["nba_game_id"] in review.canonical.by_id
             ]
             review.fact(
                 "period_points_per_game",
@@ -249,7 +251,7 @@ def review_comparisons(review, n):
             "Bridges",
             "points",
             games=[x for x in review.canonical.games if x["game_date"] > ALL_STAR_END],
-            scope="after All-Star break including postseason",
+            scope="after All-Star break",
         )
     elif n in (12, 13):
         review.clarify(

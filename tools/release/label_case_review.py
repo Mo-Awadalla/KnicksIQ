@@ -40,6 +40,12 @@ class CaseReview:
         self.route = "table_rag"
 
     def fact(self, metric, value, rows, collection="games", scope=None):
+        if self.canonical.scope != "archive":
+            scope = (
+                self.canonical.scope
+                if not scope or scope == "archive"
+                else f"{self.canonical.scope} / {scope}"
+            )
         refs = self.canonical.evidence(rows, collection)
         self.facts.append(
             {

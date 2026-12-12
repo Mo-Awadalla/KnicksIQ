@@ -15,6 +15,7 @@ from app.models.generated_stat_fact import GeneratedStatFact
 from app.models.player import Player
 from app.services.conversation_state import ConversationState, state_from_resolved
 from app.services.query_resolution import resolve_query
+from app.services.season_scope import admits_phase
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -159,7 +160,7 @@ async def discover_fact(
         g
         for g in games
         if (not resolved.game_ids or g.id in resolved.game_ids)
-        and (not resolved.season_type or g.season_type == resolved.season_type)
+        and admits_phase(resolved.season_type, g.season_type)
         and (not resolved.opponent_id or resolved.opponent_id in (g.home_team_id, g.away_team_id))
         and (not resolved.date_start or g.game_date >= resolved.date_start)
         and (not resolved.date_end or g.game_date <= resolved.date_end)

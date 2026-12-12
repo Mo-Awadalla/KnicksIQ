@@ -45,6 +45,13 @@ from app.services.query_scope_parsing import (
     directional_dates,
     games_in_scope,
 )
+from app.services.season_scope import (
+    SeasonFilter,
+    phase_values,
+    playoff_round,
+    round_dates,
+    season_filter,
+)
 from app.services.team_aliases import team_ids_in_text
 from app.services.team_scope import best_defensive_game, closest_games
 from pydantic import BaseModel, ConfigDict, Field
@@ -63,14 +70,13 @@ class ResolvedQuery(BaseModel):
     date_start: date | None = None
     date_end: date | None = None
     relative_game_count: int | None = None
+    team_game_window: bool = False
     periods: list[int] = Field(default_factory=list)
-    season_type: Literal["regular", "play_in", "playoffs"] | None = None
+    season_type: SeasonFilter | None = None
     home_away: Literal["home", "away"] | None = None
     game_result: Literal["W", "L"] | None = None
     metric: str | None = None
     relative_game_position: Literal["first", "last"] | None = None
-    # Every measure the question itself asks for, in the order it asks for them. A
-    # compound ask keeps all of them instead of delivering whichever matched first.
     requested_measures: tuple[RequestedMeasure, ...] = Field(default_factory=tuple)
     aggregation: RequestedAggregation | None = None
     comparison: ComparisonSpec | None = None
@@ -84,13 +90,22 @@ class ResolvedQuery(BaseModel):
     clarification_options: list[str] = Field(default_factory=list)
     data_version: str
 
+    @property
+    def player_window(self) -> bool:
+        return bool(
+            self.relative_game_count
+            and self.player_ids
+            and not self.team_game_window
+            and self.operation in {None, "player_metric", "player_threshold"}
+        )
+
     def retrieval_filters(self) -> dict[str, object]:
         filters: dict[str, object] = {
             "player_ids": self.player_ids,
             "team_ids": self.team_ids,
             "game_ids": self.game_ids,
             "periods": self.periods,
-            "season_types": [self.season_type] if self.season_type else [],
+            "season_types": phase_values(self.season_type),
             "dates": [],
         }
         if self.date_start and self.date_end and self.date_start == self.date_end:
@@ -109,7 +124,7 @@ class ResolvedQuery(BaseModel):
             "player_ids": list(self.player_ids),
             "game_ids": list(self.game_ids),
             "periods": list(self.periods),
-            "season_types": [self.season_type] if self.season_type else [],
+            "season_types": phase_values(self.season_type),
         }
 
 
@@ -145,6 +160,7 @@ async def resolve_query(
     intent: str,
     data_version: str | None = None,
     typo_threshold: float = 0.86,
+    previous_phase: SeasonFilter | None = None,
 ) -> ResolvedQuery:
     """Resolve canonical entities and filters without model inference."""
     release_id, resolved_version = await _active_release(db, data_version)
@@ -201,7 +217,8 @@ async def resolve_query(
     relative_count: int | None = None
     relative_position: Literal["first", "last"] | None = None
     appearances = appearance_window(q) if player_ids else None
-    window = single_window(q) or appearances
+    counted_window = single_window(q)
+    window = counted_window or appearances
     if window is not None:
         relative_count, relative_position = window.count, window.position
     elif re.search(r"\b(?:last|previous)\s+game\b", q):
@@ -229,14 +246,15 @@ async def resolve_query(
     if len(explicit_dates) + len(month_days) == 1:
         date_start, date_end = directional_dates(q, (explicit_dates or month_days)[0])
 
-    season_type = (
-        "playoffs"
-        if "playoff" in q or "postseason" in q
-        else "play_in"
-        if re.search(r"\bplay in (?:tournament|games?)\b", q) or "play-in" in question.lower()
-        else "regular"
-        if "regular season" in q
-        else None
+    season_type = season_filter(
+        q,
+        calendar=bool(
+            date_start
+            or date_end
+            or named_months
+            or (relative_count == 1 and not counted_window and not appearances)
+        ),
+        previous=previous_phase,
     )
     break_before, break_after = all_star_break(games)
     if "all star" in q and break_before and break_after:
@@ -245,6 +263,15 @@ async def resolve_query(
         elif re.search(r"\bbefore\b", q) and not re.search(r"\bafter\b", q):
             date_start, date_end = None, break_before
 
+    if series := playoff_round(q):
+        dates = round_dates(series, games, date_start, date_end)
+        if not dates:
+            return ResolvedQuery(
+                intent=intent,
+                data_version=resolved_version,
+                operation_reason="I can't verify that playoff round for those dates.",
+            )
+        date_start, date_end = dates
     home_away = (
         "home"
         if re.search(r"\bhome\b", q)
@@ -280,9 +307,6 @@ async def resolve_query(
         window=window,
     )
     if comparison.spec is not None:
-        # Each typed group owns one axis. Only the constraints no group owns stay on the
-        # scope, so "against Boston in January" keeps bounding both groups while the
-        # split field itself is cleared instead of collapsing them.
         shared = comparison.spec.filters
         opponent_id = shared.opponent_id
         home_away = shared.home_away
@@ -299,9 +323,6 @@ async def resolve_query(
         date_end=date_end,
         game_result=game_result,
     )
-    # A stated game count is a premise about the population the request itself narrowed,
-    # so it is counted after the date, venue, phase and result filters, never over the
-    # whole release.
     premise = single_opponent_premise(question, opponents=tuple(team_ids), games=candidates)
 
     descriptive_reference = bool(
@@ -357,20 +378,25 @@ async def resolve_query(
         candidates = [game for game in candidates if game.id in matching_stat_games]
         descriptive_reference = True
 
+    team_window = bool(
+        relative_count
+        and re.search(
+            r"\b(?:team|knicks|archived?) games?\b|\b(?:team s|knicks) (?:last|first|final)\b",
+            q,
+        )
+    )
+    window_is_player = bool(appearances or (player_ids and counted_window and not team_window))
     resolved_game_ids: list[int] = []
     if comparison.spec is not None:
         resolved_game_ids = []
-    elif relative_count == 1 and candidates and appearances is None:
-        # A one-game window is that game. A longer window is a property of the filtered
-        # population, applied once where the population is read; pre-selecting its tail
-        # here is what turned a first-N ask into the last games.
+    elif relative_count == 1 and candidates and not window_is_player:
         resolved_game_ids = [candidates[-1 if relative_position == "last" else 0].id]
     elif descriptive_reference:
         if "most recent" in q and candidates:
             resolved_game_ids = [candidates[-1].id]
         elif len(candidates) == 1:
             resolved_game_ids = [candidates[0].id]
-    elif any((opponent_id, date_start, date_end, season_type, home_away, game_result)):
+    elif any((opponent_id, date_start, date_end, home_away, game_result)):
         resolved_game_ids = [game.id for game in candidates]
 
     clarification_options = ambiguous_players
@@ -389,15 +415,13 @@ async def resolve_query(
             if comparison.spec is not None
             or resolved_game_ids
             or relative_count
-            or re.search(r"\b(?:season|archive)\b", q)
+            or re.search(r"\b(?:season|archive|playoffs?|postseason)\b", q)
             else "unspecified"
         ),
     )
     if decision.reason is not None:
         # A live or unsupported ask refuses even when it names two populations.
         comparison = ComparisonResolution()
-    # A named year the release does not cover, or several months named without a
-    # comparison, is not a silent whole-month or whole-release fallback.
     missing_year = named_year is not None and not any(
         game.game_date.year == named_year for game in games
     )
@@ -458,6 +482,7 @@ async def resolve_query(
         date_start=date_start,
         date_end=date_end,
         relative_game_count=relative_count,
+        team_game_window=team_window,
         relative_game_position=relative_position,
         comparison=comparison.spec,
         periods=periods,

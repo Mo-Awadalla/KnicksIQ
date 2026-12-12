@@ -303,9 +303,12 @@ def _comparison_text(
 ) -> str:
     first = next(iter(values.values()))
     n, m = first["baseline_sample_size"], first["sample_size_games"]
-    phase = {"regular": "regular-season ", "playoffs": "playoff "}.get(
-        scope.get("season_type", ""), ""
-    )
+    phase = {
+        "regular": "regular-season ",
+        "playoffs": "playoff ",
+        "combined": "regular-season and playoff ",
+        "play_in": "play-in ",
+    }.get(scope.get("season_type", ""), "")
     before, after = _LABELS[split]
     if split == "first_last":
         groups = f"first {n} and last {m} {phase}appearances"

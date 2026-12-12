@@ -66,7 +66,11 @@ def _admits(game: dict[str, Any], scope: dict[str, str]) -> bool:
             "opponent_id" not in scope
             or scope["opponent_id"] == game["away_team_id" if home else "home_team_id"]
         )
-        and ("season_type" not in scope or scope["season_type"] == game["season_type"])
+        and (
+            game["season_type"] in {"regular", "playoffs"}
+            if scope.get("season_type") == "combined"
+            else "season_type" not in scope or scope["season_type"] == game["season_type"]
+        )
         and ("home_away" not in scope or (scope["home_away"] == "home") == home)
         and scope.get("date_start", day) <= day <= scope.get("date_end", day)
     )
@@ -202,7 +206,7 @@ def prove(
         or not all(isinstance(value, str) and value for value in scope.values())
         or scope.get("home_away") not in {None, "home", "away"}
         or scope.get("game_result") not in {None, "W", "L"}
-        or scope.get("season_type") not in {None, "regular", "play_in", "playoffs"}
+        or scope.get("season_type") not in {None, "regular", "play_in", "playoffs", "combined"}
         or type(minimum) is not int
         or not 4 <= minimum <= 40
     ):

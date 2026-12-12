@@ -285,7 +285,7 @@ async def test_standalone_reference_variants_and_unissued_facts(runtime):
             client, headers, "How many points did Brunson score on January 1, 2026?", 0
         )
         record, rev = await exchange(
-            client, headers, "What was the Knicks record this season?", rev
+            client, headers, "What was the Knicks record in January 2026?", rev
         )
         repaired, _ = await exchange(
             client, headers, "How many points did Brunson score on January 3, 2026?", rev
@@ -334,7 +334,7 @@ async def test_last_appearances_count_makes_not_percentage_or_team_games(runtime
         answer, _ = await exchange(
             client, token(), "How many threes did Brunson make in his last five appearances?", 0
         )
-    assert "8 made threes" in answer and "5 appearances" in answer, answer
+    assert "10 made threes" in answer and "5 appearances" in answer, answer
 
 
 async def test_question_changes_phase_then_metric_without_losing_total(runtime):

@@ -18,9 +18,17 @@ def digest(value):
 
 
 class Canonical:
-    def __init__(self, payload):
+    def __init__(self, payload, season_type=None):
         self.data = payload["data"]
-        self.games = sorted(self.data["games"], key=lambda g: (g["game_date"], g["nba_game_id"]))
+        self.scope = "regular season" if season_type == "regular" else "archive"
+        self.games = sorted(
+            (
+                g
+                for g in self.data["games"]
+                if season_type is None or g["season_type"] == season_type
+            ),
+            key=lambda g: (g["game_date"], g["nba_game_id"]),
+        )
         self.by_id = {g["nba_game_id"]: g for g in self.games}
         self.names = {p["nba_player_id"]: p["full_name"] for p in self.data["players"]}
         self.conferences = {t["id"]: t["conference"] for t in self.data["teams"]}

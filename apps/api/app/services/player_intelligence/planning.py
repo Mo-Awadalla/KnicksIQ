@@ -13,6 +13,8 @@ from app.services.player_intelligence.identity import (
     _asks_starts,
     _game_selector,
 )
+from app.services.query_operations import normalize_text
+from app.services.season_scope import explicit_phase
 from app.services.team_aliases import team_ids_in_text
 from basketball_core.analytics import (
     AnalyticsOperation,
@@ -113,11 +115,12 @@ def _window_limitation(text: str) -> str | None:
 def _timeframe(text: str) -> tuple[Timeframe, dict[str, str | int | bool]]:
     q = text.lower().replace("–", "-").replace("—", "-")
     filters: dict[str, str | int | bool] = {}
+    phase = explicit_phase(normalize_text(text))
     parsed_last = _parse_last_count(text)
+    if phase or parsed_last or re.search(r"\ball[- ]star\b", q):
+        filters["season_scope"] = phase or "regular"
     if parsed_last:
         count, unit = parsed_last
-        scope = "playoffs" if "playoff" in q else "regular" if "regular season" in q else "full"
-        filters["season_scope"] = scope
         return Timeframe(
             kind="last_n",
             label=f"last {count} {'appearances' if unit == 'appearances' else 'archive games'}",
@@ -163,13 +166,13 @@ def _timeframe(text: str) -> tuple[Timeframe, dict[str, str | int | bool]]:
                 start_date=start_date.isoformat(),
                 end_date=end_date.isoformat(),
             ), filters
-    if "full archive" in q or "entire archive" in q:
-        return Timeframe(kind="full_archive", label="full 2025-26 archive"), filters
-    if "playoff" in q or "postseason" in q:
+    if phase == "combined":
+        return Timeframe(kind="full_archive", label="2025-26 regular season and playoffs"), filters
+    if phase == "playoffs":
         return Timeframe(kind="playoffs", label="2025-26 playoffs"), filters
-    if re.search(r"\bregular[- ]season\b", q):
-        return Timeframe(kind="regular_season", label="2025-26 regular season"), filters
-    return Timeframe(kind="full_archive", label="full 2025-26 archive"), filters
+    if phase == "play_in":
+        return Timeframe(kind="full_archive", label="2025-26 play-in"), filters
+    return Timeframe(kind="regular_season", label="2025-26 regular season"), filters
 
 
 def _has_explicit_timeframe(text: str) -> bool:
@@ -179,7 +182,7 @@ def _has_explicit_timeframe(text: str) -> bool:
         or any(month in q for month in _MONTHS)
         or re.search(r"\b(?:before|after)\s+(?:the\s+)?all[- ]star\b", q)
         or re.search(r"\b202[5-6]-\d{2}-\d{2}\b", q)
-        or any(term in q for term in ("regular season", "playoff", "postseason", "full archive"))
+        or explicit_phase(normalize_text(q))
     )
 
 

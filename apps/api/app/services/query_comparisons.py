@@ -34,6 +34,7 @@ from app.services.query_comparison_windows import (
     window_rows,
 )
 from app.services.query_operations import normalize_text
+from app.services.season_scope import SeasonFilter, separate_phases
 
 _ALL_STAR = re.compile(r"\ball[ -]?stars?\b")
 _BENCH = re.compile(r"\bbench\b|\breserves?\b|\bnon[ -]?starters?\b|\bsecond unit\b|\bsubs?\b")
@@ -86,7 +87,7 @@ def _coverage_allows(coverage: PopulationCoverage, game: Any) -> bool:
     if coverage == "regular":
         return game.season_type == "regular"
     if coverage == "playoffs":
-        return game.season_type in {"playoffs", "play_in"}
+        return game.season_type == "playoffs"
     return True
 
 
@@ -126,6 +127,8 @@ def group_games(
     because appearances are only known after zero-minute rows are dropped.
     """
     pool = comparison_pool(spec, games)
+    if group.kind == "season_phase":
+        return [game for game in pool if game.season_type == group.key]
     if group.kind == "home_away":
         home = group.home_away == "home"
         return [game for game in pool if (game.home_team_id == "NYK") == home]
@@ -324,7 +327,17 @@ def _months(ctx: ComparisonContext) -> tuple[ComparisonGroup, ...] | None:
 
 # Ordered so a more specific pairing wins: the All-Star break before any generic window,
 # and a recent-versus-season ask before the same window could be read as a pairing.
+def _season_groups(ctx: ComparisonContext) -> tuple[ComparisonGroup, ...] | None:
+    if not separate_phases(ctx.normalized):
+        return None
+    return (
+        ComparisonGroup(key="regular", label="Regular season", kind="season_phase"),
+        ComparisonGroup(key="playoffs", label="Playoffs", kind="season_phase"),
+    )
+
+
 _GROUP_RULES = (
+    _season_groups,
     _all_star,
     _recent_against_season,
     _home_away,
@@ -336,10 +349,8 @@ _GROUP_RULES = (
 
 
 def _coverage(ctx: ComparisonContext) -> PopulationCoverage:
-    if re.search(r"\bplayoffs?\b|\bpostseason\b", ctx.normalized):
-        return "playoffs"
-    if re.search(r"\bregular season\b", ctx.normalized):
-        return "regular"
+    if ctx.season_type == "regular" or ctx.season_type == "playoffs":
+        return ctx.season_type
     return "release"
 
 
@@ -377,6 +388,7 @@ def _team_measure(ctx: ComparisonContext) -> TeamMeasure:
 # The scope field each group rule owns. A field owned by the split axis stays out of the
 # shared filters, because filtering on it would collapse the groups it defines.
 _AXIS_FIELDS: dict[GroupKind, frozenset[str]] = {
+    "season_phase": frozenset({"season_type"}),
     "home_away": frozenset({"home_away"}),
     "opponent": frozenset({"opponent_id"}),
     "conference": frozenset({"opponent_id"}),
@@ -408,7 +420,7 @@ def _shared_filters(
         opponent_id=None if "opponent_id" in owned else single_opponent,
         date_start=None if dates_owned else ctx.date_start,
         date_end=None if dates_owned else ctx.date_end,
-        season_type=ctx.season_type,
+        season_type=None if "season_type" in owned else ctx.season_type,
         home_away=None if "home_away" in owned else ctx.home_away,
         game_result=ctx.game_result,
         window=ctx.window if ctx.window is not None and not window_axis else None,
@@ -426,7 +438,7 @@ def resolve_comparison(
     aggregation: Literal["average", "total"] | None = None,
     date_start: date | None = None,
     date_end: date | None = None,
-    season_type: Literal["regular", "play_in", "playoffs"] | None = None,
+    season_type: SeasonFilter | None = None,
     home_away: Literal["home", "away"] | None = None,
     game_result: Literal["W", "L"] | None = None,
     window: WindowSpec | None = None,

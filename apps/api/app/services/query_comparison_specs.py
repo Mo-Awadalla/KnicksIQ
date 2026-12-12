@@ -12,9 +12,11 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal
 
+from app.services.season_scope import SeasonFilter, admits_phase
 from pydantic import BaseModel, ConfigDict, Field
 
 GroupKind = Literal[
+    "season_phase",
     "home_away",
     "opponent",
     "window",
@@ -108,7 +110,7 @@ class ComparisonFilters(BaseModel):
     opponent_id: str | None = None
     date_start: date | None = None
     date_end: date | None = None
-    season_type: Literal["regular", "play_in", "playoffs"] | None = None
+    season_type: SeasonFilter | None = None
     home_away: Literal["home", "away"] | None = None
     game_result: Literal["W", "L"] | None = None
     # The first or last N of the population a question names, applied once before any
@@ -125,7 +127,7 @@ class ComparisonFilters(BaseModel):
             return False
         if self.date_end and game.game_date > self.date_end:
             return False
-        if self.season_type and game.season_type != self.season_type:
+        if not admits_phase(self.season_type, game.season_type):
             return False
         home = game.home_team_id == "NYK"
         if self.home_away and home != (self.home_away == "home"):
@@ -199,7 +201,7 @@ class ComparisonContext:
     aggregation: Literal["average", "total"] | None = None
     date_start: date | None = None
     date_end: date | None = None
-    season_type: Literal["regular", "play_in", "playoffs"] | None = None
+    season_type: SeasonFilter | None = None
     home_away: Literal["home", "away"] | None = None
     game_result: Literal["W", "L"] | None = None
     window: WindowSpec | None = None

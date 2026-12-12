@@ -25,6 +25,7 @@ from app.services.analyst_provenance import (
 from app.services.analyst_scope import (
     apply_inherited_scope,
     clarification,
+    player_ellipsis,
     prior_scope,
     reclassify_with_subject,
     window_games,
@@ -44,8 +45,10 @@ from app.services.query_operations import (
     REFERENTIAL_ASK,
     STREAK_OPERATIONS,
     is_record_request,
+    normalize_text,
 )
 from app.services.query_resolution import ResolvedQuery, resolve_query
+from app.services.season_scope import admits_phase, phase_only
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -78,13 +81,12 @@ class AnalystTools:
 
     async def prepare(self) -> None:
         self.games, self.rows, self.conferences = await load_archive(self.db, self.release)
-        self.scope = await resolve_query(
-            self.db, self.question, intent="analyst", data_version=self.release.version
-        )
-        named_player = bool(self.scope.player_ids)
         prior = prior_scope(self.state, version=self.release.version, rows=self.rows)
+        q = normalize_text(self.question)
         followup = bool(
-            REFERENTIAL_ASK.search(self.question)
+            self.referential
+            or phase_only(q)
+            or (len(prior.get("player_ids", [])) == 1 and player_ellipsis(q))
             or re.search(
                 r"\b(he|him|his|another|different player)\b"
                 r"|^\s*(why|now|and|what about|how about)",
@@ -92,6 +94,14 @@ class AnalystTools:
                 re.I,
             )
         )
+        self.scope = await resolve_query(
+            self.db,
+            self.question,
+            intent="analyst",
+            data_version=self.release.version,
+            previous_phase=prior.get("season_type") if followup else None,
+        )
+        named_player = bool(self.scope.player_ids)
         self.scope = apply_inherited_scope(
             self.scope,
             prior,
@@ -162,7 +172,7 @@ class AnalystTools:
             g
             for g in self.games
             if (not scope.game_ids or g.id in scope.game_ids)
-            and (not scope.season_type or g.season_type == scope.season_type)
+            and admits_phase(scope.season_type, g.season_type)
             and (not scope.date_start or g.game_date >= scope.date_start)
             and (not scope.date_end or g.game_date <= scope.date_end)
             and (not scope.opponent_id or scope.opponent_id in (g.home_team_id, g.away_team_id))
@@ -174,20 +184,12 @@ class AnalystTools:
                 for g in games
                 if (self.score(g)[0] > self.score(g)[1]) == (scope.game_result == "W")
             ]
-        if scope.player_ids and scope.relative_game_count and "appearance" in self.question.lower():
+        if scope.player_window:
             return games
         return window_games(games, scope)
 
     def considered_games(self, scope: ResolvedQuery) -> list[Game]:
-        """The population an operation ranks or counts.
-
-        Counting wins must not first discard the losses that define the denominator, streaks
-        scan wins and losses together because a win breaks a losing streak, and a both-outcome
-        split needs every loss it is asked to compare. An operation that selects an extreme or
-        counts across outcomes owns its population, so a game ID derived from its own wording
-        is provisional; every other operation keeps an enclosing anchor the user asked for
-        ("in their best win") as its population.
-        """
+        """Count both outcomes before ranking, splitting or computing a record."""
         owns_population = (
             RANKING_OPERATIONS
             | STREAK_OPERATIONS

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.conversation.fact_text import record_statement
 from app.conversation.metric_context import metric_question
 from app.conversation.publication import PublishedClaim
 from app.services.analyst_citations import requested_sources
@@ -29,13 +30,17 @@ from app.services.query_operations import (
     requested_aggregation,
 )
 from app.services.query_resolution import ResolvedQuery
+from app.services.season_scope import phase_only
 
 _FACT_ASK = re.compile(
     r"\b(?:how many|how much|score[ds]?|scoring|final|points?|pts|rebounds?|boards|assists?|"
     r"steals?|blocks?|turnovers?|minutes|threes|three[- ]pointers?|shooting|shot|percent(?:age)?|"
     r"field goals?|free throws?|plus[- ]minus|record|averag\w*|stats?|stat ?line|box score|"
     r"what happened|who (?:led|won|scored)|beat|lost to|margin|won by|lost by|wins?|losses|"
-    r"streak|[parm]pg|3pa|playing time|numbers behind|sample size|big enough sample)\b",
+    r"streak|[parm]pg|3pa|playing time|numbers behind|sample size|big enough sample|"
+    r"compare\b.{0,60}\b(?:offense|defense|games)|scorers?|rebounding|best defensive game|"
+    r"how did .{1,36} (?:do|perform|fare|look)|"
+    r"(?:play|fare|shoot) (?:well|better)|more productive|(?:vs|versus|against|aginst) [a-z]+)\b",
     re.I,
 )
 _DISCOVERY = re.compile(
@@ -80,7 +85,11 @@ def wants_facts(message: str, state: dict[str, Any] | None = None) -> bool:
         or _DISCOVERY.search(message)
         or _MATCHUP.search(message)
         or (state and state.get("sample") and metric_question(message))
-        or (state and state.get("scope") and _FOLLOW.search(message))
+        or (
+            state
+            and state.get("scope")
+            and (_FOLLOW.search(message) or phase_only(normalize_text(message)))
+        )
     )
 
 
@@ -101,7 +110,11 @@ def answer_refs(tools: AnalystTools, result: ToolResult, refs: list[str]) -> lis
         return refs
     if result.scope.get("event_window"):
         return refs if len(refs) == 1 and len(result.evidence) == 2 else []
-    if requested_sources(tools.question) or not result.claims or len(result.claims) != len(refs):
+    if requested_sources(tools.question) or not result.claims:
+        return []
+    if len(refs) == 1 and record_statement(tools, result):
+        return refs
+    if len(result.claims) != len(refs):
         return []
     if scope.operation == "team_record" or (scope.comparison and result.status == "ok"):
         return refs
@@ -331,7 +344,7 @@ async def followup_comparison(tools: AnalystTools, prior: dict[str, Any]) -> Too
     if re.search(r"\b(?:final score|who won|what was the score)\b", q):
         tools.scope = scope.model_copy(update={"player_ids": []})
         return None
-    if not _FOLLOW.search(q) or len(scope.player_ids) != 1 or scope.stat:
+    if not (_FOLLOW.search(q) or phase_only(q)) or len(scope.player_ids) != 1 or scope.stat:
         return None
     cohort = prior.get("comparison")
     if (
@@ -374,10 +387,7 @@ async def followup_comparison(tools: AnalystTools, prior: dict[str, Any]) -> Too
 
 def _shot_share(tools: AnalystTools, scope: ResolvedQuery) -> ToolResult:
     games = {g.id: g for g in tools.selected_games(scope)}
-    rows, _, _ = observed_appearances(tools, scope.player_ids[0], games)
-    if scope.relative_game_count:
-        n = scope.relative_game_count
-        rows = rows[:n] if scope.relative_game_position == "first" else rows[-n:]
+    rows, _, _ = observed_appearances(tools, scope.player_ids[0], games, scope)
     shots = sum(s.field_goals_attempted for s, _ in rows)
     if not shots:
         return ToolResult(status="no_matching_results", message="No shot attempts to divide by.")
@@ -456,7 +466,7 @@ async def analysis_result(tools: AnalystTools) -> ToolResult | None:
 
 
 def grouped_claim(tools: AnalystTools, result: ToolResult) -> PublishedClaim | None:
-    combined = verified_cohort_answer(tools, result)
+    combined = verified_cohort_answer(tools, result) or record_statement(tools, result)
     if not combined:
         return None
     first = result.claims[0]

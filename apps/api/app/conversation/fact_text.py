@@ -4,7 +4,9 @@ import re
 
 from app.services.analyst_player_stats import METRICS
 from app.services.analyst_tools import AnalystTools
-from app.services.evidence_contracts import VerifiedClaim
+from app.services.evidence_contracts import ToolResult, VerifiedClaim
+from app.services.query_operations import normalize_text
+from app.services.season_scope import PHASE_LABELS, playoff_round, round_label
 
 
 def bounded(text: str, limit: int) -> str:
@@ -13,6 +15,46 @@ def bounded(text: str, limit: int) -> str:
         return text
     cut = text.rfind(" ", 0, limit - 1)
     return text[: cut if cut > 0 else limit - 1] + "\u2026"
+
+
+def record_statement(tools: AnalystTools, result: ToolResult) -> str | None:
+    scope = tools.scope
+    if not scope or result.status != "ok" or not result.claims:
+        return None
+    series = playoff_round(normalize_text(tools.question))
+    if (
+        scope.opponent_id
+        or scope.relative_game_count
+        or scope.periods
+        or scope.game_result
+        or scope.home_away
+        or (not series and (scope.date_start or scope.date_end or scope.game_ids))
+    ):
+        return None
+    split = scope.comparison
+    if split and split.groups[0].kind != "season_phase":
+        return None
+    if len(result.claims) != (4 if split else 2):
+        return None
+    parts = []
+    for wins, losses in zip(result.claims[::2], result.claims[1::2], strict=True):
+        if (
+            wins.metric_id != "wins"
+            or losses.metric_id != "losses"
+            or wins.subject_id != "team:NYK"
+            or losses.subject_id != wins.subject_id
+            or not wins.game_ids
+            or wins.game_ids != losses.game_ids
+        ):
+            return None
+        phase = wins.season_type if split else scope.season_type
+        if not phase:
+            return None
+        label = round_label(series) if series else PHASE_LABELS[phase]
+        win_unit = "win" if wins.value == 1 else "wins"
+        loss_unit = "loss" if losses.value == 1 else "losses"
+        parts.append(f"{wins.value} {win_unit} and {losses.value} {loss_unit} in the {label}")
+    return f"The Knicks had {', then '.join(parts)} ({tools.release.season})."
 
 
 def fact_statement(tools: AnalystTools, claim: VerifiedClaim) -> str:
@@ -27,11 +69,15 @@ def fact_statement(tools: AnalystTools, claim: VerifiedClaim) -> str:
     game = games[0] if len(games) == 1 else None
     if claim.metric_id.startswith("cohort:"):
         return claim.statement
+    phase = PHASE_LABELS.get(claim.season_type or "")
+    if not phase and {g.season_type for g in games} == {"regular", "playoffs"}:
+        phase = PHASE_LABELS["combined"]
+    if claim.filters.get("comparison_group") in {"regular", "playoffs"}:
+        return statement
     if claim.metric_id.endswith(":leader") and isinstance(claim.value, dict):
         label = claim.metric_id.partition(":")[0].replace("_", " ")
         key = "total" if "total" in claim.value else "average"
         rate = " per game" if key == "average" else ""
-        phase = {"regular": "regular season", "playoffs": "playoffs"}.get(claim.season_type or "")
         where = f" in the {phase}" if phase else " across all season phases"
         if not (
             tools.scope
@@ -66,11 +112,7 @@ def fact_statement(tools: AnalystTools, claim: VerifiedClaim) -> str:
     ):
         player_id = int(claim.subject_id.partition(":")[2])
         name = next(p.full_name for _, p in tools.rows if p.id == player_id)
-        phase = {
-            "regular": "the regular season",
-            "playoffs": "the playoffs",
-            "play_in": "the play-in",
-        }.get(claim.season_type or "", "the regular season and playoffs")
+        phase = f"the {phase}" if phase else "the archive"
         label = {"three_pointers_made": "made threes", "plus_minus": "plus-minus"}.get(
             metric, metric
         )
@@ -104,7 +146,7 @@ def fact_statement(tools: AnalystTools, claim: VerifiedClaim) -> str:
     if not game_bound:
         if claim.season not in statement:
             context.append(claim.season)
-        phase = claim.season_type or "all season phases"
+        phase = phase or "all season phases"
         if phase.casefold() not in statement.casefold():
             context.append(phase)
     if game is not None:

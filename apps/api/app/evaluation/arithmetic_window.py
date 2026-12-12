@@ -90,9 +90,7 @@ def window_games(window: dict[str, Any], population: Population) -> tuple[list[i
     if kind == "regular_season":
         return [game for game in ordered if season_type(game, population) == "regular"], None
     if kind == "playoffs":
-        return [
-            game for game in ordered if season_type(game, population) in {"play_in", "playoffs"}
-        ], None
+        return [game for game in ordered if season_type(game, population) == "playoffs"], None
     if kind == "month":
         label = window.get("label")
         if not isinstance(label, str) or len(label) != 7:

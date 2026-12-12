@@ -11,11 +11,8 @@ from app.services.analyst_tools import AnalystTools
 from app.services.evidence_contracts import ToolResult
 from app.services.query_operations import normalize_text
 from app.services.query_resolution import ResolvedQuery
+from app.services.season_scope import PHASE_LABELS, phase_only
 
-_PHASE = re.compile(
-    r"(?:(?:what about|how about|now|just|only|and|in|the|for|his|during) )*"
-    r"(?:postseason|playoffs?|regular season)(?: games?| appearances?)?(?: only| now)?"
-)
 _MEANING = re.compile(
     r"(?:why (?:is|was) (?:that|this|it) (?:interesting|important|notable|surprising)|"
     r"why (?:does|did) (?:that|this|it) matter|what does (?:that|this|it) (?:mean|tell us))"
@@ -41,7 +38,7 @@ def _mixed_phase(question: str) -> bool:
 
 def metric_question(message: str) -> bool:
     q = normalize_text(message)
-    return bool(_MEANING.fullmatch(q) or _PROOF.search(q) or _PHASE.fullmatch(q) or _mixed_phase(q))
+    return bool(_MEANING.fullmatch(q) or _PROOF.search(q) or phase_only(q) or _mixed_phase(q))
 
 
 def _explain(sample: dict[str, Any], name: str, question: str) -> str:
@@ -121,8 +118,6 @@ async def metric_followup(
     if scope.operation_reason and not mixed:
         return None
     phase = scope.season_type
-    if phase not in {"regular", "playoffs"}:
-        return None
     target = ResolvedQuery(
         intent=scope.intent,
         data_version=tools.release.version,
@@ -152,7 +147,7 @@ async def metric_followup(
     n = totals["appearances"]
     small = n < 5 or totals["minutes"] < 100 or (metric.scale == 100 and denominator < 25)
     unit = "%" if metric.scale == 100 and key != "ft_rate" else ""
-    label = {"regular": "regular season", "playoffs": "playoffs"}[phase]
+    label = PHASE_LABELS[phase]
     display = f"{measured:.2f}".rstrip("0").rstrip(".")
     if target.opponent_id:
         label += f" against {target.opponent_id}"

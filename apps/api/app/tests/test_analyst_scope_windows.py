@@ -24,8 +24,8 @@ async def test_after_all_star_record_uses_post_break_population(client, monkeypa
     body = await ask(client, "What was their record after the All-Star break?", version)
     result = claims(body)
     assert set(result) == {"wins", "losses"}
-    assert (result["wins"]["value"], result["losses"]["value"]) == (1, 1)
-    expected = sorted(ids[day] for day in ("2026-02-20", "2026-06-10"))
+    assert (result["wins"]["value"], result["losses"]["value"]) == (0, 1)
+    expected = [ids["2026-02-20"]]
     assert result["wins"]["game_ids"] == expected
     assert result["losses"]["game_ids"] == expected
     assert result["wins"]["release_id"] == result["losses"]["release_id"] == version
@@ -46,7 +46,7 @@ async def test_last_window_average_margin_uses_requested_games(client, monkeypat
     claim = claims(body)["margin_per_game"]
     assert claim["value"] == -0.5
     assert claim["denominator"] == 2
-    assert claim["game_ids"] == sorted(ids[d] for d in ("2026-02-20", "2026-06-10"))
+    assert claim["game_ids"] == sorted(ids[d] for d in ("2026-02-10", "2026-02-20"))
     assert claim["release_id"] == version
 
 

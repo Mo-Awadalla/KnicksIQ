@@ -28,7 +28,7 @@ _NUMBER_WORDS = {
 WINDOW_COUNT = r"\d{1,2}|" + "|".join(_NUMBER_WORDS)
 _WINDOW_QUALIFIER = (
     r"(?:regular season|postseason|post season|playoff|playoffs|home|road|away|"
-    r"conference|archived|knicks)\s+"
+    r"conference|archive|archived|team|knicks)\s+"
 )
 WINDOW_ASK = re.compile(
     rf"\b(?P<position>first|last|final|previous)\s+(?P<count>{WINDOW_COUNT})\s+"

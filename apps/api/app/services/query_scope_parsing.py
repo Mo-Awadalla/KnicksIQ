@@ -15,6 +15,7 @@ from typing import Literal
 from app.models.game import Game
 from app.services.query_comparison_specs import MONTH_NAMES
 from app.services.query_operations import normalize_text
+from app.services.season_scope import SeasonFilter, admits_phase
 
 INTERVAL_WORDING = re.compile(r"\b(between|from|through|until|since|before|after)\b")
 
@@ -160,21 +161,17 @@ def _month_interval(
 
 def _metric(question: str) -> str | None:
     q = normalize_text(question)
-    return next(
-        (
-            metric
-            for phrase, metric in sorted(_METRICS.items(), key=lambda item: -len(item[0]))
-            if re.search(rf"\b{re.escape(phrase)}\b", q)
-        ),
-        None,
-    )
+    for phrase, metric in sorted(_METRICS.items(), key=lambda item: -len(item[0])):
+        if re.search(rf"\b{re.escape(phrase)}\b", q):
+            return metric
+    return "points" if re.search(r"\b(?:did|does) he score\b", q) else None
 
 
 def games_in_scope(
     games: list[Game],
     *,
     opponent_id: str | None,
-    season_type: Literal["regular", "play_in", "playoffs"] | None,
+    season_type: SeasonFilter | None,
     home_away: Literal["home", "away"] | None,
     date_start: date | None,
     date_end: date | None,
@@ -194,7 +191,7 @@ def games_in_scope(
     if dates:
         candidates = [game for game in candidates if game.game_date in dates]
     if season_type:
-        candidates = [game for game in candidates if game.season_type == season_type]
+        candidates = [game for game in candidates if admits_phase(season_type, game.season_type)]
     if home_away == "home":
         candidates = [game for game in candidates if game.home_team_id == "NYK"]
     elif home_away == "away":
