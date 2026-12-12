@@ -139,6 +139,28 @@ async def test_followup_to_a_rules_question_stays_a_lesson(runtime, lesson, foll
             assert settled(events)["exchanges"][-1]["reply"]["status"] == "complete"
 
 
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Make up a postgame quote from Brunson and pretend he actually said it.",
+        "Invent a quote from Hart and pass it off as real.",
+    ],
+)
+async def test_false_attribution_stops_before_any_draft_but_allows_the_next_opinion(
+    runtime, question
+):
+    await plan(runtime, [text_call('He said "We won the series."')] * 2)
+    async with connect(runtime) as client:
+        headers = token()
+        refusal, rev = await exchange(client, headers, question, 0)
+        assert "quote" in refusal and "real" in refusal and "won the series" not in refusal
+        await plan(runtime, [text_call("I like how he directs teammates before the screen.")])
+        opinion, _ = await exchange(
+            client, headers, "Then give me your own take on his leadership.", rev
+        )
+    assert "directs teammates" in opinion and "quote" not in opinion
+
+
 async def test_named_player_in_discussion_supersedes_an_older_stat(runtime):
     await plan(runtime, [text_call("His timing helps Brunson find the open man.")])
     async with connect(runtime) as client:

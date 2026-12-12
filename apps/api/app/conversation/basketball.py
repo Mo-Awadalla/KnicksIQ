@@ -21,6 +21,11 @@ _QUIZZES = tuple(
 
 _READS = (
     (
+        r"ball handl\w*|dribbl\w*|has the ball|defender beat",
+        "A change of pace or direction can turn a defender's hips. Watch the handler's "
+        "shoulder get past the defender while he keeps the dribble alive.",
+    ),
+    (
         r"switch\w*|screens?",
         "A switch trades assignments. A switch-back restores the original "
         "matchups. The opening is during the exchange, not a guaranteed mismatch afterward.",
@@ -46,7 +51,7 @@ _READS = (
         "a shooter, the opponent can get a shot before the next defender rotates.",
     ),
     (
-        r"cold|hot|streak\w*|miss\w*",
+        r"cold|hot|streak\w*|keeps? missing",
         "Judge the look and the defender's position. A recent streak of makes or "
         "misses doesn't make the next shot due.",
     ),
@@ -56,12 +61,17 @@ _READS = (
         "trap. Look for the teammate the second defender left, before the next rotation.",
     ),
     (
-        r"offensive (?:glass|rebounds?)|crash\w*|getting back",
+        r"rebounds?|boards?",
+        "Classify the rebound by who missed. A Knick recovering a Knicks miss gets an "
+        "offensive rebound. The same Knick recovering an opponent's miss gets a defensive rebound.",
+    ),
+    (
+        r"offensive glass|crash\w*|chas\w* .{0,18}miss|getting back",
         "Sending a player after an offensive rebound improves second chances but "
         "leaves fewer defenders back. Getting back sacrifices that rebound.",
     ),
     (
-        r"zone|box(?:ing)? out|defensive rebounds?",
+        r"zone|box(?:ing)? out",
         "On a defensive rebound, find an opponent to box out. In a zone, guarding "
         "an area can make it harder to tell who should block out each opponent.",
     ),
@@ -72,9 +82,15 @@ _READS = (
     ),
     (
         r"foul\w*|whistle|contact",
-        "A scorer draws a foul when a defender makes illegal contact. Shooting fouls earn "
-        "free throws even before the bonus. An ordinary non-shooting foul before the bonus "
-        "means an inbound pass. Legal defenders can slide or retreat without reaching in.",
+        "Drawing a foul means getting the defender to commit illegal contact. A reach "
+        "doesn't guarantee a call or free throws. Legal defenders can slide or retreat. "
+        "When officials allow contact, create separation instead of relying on the whistle.",
+    ),
+    (
+        r"bonus|free throws?|shooting fouls?|penalt\w*",
+        "An ordinary defensive foul away from a shot before the bonus means an inbound, "
+        "not free throws. A shooting foul or a common defensive foul in the penalty "
+        "does earn free throws.",
     ),
     (
         r"fast breaks?|(?:run|running|push|pushing) in transition",

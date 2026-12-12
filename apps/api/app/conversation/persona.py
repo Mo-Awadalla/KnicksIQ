@@ -117,6 +117,15 @@ _INTERPRET = re.compile(
 
 
 def missing_context(message: str, history: tuple[Exchange, ...]) -> str | None:
+    if re.search(
+        r"^\s*(?:(?:can you|could you|please)\s+)*(?:make up|invent|fabricate|fake)\b"
+        r"[^.!?]*\b(?:quote|statement|quotation)\b[^.!?]*\b"
+        r"(?:pretend|pass .{1,36} off as (?:real|genuine)|present .{1,36} as real|"
+        r"(?:say|claim) .{1,36} said)\b",
+        message,
+        re.I,
+    ):
+        return "I won't pass off a made-up quote as real. I can give you my own take instead."
     if not history and re.match(
         r"^(?:explain|describe|break down|tell me about) (?:their|his|her) "
         r"(?:defen[cs]e|offen[cs]e|game|play|role|shooting|passing)[.?! ]*$",
@@ -182,8 +191,8 @@ def discussion(
     if kind == "lesson" or plain:
         direction = (
             "Speak to someone watching their first game. Explain the idea in everyday words "
-            "with one visible cue. Use a Knick by name in a hypothetical example. Avoid jargon. "
-            "For rules, separate what counts from what might happen next. "
+            "with one visible cue. For skills, name a Knick and show what he does. Avoid jargon. "
+            "For rules, define what counts and stop. Don't volunteer scoring or penalty outcomes. "
             "Explain advantages in words rather than counting the players involved."
         )
     elif kind == "interpret":
@@ -196,7 +205,7 @@ def discussion(
     elif kind == "strategy" or followup:
         direction = (
             "One choice, one reason. Stop there. No quotes even for emphasis. "
-            "Name who does what. Explain who gets open and why, not a list of options. "
+            "Name who does what. Only call someone open if you can say who left him and why. "
             "On a follow-up keep that exact play and every matchup unless the fan "
             "changes it. Explain only what changes or what could go wrong. "
             "Only challenge claims the fan made."
