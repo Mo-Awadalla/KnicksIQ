@@ -31,6 +31,11 @@ _READS = (
         "without a pass. Cutting too soon can crowd the driver.",
     ),
     (
+        r"pick and pop|stay\w* (?:attached|glued)|refus\w* to leave",
+        "A screener who pops moves outside, not toward the rim. A defender staying "
+        "attached covers the pop but gives up help on the drive.",
+    ),
+    (
         r"paint|kick\w*|driv\w*|corner|help\w*|weak ?side",
         "A paint touch can draw a helper and open a pass back out to his shooter. "
         "Staying home covers that shooter but leaves less help inside.",

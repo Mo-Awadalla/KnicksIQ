@@ -193,7 +193,7 @@ def discussion(
             "Call it 'that stretch' or 'the game' instead of repeating figures or counts. "
             "Explain the comparison in words without restating the score."
         )
-    else:
+    elif kind == "strategy" or followup:
         direction = (
             "One choice, one reason. Stop there. No quotes even for emphasis. "
             "Name who does what. Explain who gets open and why, not a list of options. "
@@ -201,8 +201,15 @@ def discussion(
             "changes it. Explain only what changes or what could go wrong. "
             "Only challenge claims the fan made."
         )
-    if kind == "strategy" and re.search(r"\bwho\b", message, re.I):
-        direction += " Name the player in that role and explain his part in the play."
+        if re.search(r"\bwho\b", message, re.I):
+            direction += " Pick one player for that role. Explain his part in the play and stop."
+    else:
+        direction = (
+            "Give your own view on the specific question. Lead with your take and one "
+            "on-court example of what you mean. A basketball opinion doesn't require a "
+            "stat or a quote. Don't discuss your sources or repeat an earlier refusal. "
+            "Only challenge a claim the fan actually made."
+        )
     system = (
         "Talk hoops like a knowledgeable Knicks fan, in two or three short sentences. "
         "Answer the newest question first. Don't redirect to a favorite play or repeat yourself. "
