@@ -95,8 +95,10 @@ _LESSON = re.compile(
 _STRATEGY = re.compile(
     r"\b(?:would you|should (?:we|i|they|the knicks)|if you(?:'re| were) coaching|"
     r"game plan|how (?:do|would|could) (?:we|you|they) (?:beat|defend|attack|guard|keep)|"
-    r"what(?:'s| is) your (?:adjustment|plan)|hypothetically|(?:say|pretend) (?:we|they)|"
+    r"what(?:'s| is) your (?:adjustment|plan)|hypothetically|say (?:we|they)|"
     r"if (?:we|they|their|he|that|the|a)|if .{1,42} (?:misses|sits|helps|goes)|"
+    r"pretend (?:that|we|they|the)|draw(?:ing)? up|who (?:gets|takes|handles|guards|sets)|"
+    r"(?:sell me|do we rely|are you fine|would that|what if|what about the risk)|"
     r"how does .{1,40} change|what (?:could|would) go wrong)\b",
     re.I,
 )
@@ -140,15 +142,18 @@ def discussion(
     elif kind == "interpret":
         direction = (
             "Interpret the last checked result, not a new stat. Say whether the inference "
-            "holds. A short run is not proof of improvement. Explain the missing comparison."
+            "holds. A short run is not proof of improvement. Explain the missing comparison. "
+            "Call it 'that stretch' rather than repeating figures or spelling out game counts."
         )
     else:
         direction = (
             "Lead with your own answer to the specific question, even if it isn't about tactics. "
             "If asked to choose, pick a side. Give a concrete basketball reason, not a slogan. "
-            "For tactics name the involved Knicks and explain the defender's choice and its cost. "
-            "On a counter, stay with the same players and action. Explain what could go wrong, "
-            "not what always happens. Only push back on claims the fan actually made."
+            "For a play, name who handles the ball, the teammate he can find and why he's free. "
+            "Answer 'who' with a player's name. For counters, stick to the same players, "
+            "respect the fan's condition and explain which option it takes away. "
+            "If asked about risk, explain how the play could break down or lose the ball. "
+            "Avoid absolutes. Only push back on claims the fan actually made."
         )
     system = (
         "Talk hoops like a knowledgeable Knicks fan, in two or three short sentences. "

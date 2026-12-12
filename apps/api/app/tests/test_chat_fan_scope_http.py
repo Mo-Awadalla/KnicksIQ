@@ -2,6 +2,7 @@
 
 import httpx
 import pytest
+from app.models.game import Game
 from app.tests.support.chat_client import (
     current,
     message,
@@ -14,6 +15,8 @@ from app.tests.support.chat_client import (
     turn,
 )
 from app.tests.test_chat_fan_journeys import exchange, seed
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import create_async_engine
 
 __all__ = ["runtime"]
 
@@ -81,6 +84,31 @@ async def test_record_phrasing_and_location_survive_population_changes(runtime):
         assert "8 wins" in home and "5 losses" in home, home
         home_again, _ = await exchange(client, headers, "How about at home in the playoffs?", rev)
         assert "0 wins" in home_again and "2 losses" in home_again and "home" in home_again
+
+
+async def test_venue_followup_compares_win_rates_not_win_counts(runtime):
+    await seed(runtime)
+    engine = create_async_engine(runtime.url)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                update(Game)
+                .where(Game.nba_game_id.like("analytics-%"))
+                .values(home_team_id="BOS", away_team_id="NYK", home_score=100, away_score=110)
+            )
+    finally:
+        await engine.dispose()
+    await plan(runtime, [])
+    async with connect(runtime) as client:
+        headers = token()
+        home, rev = await exchange(
+            client, headers, "What was the Knicks home record in the regular season?", 0
+        )
+        assert "5 wins" in home and "5 losses" in home
+        road, rev = await exchange(client, headers, "And on the road in the regular season?", rev)
+        assert "3 wins" in road and "0 losses" in road and "higher win rate" in road, road
+        playoffs, _ = await exchange(client, headers, "How about at home in the playoffs?", rev)
+        assert "2 losses" in playoffs and "win rate" not in playoffs
 
 
 async def test_result_after_checked_play_uses_the_game_not_the_player(runtime):

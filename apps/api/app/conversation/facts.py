@@ -204,7 +204,7 @@ class FactDesk:
             result = await followup_comparison(tools, self.state)
             if result is None:
                 result = await lookup_result(tools, request_id=self.request_id)
-            grouped = grouped_claim(tools, result)
+            grouped = grouped_claim(tools, result, self.state)
             outcome = self._outcome(tools, result, grouped)
             if outcome["status"] == "found":
                 for fact in outcome["facts"]:

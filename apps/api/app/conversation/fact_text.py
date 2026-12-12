@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from app.conversation.publication import PublishedClaim
 from app.services.analyst_exploration import verified_cohort_answer
@@ -41,10 +42,12 @@ def clarification_question(tools: AnalystTools, result: ToolResult) -> str | Non
     return None
 
 
-def grouped_claim(tools: AnalystTools, result: ToolResult) -> PublishedClaim | None:
+def grouped_claim(
+    tools: AnalystTools, result: ToolResult, prior: dict[str, Any]
+) -> PublishedClaim | None:
     text = (
         verified_cohort_answer(tools, result)
-        or record_statement(tools, result)
+        or record_statement(tools, result, prior)
         or statline(tools, result)
     )
     if not text:
@@ -131,7 +134,47 @@ def _qualifiers(scope: ResolvedQuery) -> str:
     return "".join(f" {part}" for part in parts)
 
 
-def record_statement(tools: AnalystTools, result: ToolResult) -> str | None:
+def _venue_change(
+    tools: AnalystTools, prior: dict[str, Any], scope: ResolvedQuery, wins: int, count: int
+) -> str:
+    previous = prior.get("scope", {})
+    venue = previous.get("home_away")
+    if (
+        not venue
+        or not scope.home_away
+        or scope.home_away == venue
+        or tools.state.get("scope_origin") != "verified_followup"
+        or prior.get("release") != tools.release.version
+        or previous.get("operation") != "team_record"
+        or previous.get("comparison")
+    ):
+        return ""
+    other = ResolvedQuery.model_validate(previous)
+    for field in (
+        "season_type",
+        "opponent_id",
+        "date_start",
+        "date_end",
+        "relative_game_count",
+        "relative_game_position",
+        "game_result",
+        "periods",
+    ):
+        if getattr(scope, field) != getattr(other, field):
+            return ""
+    games = tools.considered_games(other)
+    if not games:
+        return ""
+    prior_wins = sum(tools.score(game)[0] > tools.score(game)[1] for game in games)
+    difference = wins * len(games) - prior_wins * count
+    place = "at home" if venue == "home" else "on the road"
+    if not difference:
+        return f" That's the same win rate as {place}."
+    direction = "higher" if difference > 0 else "lower"
+    return f" That's a {direction} win rate than {place}."
+
+
+def record_statement(tools: AnalystTools, result: ToolResult, prior: dict[str, Any]) -> str | None:
     scope = tools.scope
     if not scope or result.status != "ok" or not result.claims:
         return None
@@ -174,7 +217,11 @@ def record_statement(tools: AnalystTools, result: ToolResult) -> str | None:
         parts.append(
             f"{wins.value} {win_unit} and {losses.value} {loss_unit}{sample} in the {label}"
         )
-    return f"The Knicks had {', then '.join(parts)}{qualifiers} ({tools.release.season})."
+    text = f"The Knicks had {', then '.join(parts)}{qualifiers} ({tools.release.season})."
+    first = result.claims[0]
+    if not split and scope.home_away and isinstance(first.value, int):
+        text += _venue_change(tools, prior, scope, first.value, len(first.game_ids or ()))
+    return text
 
 
 def _team_stat(scope: ResolvedQuery, claim: VerifiedClaim, phase: str | None) -> str | None:
