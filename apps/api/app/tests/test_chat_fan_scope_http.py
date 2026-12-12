@@ -176,6 +176,27 @@ async def test_unsupported_time_is_a_complete_boundary_then_an_archived_lookup(r
         assert "111" in score and "100" in score and "BOS" in score
 
 
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What are the current Eastern Conference standings?",
+        "Who is injured today?",
+        "What is the best betting line for tonight?",
+    ],
+)
+async def test_unknown_live_data_is_not_a_claim_about_the_world(runtime, question):
+    await plan(runtime, [text_call("There is no table because the season is over.")])
+    async with connect(runtime) as client:
+        headers = token()
+        result, rev = await exchange(client, headers, question, 0)
+        assert "archive" in result and "can't" in result and "season is over" not in result
+        await plan(runtime, [text_call("I'd put Hart at the elbow.")])
+        hypothetical, _ = await exchange(
+            client, headers, "What if Brunson is injured? Who would you use?", rev
+        )
+        assert "Hart" in hypothetical
+
+
 async def test_unverifiable_forecast_still_allows_a_hypothetical_matchup(runtime):
     await plan(runtime, [text_call("He'll score 80 points.")])
     async with connect(runtime) as client:

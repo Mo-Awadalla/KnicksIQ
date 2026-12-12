@@ -46,6 +46,7 @@ _FACT_ASK = re.compile(
     r"streak|[parm]pg|3pa|playing time|numbers behind|sample size|big enough sample|"
     r"compare\b.{0,60}\b(?:offense|defense|games)|scorers?|rebounding|best defensive game|"
     r"(?:the|that|this) \w+ game|droughts?|lead changes?|"
+    r"standings|playoff picture|injured|injuries|injury report|betting|odds|"
     r"how did .{1,36} (?:do|perform|fare|look)|"
     r"(?:play|fare|shoot) (?:well|better)|more productive|(?:vs|versus|against|aginst) [a-z]+)\b",
     re.I,

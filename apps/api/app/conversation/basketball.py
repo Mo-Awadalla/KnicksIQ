@@ -38,7 +38,12 @@ _READS = (
         "the ball handler.",
     ),
     (
-        r"scoring margin|points allowed|allowing the most points|worst .{0,12}quarter",
+        r"pace|per possession|defensive rating",
+        "Compare points allowed per possession using points and possessions for every "
+        "game. Shooting accuracy alone cannot adjust for pace.",
+    ),
+    (
+        r"quarter|q[1-4]|[1-4]q",
         "Quarter margin means points scored in that quarter minus points allowed in that "
         "quarter. The scoreboard at the buzzer also includes earlier quarters.",
     ),
@@ -54,8 +59,8 @@ _READS = (
     ),
     (
         r"paint|kick\w*|driv\w*|corner|help\w*|weak ?side",
-        "A paint touch can draw a helper and open a pass back out to his shooter. "
-        "Staying home covers that shooter but leaves less help inside.",
+        "A paint touch can draw help and create a kickout. Name the defender who moved. "
+        "If the corner defender stays home, his shooter is covered and the driver faces less help.",
     ),
     (
         r"roam\w*|guarding|matchup|best wing|on defense",
@@ -132,7 +137,8 @@ def _possession(current: str, previous: str) -> str:
         if defend:
             return (
                 "The opponent has the ball. The Knicks defend and box out on the miss. "
-                "Explain the defensive choice, not our scoring."
+                "Explain what forces a miss or secures the rebound. Our shooting and spacing "
+                "are irrelevant until we get the ball back."
             )
         if attack:
             return (
