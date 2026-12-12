@@ -18,6 +18,7 @@ from app.conversation.insights import (
     sample_detail,
     wants_facts,
 )
+from app.conversation.metric_context import metric_followup
 from app.conversation.publication import PublishedClaim
 from app.core.db import AsyncSessionLocal
 from app.core.logging import get_logger
@@ -178,18 +179,23 @@ class FactDesk:
                 state.pop("comparison", None)
             tools = AnalystTools(session, release, question, self.season, state)
             await tools.prepare()
-            if detail := sample_detail(tools, self.state):
+            tools.request_id = self.request_id
+            followup = await metric_followup(tools, self.state)
+            if isinstance(followup, ToolResult):
+                return self._outcome(tools, followup)
+            detail, anchor = followup or (sample_detail(tools, self.state), self.state)
+            if detail:
                 ref = self._register(detail)
                 if not ref:
                     return {"status": "limit", "message": "No room for the complete sample."}
-                self._anchors[detail.authority] = self.state
-                self.answer_refs = [ref]
+                self._anchors[detail.authority] = self.state = anchor
+                if self.lookups == 1:
+                    self.answer_refs = [ref]
                 return {"status": "found", "facts": [{"ref": ref, "text": detail.text}]}
             players = {player.id: player for _, player in tools.rows}
             for player in players.values():
                 for alias in _player_aliases(player):
                     self._alias(alias, f"player:{player.id}")
-            tools.request_id = self.request_id
             result = await followup_comparison(tools, self.state)
             if result is None:
                 result = await lookup_result(tools, request_id=self.request_id)

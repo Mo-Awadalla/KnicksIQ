@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.conversation.metric_context import metric_question
 from app.conversation.publication import PublishedClaim
 from app.services.analyst_citations import requested_sources
 from app.services.analyst_dispatch import season_matches
@@ -78,6 +79,7 @@ def wants_facts(message: str, state: dict[str, Any] | None = None) -> bool:
         or requested_sources(message)
         or _DISCOVERY.search(message)
         or _MATCHUP.search(message)
+        or (state and state.get("sample") and metric_question(message))
         or (state and state.get("scope") and _FOLLOW.search(message))
     )
 
@@ -202,8 +204,12 @@ def sample_detail(tools: AnalystTools, state: dict[str, Any]) -> PublishedClaim 
     pid = int(sample["subject"].split(":")[1])
     name = next(p.full_name for _, p in tools.rows if p.id == pid)
     value = sample["values"]
-    base, target = value["baseline_sample_size"], value["sample_size_games"]
-    if plain:
+    target = value["sample_size_games"]
+    base = value.get("baseline_sample_size")
+    if not base:
+        units = value["denominator_name"].replace("_", " ")
+        text = f"For {name}, that's {value['denominator_value']:g} {units} across {target} games."
+    elif plain:
         text = _plain_comparison(name, sample["directions"], state["comparison"]["split"])
     elif sample["metric"] == "3pa_rate":
         first = f"{value['baseline_numerator']:g} of {value['baseline_denominator']:g} shots"

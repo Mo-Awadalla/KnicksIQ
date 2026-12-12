@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -136,13 +137,16 @@ RADAR_METRICS = {
 }
 
 
-async def _summaries(
-    tools: AnalystTools, pair: StatPopulations, metrics: dict[str, CohortMetric]
-) -> tuple[dict[str, Any], dict[str, Any]] | None:
-    model = PlayerGameStat if pair.player else TeamGameStat
+async def summarize(
+    tools: AnalystTools,
+    groups: Mapping[str, Sequence[Stat]],
+    player_id: int | None,
+    metrics: dict[str, CohortMetric],
+) -> dict[str, dict[str, Any]] | None:
+    model = PlayerGameStat if player_id is not None else TeamGameStat
     columns = {m.numerator for m in metrics.values()} | {m.denominator for m in metrics.values()}
     columns.discard("appearances")
-    if pair.player:
+    if player_id is not None:
         columns.add("minutes")
 
     def total(key: str):
@@ -154,7 +158,7 @@ async def _summaries(
             )
         return func.sum(getattr(model, key))
 
-    def aggregate(side: str, rows: list[Stat]):
+    def aggregate(side: str, rows: Sequence[Stat]):
         query = (
             select(
                 literal(side).label("side"),
@@ -173,15 +177,11 @@ async def _summaries(
                 model.id.in_([row.id for row in rows]),
             )
         )
-        if pair.player:
-            query = query.where(
-                PlayerGameStat.player_id == pair.player.id, PlayerGameStat.minutes > 0
-            )
+        if player_id is not None:
+            query = query.where(PlayerGameStat.player_id == player_id, PlayerGameStat.minutes > 0)
         return query
 
-    totals = union_all(
-        aggregate("baseline", pair.baseline), aggregate("target", pair.target)
-    ).subquery()
+    totals = union_all(*(aggregate(key, rows) for key, rows in groups.items())).subquery()
     rates = [
         (
             cast(totals.c[m.numerator], Float) * m.scale / func.nullif(totals.c[m.denominator], 0)
@@ -190,10 +190,9 @@ async def _summaries(
     ]
     result = await tools.db.execute(select(totals, *rates))
     by_side = {row["side"]: dict(row) for row in result.mappings()}
-    baseline, target = by_side["baseline"], by_side["target"]
-    if baseline["appearances"] != len(pair.baseline) or target["appearances"] != len(pair.target):
+    if any(by_side[key]["appearances"] != len(rows) for key, rows in groups.items()):
         return None
-    return baseline, target
+    return by_side
 
 
 async def measure(
@@ -206,12 +205,17 @@ async def measure(
 ) -> ToolResult:
     scope = tools.scope
     assert scope is not None
-    groups = await _summaries(tools, pair, metrics)
-    if groups is None:
+    sides = await summarize(
+        tools,
+        {"baseline": pair.baseline, "target": pair.target},
+        pair.player.id if pair.player else None,
+        metrics,
+    )
+    if sides is None:
         return ToolResult(
             status="incomplete_coverage", message="Selected rows no longer match the archive."
         )
-    baseline, current = groups
+    baseline, current = groups = (sides["baseline"], sides["target"])
     evidence = pair.receipts(tools)
     games = list(pair.games.values())
     compact_scope = filters.model_dump(mode="json", exclude_none=True)

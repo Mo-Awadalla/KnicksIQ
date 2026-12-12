@@ -201,6 +201,33 @@ async def test_quiz_answer_checks_the_player_before_the_next_topic(runtime):
         assert take == "I like his footwork."
 
 
+async def test_playoff_filter_preserves_the_measure_and_separates_live_injury(runtime):
+    await seed(runtime)
+    await plan(runtime, [text_call("[[f1]]") for _ in range(5)])
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
+    ) as client:
+        headers = token()
+        _, rev = await exchange(
+            client,
+            headers,
+            "What changed in Brunson's shot mix from his first five to last five "
+            "regular-season appearances in February?",
+            0,
+        )
+        meaning, rev = await exchange(client, headers, "Why does that matter?", rev)
+        playoffs, rev = await exchange(client, headers, "Just the playoffs now.", rev)
+        limit, rev = await exchange(client, headers, "Does this mean he got better?", rev)
+        mixed, _ = await exchange(
+            client, headers, "Is he hurt today, and how did he do in the playoffs?", rev
+        )
+    assert "share" in meaning and "same" in meaning and "accuracy" not in meaning
+    assert "Brunson" in playoffs and "50%" in playoffs and "12" in playoffs
+    assert "playoff" in playoffs and "2 games" in playoffs and "points per game" not in playoffs
+    assert "small" in limit and "2 games" in limit
+    assert "injury" in mixed and "Brunson" in mixed and "playoff" in mixed and "50%" in mixed
+
+
 async def test_plain_explanation_keeps_both_directions_without_making_up_a_cause(runtime):
     await seed(runtime)
     await plan(runtime, [text_call("[[f1]]") for _ in range(3)])
