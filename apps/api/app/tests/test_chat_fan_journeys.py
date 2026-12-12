@@ -182,21 +182,24 @@ async def test_trade_hypotheticals_and_basketball_language_stay_open(runtime, pr
     assert answer == proposal
 
 
-async def test_quiz_answer_checks_the_player_before_the_next_topic(runtime):
+@pytest.mark.parametrize(
+    ("guess", "result"),
+    [("Jalen Brunson", "Right"), ("Was it Brunson?", "Right"), ("KAT", "Not quite")],
+)
+async def test_quiz_answer_checks_the_player_before_the_next_topic(runtime, guess, result):
     await seed(runtime)
     question = "Who led the Knicks in total points in the regular season?"
-    await plan(
-        runtime,
-        [text_call(question), text_call("You got it. [[f1]]"), text_call("I like his footwork.")],
-    )
+    await plan(runtime, [])
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
     ) as client:
         headers = token()
         challenge, rev = await exchange(client, headers, "Quiz me on the season", 0)
         assert challenge == question
-        answer, rev = await exchange(client, headers, "Jalen Brunson", rev)
+        answer, rev = await exchange(client, headers, guess, rev)
+        assert answer.startswith(result), answer
         assert "Jalen Brunson" in answer and "275" in answer and "points" in answer
+        await plan(runtime, [text_call("I like his footwork.")])
         take, _ = await exchange(client, headers, "What's your take on Brunson?", rev)
         assert take == "I like his footwork."
 

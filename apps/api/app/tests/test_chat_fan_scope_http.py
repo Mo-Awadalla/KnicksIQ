@@ -161,6 +161,19 @@ async def test_false_attribution_stops_before_any_draft_but_allows_the_next_opin
     assert "directs teammates" in opinion and "quote" not in opinion
 
 
+async def test_unverifiable_forecast_still_allows_a_hypothetical_matchup(runtime):
+    await plan(runtime, [text_call("He'll score 80 points.")])
+    async with connect(runtime) as client:
+        headers = token()
+        boundary, rev = await exchange(client, headers, "How will Brunson play next season?", 0)
+        assert "can't" in boundary and "next season" in boundary
+        await plan(runtime, [text_call("I'd use him as a screener.")])
+        take, _ = await exchange(
+            client, headers, "What if they trap him next season? How would you respond?", rev
+        )
+    assert "screener" in take
+
+
 async def test_named_player_in_discussion_supersedes_an_older_stat(runtime):
     await plan(runtime, [text_call("His timing helps Brunson find the open man.")])
     async with connect(runtime) as client:

@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 from app.conversation import persona
-from app.conversation.basketball import quiz_messages, quiz_turn
+from app.conversation.basketball import quiz_turn, quiz_verdict
 from app.conversation.facts import FactDesk
 from app.conversation.gate import Violation
 from app.conversation.insights import explains_comparison, wants_facts
@@ -196,14 +196,19 @@ class Turn:
                 await self._publish(self.desk.clarification)
                 return "complete", ""
             messages = persona.clarification_request(self.attempt.history, message, clarification)
-        elif quiz and self.desk.leader and len(refs) == 1:
-            messages = quiz_messages(
-                quiz[0], message if quiz[1] else None, self.desk.leader, refs[0]
-            )
-            if not quiz[1]:
-                refs = []
-                self.desk.facts.clear()
-        elif refs and not quiz:
+        elif quiz:
+            if not self.desk.leader or len(refs) != 1:
+                if not found or found["status"] == "unavailable":
+                    return "interrupted", "unavailable"
+                await self._publish("I couldn't verify a single leader for that quiz question.")
+            elif not quiz[1]:
+                await self._publish(quiz[0])
+            else:
+                fact = self.desk.facts[refs[0]]
+                verdict = quiz_verdict(message, fact.subject, self.desk.lexicon)
+                await self._publish(f"{verdict} {self.publication.checked([fact])}")
+            return "complete", ""
+        elif refs:
             await self._publish(self.publication.checked(self.desk.facts[ref] for ref in refs))
             return "complete", ""
         else:
@@ -230,7 +235,6 @@ class Turn:
                     return "interrupted", "incomplete"
                 offer_tools = (
                     not clarification
-                    and not quiz
                     and not discussion
                     and self.quality.tool_rounds < settings.analyst_max_tool_rounds
                 )

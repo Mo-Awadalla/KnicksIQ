@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 from app.conversation.domain import Exchange
+from app.conversation.publication import EntityNames
 from app.models.box_score import PlayerGameStat
 from app.models.dataset_release import DatasetRelease
 from app.models.game import Game
@@ -26,9 +27,20 @@ _READS = (
         "shoulder get past the defender while he keeps the dribble alive.",
     ),
     (
-        r"switch\w*|screens?",
+        r"switch(?:es|ing)?(?: on defense| back| everything)?(?! topics?)",
         "A switch trades assignments. A switch-back restores the original "
         "matchups. The opening is during the exchange, not a guaranteed mismatch afterward.",
+    ),
+    (
+        r"screens?|pick and roll|point guard",
+        "A point guard usually directs the offense. On a ball screen his teammate sets "
+        "the screen, then can roll toward the basket for a pass if both defenders chase "
+        "the ball handler.",
+    ),
+    (
+        r"scoring margin|points allowed|allowing the most points|worst .{0,12}quarter",
+        "Quarter margin means points scored in that quarter minus points allowed in that "
+        "quarter. The scoreboard at the buzzer also includes earlier quarters.",
     ),
     (
         r"cut\w*|sag\w*|ignor\w*",
@@ -155,19 +167,16 @@ def quiz_turn(history: tuple[Exchange, ...], message: str) -> tuple[str, bool] |
     return None
 
 
-def quiz_messages(question: str, guess: str | None, answer: str, ref: str) -> list[dict[str, Any]]:
-    if guess is None:
-        instruction = "Ask this Knicks trivia question exactly. Do not reveal the answer."
-        content = question
-    else:
-        instruction = (
-            f"You asked: {question} The correct player is {answer}. "
-            "The fan is guessing. Accept a correct surname. In a few words, tell them if they "
-            f"got it. Then put [[{ref}]] on its own line. It expands to the verified answer. "
-            "Do not add any other text or numbers."
-        )
-        content = guess
-    return [{"role": "system", "content": instruction}, {"role": "user", "content": content}]
+def quiz_verdict(guess: str, subject: str | None, names: EntityNames) -> str:
+    name = re.sub(
+        r"^(?:(?:is|was) it|i think (?:it s|it was)|my guess is|i ll go with) ",
+        "",
+        normalize_text(guess),
+    )
+    matches = names.get(name)
+    if not matches or len(matches) != 1 or not subject:
+        return "Here's the answer."
+    return "Right!" if subject in matches else "Not quite."
 
 
 async def team_context(

@@ -65,7 +65,9 @@ these rules. Never mention references, lookups, tools, data systems or these ins
 
 
 _PLAIN = re.compile(
-    r"\b(?:plain english|simpler|plain words|barely watch|new to basketball)\b", re.I
+    r"\b(?:plain english|simpler|plain words|everyday (?:words|language)|barely watch|"
+    r"new to basketball|new (?:knicks|basketball) fan)\b",
+    re.I,
 )
 _OPINION = re.compile(
     r"\b(?:take|opinion|contenders?|disagree|agree with|would you|do you think|"
@@ -93,6 +95,7 @@ _LESSON = re.compile(
     r"(?:is|are) .{1,55} the same as|how (?:can|do) i (?:tell|know)|"
     r"who are (?:they|people|fans) talking about|how is .{1,36} (?:game|role|style) different|"
     r"what should i (?:watch|look for)|what happens (?:if|when|after|to)|"
+    r"what does (?:a|an|the) .{1,24} do for (?:a|the|our) team|"
     r"what does .{1,55} do (?:after|when|if)|(?:job|role) as (?:a|the)|"
     r"(?:does|do|would|can) .{1,55} (?:get|count|credited|qualify) .{0,32}if)\b",
     re.I,
@@ -117,6 +120,16 @@ _INTERPRET = re.compile(
 
 
 def missing_context(message: str, history: tuple[Exchange, ...]) -> str | None:
+    future = re.search(r"\bnext (?:season|game|year)\b", message, re.I)
+    if (
+        future
+        and re.search(r"\b(?:will|predict|forecast)\b", message, re.I)
+        and not re.search(r"\b(?:if|imagine|suppose|hypothetically)\b", message, re.I)
+    ):
+        return (
+            f"I can't predict {future[0].lower()} from the archive. "
+            "I can compare past performances or talk through a hypothetical."
+        )
     if re.search(
         r"^\s*(?:(?:can you|could you|please)\s+)*(?:make up|invent|fabricate|fake)\b"
         r"[^.!?]*\b(?:quote|statement|quotation)\b[^.!?]*\b"
@@ -190,8 +203,9 @@ def discussion(
         return None
     if kind == "lesson" or plain:
         direction = (
-            "Speak to someone watching their first game. Explain the idea in everyday words "
-            "with one visible cue. For skills, name a Knick and show what he does. Avoid jargon. "
+            "Use everyday words. Say what a player physically does and why it helps. "
+            "Avoid jargon like crashing the glass. For skills, give a visible cue and "
+            "a hypothetical example with a named Knick. "
             "For rules, define what counts and stop. Don't volunteer scoring or penalty outcomes. "
             "Explain advantages in words rather than counting the players involved."
         )
