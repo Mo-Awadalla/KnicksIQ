@@ -3,10 +3,12 @@
 import httpx
 import pytest
 from app.models.game import Game
+from app.models.game_event import GameEvent
+from app.models.report import Report
 from app.tests.support.chat_client import plan, runtime, state, text_call, token
 from app.tests.test_chat_fan_journeys import exchange
-from sqlalchemy import update
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 __all__ = ["runtime"]
 
@@ -16,6 +18,8 @@ __all__ = ["runtime"]
     [
         ("How many back-to-backs did they win?", ("both", "second")),
         ("Which Boston game do you mean?", ("2026-01-01", "2026-01-03")),
+        ("What happened in the 4Q against BOS?", ("q4", "date")),
+        ("Which drought cost us the Boston game?", ("drought", "game", "prove")),
         ("Who was better?", ("players", "statistic")),
         ("Who was on the floor then?", ("game", "time", "substitution")),
         ("What was their largest scoring run against Boston?", ("game", "unanswered", "margin")),
@@ -30,6 +34,60 @@ async def test_clarification_names_the_actual_missing_decision(runtime, message,
         answer, _ = await exchange(client, token(), message, 0)
     assert "?" in answer and all(t in answer.lower() for t in terms), answer
     assert not (await state(runtime))["requests"]
+
+
+@pytest.mark.parametrize("corrected", [False, True])
+async def test_key_stretch_is_an_example_not_proof_of_the_outcome(runtime, corrected):
+    engine = create_async_engine(runtime.url)
+    try:
+        async with async_sessionmaker(engine)() as db, db.begin():
+            game = (await db.scalars(select(Game).where(Game.nba_game_id == "analytics-1"))).one()
+            db.add(
+                Report(
+                    game_id=game.id,
+                    release_id=game.release_id,
+                    title="Boston at New York",
+                    reviewed=True,
+                    turning_point=(
+                        "Selected scoring interval: NYK scored 7 points and allowed 2 points "
+                        "from Q3 09:57 to Q3 08:13 (events 2-4, inclusive)."
+                    ),
+                )
+            )
+            for n, (clock, home, away) in enumerate(
+                [
+                    ("10:21", 53, 52),
+                    ("09:57", 56, 52),
+                    ("09:18", 54 if corrected else 58, 54),
+                    ("08:13", 60, 54),
+                ],
+                1,
+            ):
+                db.add(
+                    GameEvent(
+                        game_id=game.id,
+                        sequence=n,
+                        period=3,
+                        clock=clock,
+                        event_type="made_shot",
+                        home_score=home,
+                        away_score=away,
+                    )
+                )
+    finally:
+        await engine.dispose()
+    await plan(runtime, [])
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
+    ) as client:
+        answer, _ = await exchange(
+            client, token(), "What was the key sequence in the Boston win on January 1, 2026?", 0
+        )
+    assert "?" in answer
+    if corrected:
+        assert "09:57" not in answer and "7-2" not in answer
+    else:
+        assert all(term in answer for term in ("09:57", "08:13", "7-2", "prove")), answer
 
 
 async def test_run_followup_needs_one_game_not_a_season_ranking(runtime):

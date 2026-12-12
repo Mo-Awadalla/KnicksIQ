@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.conversation.event_window import report_interval
 from app.conversation.publication import PublishedClaim
 from app.services.analyst_exploration import verified_cohort_answer
 from app.services.analyst_player_stats import METRICS
@@ -26,15 +27,29 @@ def bounded(text: str, limit: int) -> str:
     return text[: cut if cut > 0 else limit - 1] + "\u2026"
 
 
-def clarification_question(tools: AnalystTools, result: ToolResult) -> str | None:
+async def clarification_question(tools: AnalystTools, result: ToolResult) -> str | None:
     scope = tools.scope
-    if (
-        not scope
-        or not scope.requires_clarification
-        or result.message != scope.clarification_question
-    ):
+    if not scope:
         return None
     q = normalize_text(tools.question)
+    if (
+        scope.opponent_id
+        and len(scope.periods) == 1
+        and len(tools.selected_games(scope)) > 1
+        and re.search(r"\b(?:what happened|walk me through|describe)\b", q)
+    ):
+        return f"Which date against {scope.opponent_id}? I'll check Q{scope.periods[0]}."
+    if not scope.requires_clarification or result.message != scope.clarification_question:
+        return None
+    if re.search(r"\bdroughts?\b", q):
+        return (
+            "Which game and stretch do you mean? How long without scoring counts as a "
+            "drought? The score alone can't prove what cost them the game."
+        )
+    if scope.clarification_reason == "ambiguous_metric" and not scope.periods:
+        example = await report_interval(tools, q)
+        if example:
+            return example
     if scope.clarification_reason == "ambiguous_game" and (
         CLOSEST_GAME.search(q) or GAME_CHOICES.search(q)
     ):

@@ -206,6 +206,8 @@ class FactDesk:
                 result = await lookup_result(tools, request_id=self.request_id)
             grouped = grouped_claim(tools, result, self.state)
             outcome = self._outcome(tools, result, grouped)
+            if outcome["status"] == "ambiguous" and self.lookups == 1:
+                self.clarification = await clarification_question(tools, result)
             if outcome["status"] == "found":
                 for fact in outcome["facts"]:
                     claim = self.facts[fact["ref"]]
@@ -252,8 +254,6 @@ class FactDesk:
         self, tools: AnalystTools, result: ToolResult, grouped: PublishedClaim | None = None
     ) -> dict[str, Any]:
         status = _STATUS[result.status]
-        if status == "ambiguous" and self.lookups == 1:
-            self.clarification = clarification_question(tools, result)
         event_window = any(claim.metric_id == "event_window" for claim in result.claims)
         numeric = (
             [grouped]

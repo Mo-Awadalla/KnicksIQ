@@ -31,14 +31,14 @@ _READS = (
         "without a pass. Cutting too soon can crowd the driver.",
     ),
     (
-        r"paint|kick\w*|driv\w*|corner",
-        "Driving into the paint can draw help. The helper "
-        "makes the drive harder but leaves his shooter open for a kickout.",
+        r"paint|kick\w*|driv\w*|corner|help\w*|weak ?side",
+        "A defender leaving his shooter to help can open a kickout. If he stays "
+        "home he still covers the shooter, leaving less help inside.",
     ),
     (
         r"blitz\w*|trap\w*|double\w*",
-        "A trap puts two on the ball. The trapping defender's "
-        "original assignment can catch in space. A covered corner is not the outlet.",
+        "A trap puts two on the ball. The release pass is the first pass out of the "
+        "trap. Look for the teammate the second defender left, before the next rotation.",
     ),
     (
         r"glass|rebound\w*|crash\w*|transition",

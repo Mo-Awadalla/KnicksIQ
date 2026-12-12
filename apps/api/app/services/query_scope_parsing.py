@@ -59,6 +59,7 @@ _MONTH_YEAR = re.compile(
 def _periods(question: str) -> list[int]:
     q = normalize_text(question)
     values = {int(value) for value in re.findall(r"\bq([1-9])\b", q)}
+    values.update(int(value) for value in re.findall(r"\b([1-4])q\b", q))
     values.update(int(value) for value in re.findall(r"\b([1-9])(?:st|nd|rd|th) quarter\b", q))
     values.update(int(value) for value in re.findall(r"\bquarter\s+([1-9])\b", q))
     for period, ordinal in enumerate(("first", "second", "third", "fourth"), start=1):

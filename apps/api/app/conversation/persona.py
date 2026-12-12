@@ -185,12 +185,14 @@ def discussion(
         )
     else:
         direction = (
-            "Pick a side and say what you'd do. Explain the benefit and what you give up. "
-            "For tactics, name a Knick, follow his defender and explain who gets free. "
-            "For counters, keep the same players and honor the fan's changed condition. "
-            "If asked what can go wrong, explain how the ball could be lost. For roster "
-            "needs account for players already filling the role. Only challenge actual claims."
+            "One choice, one reason. Stop there. No quotes even for emphasis. "
+            "Name who does what. Explain one read, not a list of options. "
+            "On a follow-up keep that exact play and every matchup unless the fan "
+            "changes it. Explain only what changes or what could go wrong. "
+            "Only challenge claims the fan made."
         )
+    if kind == "strategy" and re.search(r"\bwho\b", message, re.I):
+        direction += " Name the player in that role and explain his part in the play."
     system = (
         "Talk hoops like a knowledgeable Knicks fan, in two or three short sentences. "
         "Answer the newest question first. Don't redirect to a favorite play or repeat yourself. "

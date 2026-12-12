@@ -190,8 +190,8 @@ def _clarify_run(q: str, *, pinned_game: bool) -> OperationDecision:
         clarification = "Which game? Unanswered points or a margin swing over a fixed interval?"
     elif "deficit" in q:
         clarification = (
-            "Across the season, how should I rank each game's comeback? "
-            "The definition could be deficit erased or lead swing over a set interval."
+            "Across the season, should I rank a comeback by deficit erased in a game or "
+            "by the swing in a set interval? What start and end define it?"
         )
     else:
         clarification = (

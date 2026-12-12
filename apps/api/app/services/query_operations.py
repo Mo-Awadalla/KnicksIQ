@@ -251,8 +251,12 @@ PERCENTAGE_STATS = frozenset(
 RATIO_STATS = frozenset({"assist_turnover_ratio"})
 
 
+_WORD_BOUNDARIES = str.maketrans(dict.fromkeys("\u2018\u2019\u02bc\u2010\u2011\u2013\u2014", " "))
+
+
 def normalize_text(value: str) -> str:
-    ascii_value = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode()
+    decomposed = unicodedata.normalize("NFKD", value.translate(_WORD_BOUNDARIES))
+    ascii_value = decomposed.encode("ascii", "ignore").decode()
     return re.sub(r"[^a-z0-9]+", " ", ascii_value.lower()).strip()
 
 

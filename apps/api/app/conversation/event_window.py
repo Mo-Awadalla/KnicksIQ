@@ -3,15 +3,17 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from app.models.game import Game
 from app.models.game_event import GameEvent
+from app.models.report import Report
 from app.services.analyst_citations import PLAY_EXAMPLE, requested_sources
 from app.services.analyst_dispatch import season_matches
 from app.services.analyst_provenance import event_projection, row_receipt
 from app.services.archive_clock import GameMoment, moment_from_question
 from app.services.evidence_contracts import Evidence, ToolResult
+from app.services.verified_runs import verified_runs
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
@@ -61,6 +63,64 @@ def _event_statement(row: dict[str, object], game: Game) -> str:
     ):
         statement += f" ({game.away_team_id} {away_score}, {game.home_team_id} {home_score})"
     return statement.rstrip(".") + "."
+
+
+class _Selection(NamedTuple):
+    team_id: str
+    start_sequence: int
+    end_sequence: int
+
+
+async def report_interval(tools: AnalystTools, question: str) -> str | None:
+    """Use only the reviewed selection's boundaries. Recompute scoring from the events."""
+    scope = tools.scope
+    if (
+        not scope
+        or not season_matches(tools)
+        or not re.search(
+            r"\b(?:key|decisive|turning) (?:sequence|stretch|point|moment)\b", question
+        )
+    ):
+        return None
+    games = tools.selected_games(scope)
+    if len(games) != 1:
+        return None
+    game = games[0]
+    own, allowed = tools.score(game)
+    field = Report.worst_stretch if own < allowed else Report.turning_point
+    selected = await tools.db.scalar(
+        select(field).where(
+            Report.release_id == tools.release.id,
+            Report.game_id == game.id,
+            Report.report_type == "postgame",
+            Report.reviewed.is_(True),
+        )
+    )
+    match = re.search(r"\(events (\d+)-(\d+), inclusive\)\.$", selected or "")
+    if not match:
+        return None
+    team = game.home_team_id if game.home_score > game.away_score else game.away_team_id
+    pick = _Selection(team, int(match[1]), int(match[2]))
+    rows = await tools.db.execute(
+        select(
+            GameEvent.sequence,
+            GameEvent.period,
+            GameEvent.clock,
+            GameEvent.home_score,
+            GameEvent.away_score,
+        ).where(GameEvent.game_id == game.id, GameEvent.sequence <= pick.end_sequence)
+    )
+    verified = verified_runs(game, rows, [pick])
+    if not verified:
+        return None
+    segment = verified[0]
+    return (
+        f"On {game.game_date}, {team} outscored its opponent "
+        f"{segment['points_for']}-{segment['points_against']} from "
+        f"Q{segment['period']} {segment['start_clock']} to "
+        f"Q{segment['end_period']} {segment['end_clock']}. "
+        "That swing doesn't prove what decided the game. Is that the stretch you meant?"
+    )
 
 
 async def event_window(tools: AnalystTools) -> ToolResult | None:

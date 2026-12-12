@@ -207,13 +207,17 @@ async def test_plural_players_survive_metric_change_without_turning_into_team_st
         assert "wins" not in boards and "points" not in boards
 
 
-async def test_small_sample_followup_gets_analysis_instead_of_a_new_ranking(runtime):
+@pytest.mark.parametrize("possessive", ["Brunson's", "Jalen Brunson’s", "Brunsonʼs"])
+async def test_small_sample_followup_gets_analysis_instead_of_a_new_ranking(runtime, possessive):
     await seed(runtime)
     await plan(runtime, [text_call("He averaged 99 points.")] * 2)
     async with connect(runtime) as client:
         headers = token()
         stat, rev = await exchange(
-            client, headers, "What was Brunson's scoring average in his last two appearances?", 0
+            client,
+            headers,
+            f"What was {possessive} scoring average in his last two appearances?",
+            0,
         )
         assert "2 appearances" in stat, stat
         take, _ = await exchange(client, headers, "Is that enough to say he got better?", rev)
