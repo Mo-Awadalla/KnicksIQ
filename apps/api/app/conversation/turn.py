@@ -26,6 +26,7 @@ from app.conversation.store import Attempt, ConversationStore, Fenced, StoreUnav
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.services.analyst_budget import BudgetReservation, BudgetStoreUnavailable
+from app.services.query_operation_decisions import UNSUPPORTED_LIVE
 from app.services.query_operations import normalize_text, tracking_limit
 
 MAX_REPLY_CHARS = 4_000
@@ -189,6 +190,12 @@ class Turn:
             self.quality.prefetch = True
             self.emit("checking", {"request_id": self.attempt.request_id})
             found = await self.desk.lookup(quiz[0] if quiz else message)
+            if found["status"] == "unsupported" and found.get("message") == UNSUPPORTED_LIVE:
+                await self._publish(
+                    f"I can only check the Knicks' {self.desk.season} archive. "
+                    "I can't verify live updates or results outside that season."
+                )
+                return "complete", ""
         refs = self.desk.answer_refs
         clarification = found if found and found["status"] == "ambiguous" and not quiz else None
         if clarification:

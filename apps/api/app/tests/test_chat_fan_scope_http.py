@@ -161,6 +161,21 @@ async def test_false_attribution_stops_before_any_draft_but_allows_the_next_opin
     assert "directs teammates" in opinion and "quote" not in opinion
 
 
+@pytest.mark.parametrize(
+    "question", ["Show possessions from 2099-01-01.", "What's the live score tonight?"]
+)
+async def test_unsupported_time_is_a_complete_boundary_then_an_archived_lookup(runtime, question):
+    await plan(runtime, [text_call("I can't check the 2099-01-01 game.")] * 2)
+    async with connect(runtime) as client:
+        headers = token()
+        limit, rev = await exchange(client, headers, question, 0)
+        assert "archiv" in limit.lower() and "2099" not in limit
+        score, _ = await exchange(
+            client, headers, "What was the final score against Boston on January 1, 2026?", rev
+        )
+        assert "111" in score and "100" in score and "BOS" in score
+
+
 async def test_unverifiable_forecast_still_allows_a_hypothetical_matchup(runtime):
     await plan(runtime, [text_call("He'll score 80 points.")])
     async with connect(runtime) as client:
