@@ -28,6 +28,7 @@ class Play(BaseModel):
         "transition",
         "inbound",
         "offball",
+        "sequence",
         "other",
     ]
     coverage: Literal[
@@ -258,6 +259,8 @@ def verified_play(
     raw: str, names: list[str], fixed: dict[str, str], question: str, prior: Play | None
 ) -> Play:
     supplied = flat_object(raw)
+    if supplied.get("action") == "sequence":
+        raise ValueError("Only the server can bind a sequence")
     if any(k in supplied and supplied[k] != value for k, value in fixed.items()):
         raise ValueError("Do not replace locked fields")
     play = Play.model_validate({**fixed, **supplied})

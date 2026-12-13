@@ -14,7 +14,7 @@ from app.tests.support.chat_client import (
     token,
     turn,
 )
-from app.tests.support.play_calls import action, reviewed
+from app.tests.support.play_calls import PASS, action, reviewed
 from app.tests.test_chat_fan_journeys import exchange, seed
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -47,7 +47,7 @@ async def test_basketball_language_is_not_a_request_for_box_scores(runtime, ques
     elif "switches" in question:
         calls = [text_call(action("screen", "switch", handler="Brunson", screener="Towns"))]
     if "close with" in question:
-        calls = reviewed(action("lineup", "other", wing="Towns"), reply)
+        calls = [text_call(reply), text_call(PASS)]
     await plan(runtime, calls)
     async with connect(runtime) as client:
         headers = token()

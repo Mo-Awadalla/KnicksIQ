@@ -23,6 +23,7 @@ from app.conversation.provider import (
     stream_completion,
 )
 from app.conversation.publication import Publication
+from app.conversation.scenario import rule_answer
 from app.conversation.store import Attempt, ConversationStore, Fenced, StoreUnavailable
 from app.core.config import Settings
 from app.core.logging import get_logger
@@ -177,6 +178,7 @@ class Turn:
             tracking_limit(normalize_text(message))
             or persona.missing_context(message, self.attempt.history)
             or tactics.historical_scheme(message)
+            or rule_answer(message, self.attempt.history)
         ):
             await self._publish(limit)
             return "complete", ""
