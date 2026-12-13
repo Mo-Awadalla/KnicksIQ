@@ -8,11 +8,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
-from app.conversation import persona
+from app.conversation import persona, tactics
 from app.conversation.basketball import quiz_turn, quiz_verdict
 from app.conversation.facts import FactDesk
 from app.conversation.gate import Violation
 from app.conversation.insights import explains_comparison, wants_facts
+from app.conversation.play_state import Play
 from app.conversation.provider import (
     Completion,
     ProviderConfig,
@@ -172,8 +173,10 @@ class Turn:
         message = self.attempt.message
         found = None
         discussion = None
-        if limit := tracking_limit(normalize_text(message)) or persona.missing_context(
-            message, self.attempt.history
+        if limit := (
+            tracking_limit(normalize_text(message))
+            or persona.missing_context(message, self.attempt.history)
+            or tactics.historical_scheme(message)
         ):
             await self._publish(limit)
             return "complete", ""
@@ -181,11 +184,19 @@ class Turn:
         prior = self.attempt.history[-1].reply.id if self.attempt.history else ""
         kind = persona.discussion_kind(message, self.attempt.history)
         state = self.attempt.facts_state
+        names: list[str] = []
+        previous = (
+            state.get("play")
+            if self.attempt.history and (self.attempt.history[-1].reply.status == "complete")
+            else None
+        )
+        factual = not kind and wants_facts(message, state)
+        tactical = kind != "interpret" and tactics.tactical(message, bool(previous), factual)
         if (
             quiz
             or explains_comparison(message, state, prior)
             or (kind == "interpret" and (state.get("sample") or state.get("short_average")))
-            or (not kind and wants_facts(message, state))
+            or (factual and not tactical)
         ):
             self.quality.prefetch = True
             self.emit("checking", {"request_id": self.attempt.request_id})
@@ -221,9 +232,13 @@ class Turn:
         else:
             context = ""
             if not found:
-                if kind or persona.talking_hoops(message) or self.attempt.facts_state.get("scope"):
-                    context = await self.desk.season_context(message)
-                discussion = persona.discussion(self.attempt.history, message, context, kind)
+                if tactical:
+                    kind = kind or "strategy"
+                if kind or persona.talking_hoops(message) or state.get("scope"):
+                    context, names = await self.desk.season_context(message)
+                discussion = persona.discussion(
+                    self.attempt.history, message, context, kind, tactical=tactical
+                )
             messages = discussion or persona.conversation(
                 self.attempt.history, message, settings.analyst_input_tokens
             )
@@ -237,6 +252,31 @@ class Turn:
         async with httpx.AsyncClient(
             timeout=timeout, trust_env=False, follow_redirects=False
         ) as client:
+            if tactical and discussion:
+                topic = self.desk.persisted_state(set())
+                previous_play = (
+                    Play.model_validate(previous)
+                    if previous and topic.get("release") == state.get("release") and names
+                    else None
+                )
+
+                async def private(messages: list[dict[str, Any]]) -> str:
+                    if self.quality.calls >= settings.analyst_max_model_calls:
+                        raise _Stop("incomplete")
+                    result, raw, _ = await self._call(client, config, messages, False, private=True)
+                    if result.finish != "stop" or result.tool_calls:
+                        raise _Stop("incomplete")
+                    return raw
+
+                checked = await tactics.investigate(
+                    private, discussion, self.attempt.history, message, names, previous_play
+                )
+                if not checked:
+                    return "interrupted", "incomplete"
+                play, answer = checked
+                topic["play"] = play.model_dump(exclude_none=True)
+                await self._publish(answer)
+                return "complete", ""
             while True:
                 if self.quality.calls >= settings.analyst_max_model_calls:
                     return "interrupted", "incomplete"
@@ -282,6 +322,8 @@ class Turn:
         config: ProviderConfig,
         messages: list[dict[str, Any]],
         offer_tools: bool,
+        *,
+        private: bool = False,
     ) -> tuple[Completion, str, Violation | None]:
         reservation = await BudgetReservation.reserve(self.settings.analyst_call_reservation_usd)
         if reservation is None:
@@ -295,6 +337,10 @@ class Turn:
             async with aclosing(stream_completion(client, config, body, completion)) as stream:
                 async for text in stream:
                     said += text
+                    if private:
+                        if len(said) > MAX_REPLY_CHARS:
+                            raise _Stop("incomplete")
+                        continue
                     for compiled in self.publication.feed(text):
                         if isinstance(compiled, Violation):
                             violation = compiled
@@ -302,7 +348,7 @@ class Turn:
                         await self._publish(compiled)
                     if violation is not None:
                         break
-            if violation is None and completion.finish in {"stop", "tool_calls"}:
+            if not private and violation is None and completion.finish in {"stop", "tool_calls"}:
                 for compiled in self.publication.end():
                     if isinstance(compiled, Violation):
                         violation = compiled

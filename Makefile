@@ -31,6 +31,7 @@ test-backend:
 
 test-evaluation:
 	uv run --package knicksiq-api python tools/release/eval_scenarios.py
+	uv run pytest tools/release/test_fan_variance.py --maxfail=1
 
 test-api:
 	uv run pytest apps/api/app/tests/

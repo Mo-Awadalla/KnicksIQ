@@ -14,6 +14,7 @@ from app.tests.support.chat_client import (
     token,
     turn,
 )
+from app.tests.support.play_calls import action, reviewed
 from app.tests.test_chat_fan_journeys import exchange, seed
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -32,7 +33,7 @@ def connect(runtime):
         ("Does Brunson get an assist if Hart misses?", "No, the shot has to go in."),
         ("Should we switch against Boston?", "I'd keep our big closer to the rim."),
         ("Down late, would you close with Towns or Robinson at center?", "I'd play Towns."),
-        ("How do you beat a team that switches against Brunson?", "Have Hart slip the screen."),
+        ("How do you beat a team that switches against Brunson?", "Have Towns slip the screen."),
         (
             "Is scoring margin the same as allowing the most points?",
             "No. Margin counts both teams.",
@@ -40,13 +41,26 @@ def connect(runtime):
     ],
 )
 async def test_basketball_language_is_not_a_request_for_box_scores(runtime, question, reply):
-    await plan(runtime, [text_call(reply)])
+    calls = [text_call(reply)]
+    if "we switch" in question:
+        calls = [text_call(action("defend", "drop", defender="Towns"))]
+    elif "switches" in question:
+        calls = [text_call(action("screen", "switch", handler="Brunson", screener="Towns"))]
+    if "close with" in question:
+        calls = reviewed(action("lineup", "other", wing="Towns"), reply)
+    await plan(runtime, calls)
     async with connect(runtime) as client:
         headers = token()
         events = await turn(client, headers, message(question))
         saved = await current(client, headers)
         assert saved == settled(events)
-        assert saved["exchanges"][0]["reply"]["text"] == reply
+        answer = saved["exchanges"][0]["reply"]["text"]
+        if "we switch" in question:
+            assert "rim" in answer and "Towns" in answer
+        elif "switches" in question:
+            assert "Towns" in answer and "Brunson" in answer and "switch" in answer
+        else:
+            assert answer == reply
         assert not any(kind == "checking" for kind, _ in events)
 
 
@@ -60,13 +74,22 @@ async def test_basketball_language_is_not_a_request_for_box_scores(runtime, ques
 )
 async def test_tactical_counter_does_not_request_an_unrelated_stat(runtime, opener, counter):
     take = "I'd keep him involved."
-    reply = "Send him behind the help defender for a cut."
-    await plan(runtime, [text_call(take), text_call(reply)])
+    reply = (
+        action("defend", "drop", defender="Towns")
+        if "stop" in counter
+        else action("cut", "help", handler="Towns", wing="Brunson")
+    )
+    pick = action("lineup", "other", wing="Brunson")
+    calls = reviewed(pick, take) if "close" in opener else [text_call(take)]
+    await plan(runtime, calls + [text_call(reply)])
     async with connect(runtime) as client:
         headers = token()
         _, rev = await exchange(client, headers, opener, 0)
         answer, _ = await exchange(client, headers, counter, rev)
-    assert answer == reply
+    if "stop" in counter:
+        assert "Towns" in answer and "rim" in answer
+    else:
+        assert "Brunson" in answer and "cut" in answer
     assert "tools" not in (await state(runtime))["requests"][-1]
 
 
@@ -203,11 +226,14 @@ async def test_unverifiable_forecast_still_allows_a_hypothetical_matchup(runtime
         headers = token()
         boundary, rev = await exchange(client, headers, "How will Brunson play next season?", 0)
         assert "can't" in boundary and "next season" in boundary
-        await plan(runtime, [text_call("I'd use him as a screener.")])
+        await plan(
+            runtime,
+            [text_call(action("screen", "blitz", handler="Brunson", screener="Towns"))],
+        )
         take, _ = await exchange(
             client, headers, "What if they trap him next season? How would you respond?", rev
         )
-    assert "screener" in take
+    assert "Towns" in take and "screen" in take and "Brunson" in take
 
 
 async def test_named_player_in_discussion_supersedes_an_older_stat(runtime):
@@ -227,7 +253,7 @@ async def test_named_player_in_discussion_supersedes_an_older_stat(runtime):
 
 
 async def test_hypothetical_matchup_does_not_borrow_a_different_game(runtime):
-    await plan(runtime, [text_call("I'd have the wings stay home.")])
+    await plan(runtime, [text_call(action("defend", "stay", defender="Brunson"))])
     async with connect(runtime) as client:
         headers = token()
         _, rev = await exchange(client, headers, "What was the final score on January 1, 2026?", 0)

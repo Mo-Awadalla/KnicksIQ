@@ -121,19 +121,18 @@ class FactDesk:
             ).scalar_one_or_none()
         return self._session, self._release
 
-    async def season_context(self, message: str) -> str:
+    async def season_context(self, message: str) -> tuple[str, list[str]]:
         try:
-            session, release = await self._open()
-            if not release or release.season != self.season:
-                return ""
-            text, self._topic = await team_context(session, release, message)
-            return text
+            db, release = await self._open()
+            if release and release.season == self.season:
+                text, self._topic, names = await team_context(db, release, message)
+                return text, names
         except SQLAlchemyError as exc:
             logger.warning("conversation.roster_unavailable", error_type=type(exc).__name__)
-            return ""
         finally:
             await self.close()
             self._release = None
+        return "", []
 
     def _alias(self, alias: str, identity: str) -> None:
         normalized = normalize_text(alias)

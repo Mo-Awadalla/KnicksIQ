@@ -190,7 +190,12 @@ def discussion_kind(message: str, history: tuple[Exchange, ...]) -> Discussion |
 
 
 def discussion(
-    history: tuple[Exchange, ...], message: str, context: str, kind: Discussion | None
+    history: tuple[Exchange, ...],
+    message: str,
+    context: str,
+    kind: Discussion | None,
+    *,
+    tactical: bool,
 ) -> list[dict[str, Any]] | None:
     plain = _PLAIN.search(message)
     followup = bool(
@@ -244,7 +249,7 @@ def discussion(
         + " "
         + context
         + " "
-        + court_context(message, history, strategy=kind == "strategy")
+        + ("" if tactical else court_context(message, history, strategy=kind == "strategy"))
     )
     messages = [{"role": "system", "content": system}]
     for exchange in history[-2:]:

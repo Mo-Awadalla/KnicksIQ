@@ -6,6 +6,7 @@ from app.models.game import Game
 from app.models.game_event import GameEvent
 from app.models.report import Report
 from app.tests.support.chat_client import plan, runtime, state, text_call, token
+from app.tests.support.play_calls import action
 from app.tests.test_chat_fan_journeys import exchange
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -184,17 +185,20 @@ async def test_undefined_measure_does_not_turn_into_a_game_story(runtime, questi
 
 
 async def test_run_as_a_verb_and_opinions_stay_conversational(runtime):
-    take = "I like Hart cutting behind the help."
+    take = "I'd protect the paint first."
     questions = [
         "Should the Knicks run a zone?",
         "What is your take on our worst third quarter?",
         "Why is Hart so important?",
     ]
-    await plan(runtime, [text_call(take) for _ in questions])
+    await plan(runtime, [text_call(action("defend", "zone")), text_call(take), text_call(take)])
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
     ) as client:
         for question in questions:
             answer, _ = await exchange(client, token(), question, 0)
-            assert answer == take
+            if "zone" in question:
+                assert "zone" in answer and "paint" in answer
+            else:
+                assert answer == take
     assert len((await state(runtime))["requests"]) == len(questions)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from typing import Any
 
 from app.conversation.domain import Exchange
@@ -79,8 +80,8 @@ _READS = (
     ),
     (
         r"rebounds?|boards?",
-        "Classify the rebound by who missed. A Knick recovering a Knicks miss gets an "
-        "offensive rebound. The same Knick recovering an opponent's miss gets a defensive rebound.",
+        "Compare the shooting team to the team recovering the miss. The same team means "
+        "an offensive rebound. Different teams mean a defensive rebound.",
     ),
     (
         r"offensive glass|crash\w*|chas\w* .{0,18}miss|getting back",
@@ -187,7 +188,7 @@ def quiz_verdict(guess: str, subject: str | None, names: EntityNames) -> str:
 
 async def team_context(
     db: AsyncSession, release: DatasetRelease, message: str
-) -> tuple[str, dict[str, Any]]:
+) -> tuple[str, dict[str, Any], list[str]]:
     release_id = release.id
     players = await db.execute(
         select(
@@ -226,14 +227,14 @@ async def team_context(
                 role += " inside and outside the arc"
         names.append(role)
     if not names:
-        return "", {"scope": {}}
+        return "", {"scope": {}}, []
     subjects, ambiguous = resolve_player_mentions(
         message, roster, typo_threshold=1.0, allow_fuzzy=False
     )
     context = (
         "Some Knicks teammates and where they took shots in the regular season:\n"
-        + "\\n".join(names)
-        + "\\nUse shot locations for offense only. Keep teammates on the same side. "
+        + "\n".join(names)
+        + "\nUse shot locations for offense only. Keep teammates on the same side. "
         "Refer to opponents by role. Don't claim that only one player has a skill."
     )
     if re.search(
@@ -253,4 +254,12 @@ async def team_context(
         if wins == 16:
             context += " The Knicks won the championship that season."
     scope = {"player_ids": subjects} if subjects and not ambiguous else {}
-    return context, {"scope": scope, "release": release.version}
+    surnames = [
+        re.sub(r" (?:Jr\.?|Sr\.?|II|III|IV)$", "", p.full_name).rsplit(" ", 1)[-1] for p in roster
+    ]
+    counts = Counter(surnames)
+    labels = [
+        short if counts[short] == 1 else p.full_name
+        for short, p in zip(surnames, roster, strict=True)
+    ]
+    return context, {"scope": scope, "release": release.version}, labels
