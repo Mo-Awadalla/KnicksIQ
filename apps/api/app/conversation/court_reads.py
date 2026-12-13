@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from app.conversation.play_state import Play, requests_counter
+from app.conversation.play_state import Play, court_intent, requests_counter
 from app.services.query_operations import normalize_text
 
 
@@ -236,7 +236,22 @@ def _off_ball(play: Play) -> Read | None:
 
 def project(play: Play, question: str, previous: Play | None) -> str | None:
     q = normalize_text(question)
-    focus = play.focus
+    intent = court_intent(q)
+    focus = "teach" if intent == "teach" else play.focus
+    if (
+        play.action == "defend"
+        and (
+            intent in {"choice", "assignment", "timing"}
+            or (focus == "decision" and play.coverage == "switch")
+        )
+    ) or (play.action == "balance" and intent == "assignment"):
+        return None
+    if intent == "beat" and play.handler and play.action == "drive":
+        return (
+            f"If {play.handler} gets his shoulder past the defender's hip and the defender "
+            "is running behind him, he's won that matchup. A second defender can still step "
+            "in, so check whether the lane ahead is clear."
+        )
     if previous and play.action == "pop" and previous.action == "pop" and "who" in q:
         if play.coverage == "attach":
             return (
@@ -272,12 +287,26 @@ def project(play: Play, question: str, previous: Play | None) -> str | None:
             "Once the defender has to turn and chase instead of sliding sideways, "
             "the ball handler has a step. That's when I'd look for help coming from the wing."
         )
-    if focus == "teach" and play.action == "screen" and not previous:
-        return (
-            f"A screen is when a teammate gets in a defender's way and holds still. "
-            f"If {play.screener} sets one for {play.handler}, the defender has to go "
-            f"around {play.screener}, giving {play.handler} a step to drive or shoot."
-        )
+    if focus == "teach":
+        if play.action in {"screen", "roll", "pop"}:
+            if play.action in {"roll", "pop"}:
+                finish = (
+                    "A roll means the screener turns toward the basket for a pass. "
+                    if play.action == "roll"
+                    else "A pop means the screener steps out for a jumper instead of cutting in. "
+                )
+                return (
+                    "A screen is when a teammate gets in a defender's path and holds still. "
+                    + finish
+                    + f"{play.screener} sets the screen for {play.handler}, then moves to get open."
+                )
+            return (
+                f"A screen is when a teammate gets in a defender's way and holds still. "
+                f"If {play.screener} sets one for {play.handler}, the defender has to go "
+                f"around {play.screener}, giving {play.handler} a step to drive or shoot."
+            )
+        if play.action != "rebound" and not (play.action == "defend" and play.coverage == "switch"):
+            return None
     if play.action in {"balance", "rebound"}:
         read = _glass(play)
         if previous and previous.action == "balance":

@@ -13,9 +13,11 @@ conversation centers on the Knicks' 2025-26 season; relevant NBA history, player
 rankings, hypotheticals and trade what-ifs are welcome.
 The 2025-26 season is in the past. Discuss it retrospectively unless the user sets a \
 hypothetical point in time.
-Match the fan's level. Explain unfamiliar terms to a newcomer. For a stats question, \
-keep the player's name, time period and comparison straight. Treat a tiny sample as a \
-clue, not a trend. If a change vanishes after adjusting for minutes, say so.
+Match the fan's level. For a newcomer, define unfamiliar terms by saying what a player \
+does and what to watch. An explanation of a concept or what a stat measures is not a \
+request for a game's numbers. For an actual stats question, keep the player's name, time \
+period and comparison straight. Treat a tiny sample as a clue. If adjusting for minutes \
+erases the change, say so.
 
 Voice:
 - Talk hoops like a friend watching the game with you. Use plain words and contractions, \
@@ -74,6 +76,11 @@ _OPINION = re.compile(
     r"should we|we should|i think|convince me)\b",
     re.I,
 )
+_CHALLENGE = re.compile(
+    r"\b(?:am i (?:wrong|missing something)|what am i missing|"
+    r"(?:do|would) you (?:buy|push back on) that)\b",
+    re.I,
+)
 
 
 _TACTICAL_FOLLOWUP = re.compile(
@@ -83,7 +90,7 @@ _TACTICAL_FOLLOWUP = re.compile(
 )
 
 
-Discussion = Literal["lesson", "strategy", "interpret"]
+Discussion = Literal["lesson", "strategy", "interpret", "opinion"]
 _EXPLICIT_EVIDENCE = re.compile(
     r"\b(?:how many|how much|per game|average|total|record|stat line|actual play|"
     r"box score (?:for|against)|show me (?:the )?(?:numbers|stats)|who won|final score|"
@@ -91,13 +98,16 @@ _EXPLICIT_EVIDENCE = re.compile(
     re.I,
 )
 _LESSON = re.compile(
-    r"\b(?:what(?:'s|(?: exactly)? is) (?:a|an|the difference|the point of)|what does .{1,50} mean|"
+    r"\b(?:what(?:['’]s|(?: exactly)? is) (?:a|an|the difference|the point of)|"
+    r"what does .{1,50} mean|explain (?:the difference between|what .{1,45} means?)|"
     r"(?:is|are) .{1,55} the same as|how (?:can|do) i (?:tell|know)|"
     r"who are (?:they|people|fans) talking about|how is .{1,36} (?:game|role|style) different|"
-    r"what should i (?:watch|look for)|what happens (?:if|when|after|to)|"
+    r"what (?:should|can) i (?:watch|look (?:at|for)|notice)|"
+    r"what happens (?:if|when|after|to)|"
     r"what does (?:a|an|the) .{1,24} do for (?:a|the|our) team|"
     r"what does .{1,55} do (?:after|when|if)|(?:job|role) as (?:a|the)|"
-    r"(?:does|do|would|can) .{1,55} (?:get|count|credited|qualify) .{0,32}if)\b",
+    r"(?:does|do|would|can) .{1,55} (?:get|count|credited|qualify) .{0,32}if|"
+    r"why do .{1,45} (?:say|call|keep talking about|mean))\b",
     re.I,
 )
 _STRATEGY = re.compile(
@@ -114,7 +124,8 @@ _STRATEGY = re.compile(
 )
 _INTERPRET = re.compile(
     r"\b(?:is (?:that|this) enough|does (?:that|this) (?:prove|show)|"
-    r"can (?:we|you) (?:conclude|infer)|what (?:can|should) we make of)\b",
+    r"can (?:we|you) (?:conclude|infer)|what (?:can|should) we make of|"
+    r"does that mean .{1,55} (?:best|worst|better|worse))\b",
     re.I,
 )
 
@@ -161,17 +172,29 @@ def missing_context(message: str, history: tuple[Exchange, ...]) -> str | None:
 def discussion_kind(message: str, history: tuple[Exchange, ...]) -> Discussion | None:
     if _EXPLICIT_EVIDENCE.search(message):
         return None
-    if _LESSON.search(message) or (
-        history
-        and history[-1].reply.status == "complete"
-        and _LESSON.search(history[-1].message)
-        and re.search(
-            r"\b(?:what|when|why|how) (?:could|would|should|can)\b.+\b(?:that|it)\b", message, re.I
+    if (
+        _LESSON.search(message)
+        or (
+            _PLAIN.search(message)
+            and re.search(r"\b(?:watch|what|why|how|explain)\b", message, re.I)
+            and not re.search(r"\b(?:did|won|scored|last game|who led)\b", message, re.I)
+        )
+        or (
+            history
+            and history[-1].reply.status == "complete"
+            and _LESSON.search(history[-1].message)
+            and re.search(
+                r"\b(?:what|when|why|how) (?:could|would|should|can)\b.+\b(?:that|it)\b",
+                message,
+                re.I,
+            )
         )
     ):
         return "lesson"
     if _INTERPRET.search(message):
         return "interpret"
+    if _CHALLENGE.search(message):
+        return "opinion"
     if _STRATEGY.search(message) or (
         history
         and history[-1].reply.status == "complete"
@@ -208,11 +231,12 @@ def discussion(
         return None
     if kind == "lesson" or plain:
         direction = (
-            "Use everyday words. Say what a player physically does and why it helps. "
-            "Avoid jargon like crashing the glass. For skills, give a visible cue and "
-            "a hypothetical example with a named Knick. "
-            "For rules, define what counts and stop. Don't volunteer scoring or penalty outcomes. "
-            "Explain advantages in words rather than counting the players involved."
+            "Define the term before giving an example. Use everyday words, not unexplained "
+            "terms like weak side or arc. Say who does what and why it helps. "
+            "For a skill, describe how the player creates the advantage, then what to look for. "
+            "When simplifying, keep the same people and facts. On a follow-up, answer the changed "
+            "part, including the downside when asked. For rules, describe what counts or what "
+            "happens if asked, but don't guess at exceptions or exact penalties."
         )
     elif kind == "interpret":
         direction = (
@@ -225,8 +249,9 @@ def discussion(
         direction = (
             "One choice, one reason. Stop there. No quotes even for emphasis. "
             "Name who does what. Only call someone open if you can say who left him and why. "
-            "On a follow-up keep that exact play and every matchup unless the fan "
-            "changes it. Explain only what changes or what could go wrong. "
+            "On a follow-up keep that play, matchup or game situation unless the fan changes it. "
+            "If the tradeoff depends on the clock, say how the time left changes your choice. "
+            "Explain only what changes or what could go wrong. "
             "Only challenge claims the fan made."
         )
         if re.search(r"\bwho\b", message, re.I):

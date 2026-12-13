@@ -112,6 +112,7 @@ class Verdict(BaseModel):
     answers_question: bool
     primary: str | None = None
     helper: str | None = None
+    handler: str | None = None
     screener: str | None = None
     spacer: str | None = None
     left_open: bool | None = None
@@ -149,14 +150,49 @@ _SWITCH_PLAY = re.compile(
 
 
 def requests_counter(question: str) -> bool:
-    return bool(
-        re.search(
-            r"\b(?:adjust(?:ment)?|counter(?:move)?|change (?:it|things|the play)|"
-            r"open (?:it|things|the floor) up|different (?:play|action)|"
-            r"what (?:else|would you do instead)|another (?:play|option))\b",
-            normalize_text(question),
-        )
+    q = normalize_text(question)
+    change = re.search(
+        r"\b(?:adjust(?:ment)?|counter(?:move)?|change (?:it|things|the play)|"
+        r"open (?:it|things|the floor) up|different (?:play|action)|"
+        r"what (?:else|would you do instead)|another (?:play|option))\b",
+        q,
     )
+    return change is not None and court_intent(q) != "timing"
+
+
+def court_intent(q: str) -> Literal["teach", "beat", "choice", "assignment", "timing", "read"]:
+    if re.search(
+        r"\bhow long\b.*\b(?:wait|before|give)\b.*\b(?:change|adjust|switch)\w*\b",
+        q,
+    ):
+        return "timing"
+    if re.search(r"\b(?:different|same) (?:rule|role|job)\b", q):
+        return "assignment"
+    if re.search(
+        r"\b(?:why not|what (?:is|s) the alternative|"
+        r"(?:what|which) (?:defensive )?(?:coverage|scheme) would)\b",
+        q,
+    ):
+        return "choice"
+    if re.search(r"\b(?:how|when)\b.*\b(?:defender|man|guard)\b.*\b(?:beat|beaten)\b", q):
+        return "beat"
+    if re.search(
+        r"\b(?:what (?:does|do) .+ mean|what (?:is|s) (?:a|an|the) "
+        r"(?:pick|screen|roll|pop|switch|drop|blitz|zone|help|rebound)\w*)\b",
+        q,
+    ):
+        return "teach"
+    return "read"
+
+
+def opponent_attack(q: str) -> bool:
+    return bool(re.search(r"\bplay\b.*\bbeat(?:s|ing) us\b", q))
+
+
+_KNICKS_BALL = re.compile(
+    r"\b(?:knicks ball|our ball|our possession|we (?:have|get) the ball|"
+    r"we (?:get|got) (?:a|the) stop|(?:we|the knicks) (?:attack|run (?:our|the) offense))\b"
+)
 
 
 def _condition(q: str, trigger: str, yes: str, no: str) -> str | None:
@@ -183,15 +219,21 @@ def _assignments(q: str, names: list[str]) -> dict[str, str]:
             roles.update(action="defend", defender=label)
         if re.search(player + r" (?:help(?:ing|s)? (?:inside|off|at|from)|fights? over)\b", q):
             roles.update(action="defend", helper=label)
-        if re.search(r"\b(?:helps? on|blitz|trap) " + player, q) or re.search(
-            player + r" (?:as (?:the )?ball handler|handles|has the ball)\b", q
+        if (
+            re.search(r"\b(?:helps? on|blitz|trap) " + player, q)
+            or re.search(player + r" (?:as (?:the )?ball handler|handles|has the ball)\b", q)
+            or re.search(r"\b(?:run (?:the|our) offense|play) through " + player, q)
         ):
             roles["handler"] = label
+        if re.search(player + r" (?:work |move )?off the ball\b", q) or re.search(
+            r"\bget " + player + r" off the ball\b", q
+        ):
+            roles["wing"] = label
         if re.search(player + r" (?:rolling|sets? (?:the |a )?screen)\b", q):
             roles["screener"] = label
     if roles.get("action") == "defend":
-        roles.pop("handler", None)
-        roles.pop("screener", None)
+        for role in ("handler", "screener", "wing"):
+            roles.pop(role, None)
     return roles
 
 
@@ -214,10 +256,18 @@ def locked_fields(question: str, prior: Play | None, names: list[str]) -> dict[s
         "help",
         "stay",
     )
-    if prior and prior.action == "defend" and help_choice and not explicit:
-        return {"action": "defend", "coverage": help_choice, **prior.roles}
-    if prior and prior.coverage == "zone" and "rebound" in q:
-        return {"action": "defend", "coverage": "zone"}
+    intent = court_intent(q)
+    if prior and prior.action == "defend" and not explicit and not _KNICKS_BALL.search(q):
+        if help_choice:
+            return {"action": "defend", "coverage": help_choice, **prior.roles}
+        if prior.coverage == "zone" and "rebound" in q:
+            return {"action": "defend", "coverage": "zone"}
+        if intent == "timing":
+            return {"action": "defend", "coverage": prior.coverage, **prior.roles}
+        if intent == "choice" or requests_counter(question):
+            return {"action": "defend"}
+    if intent == "timing" and opponent_attack(q):
+        return {"action": "defend"}
     fixed: dict[str, str] = {}
     if re.search(r"\b(?:reject|refuse|decline|turn down)\w* (?:the |a )?screen\b", q):
         fixed.update(action="screen", motion="reject")
@@ -228,13 +278,28 @@ def locked_fields(question: str, prior: Play | None, names: list[str]) -> dict[s
     elif (
         prior
         and prior.action in {"rebound", "balance"}
-        and re.search(r"\b(?:chase|miss|glass|crash|retreat|second chance|get back)\w*\b", q)
+        and (
+            intent == "assignment"
+            or re.search(r"\b(?:chase|miss|glass|crash|retreat|second chance|get back)\w*\b", q)
+        )
     ):
-        return {"action": "balance"}
+        fixed["action"] = "balance"
+        if intent == "assignment":
+            for name in names:
+                if re.search(
+                    rf"\bgive {re.escape(normalize_text(name))} "
+                    r"(?:a |the )?(?:different|same) (?:rule|job|role)\b",
+                    q,
+                ):
+                    fixed["wing"] = name
+                    break
+        return fixed
     pop_coverage = _condition(
         q, r"stays? attached|refuses? to leave|sticks? with|follows? out", "attach", "drop"
     ) or _condition(q, r"sags?|drops?|stays? in the paint", "drop", "attach")
     if prior and not requests_counter(question):
+        if intent == "beat" and prior.action == "drive" and prior.handler:
+            fixed.update(action="drive", handler=prior.handler)
         if prior.action in {"pop", "roll", "screen", "handoff"} and (
             pop_coverage
             or re.search(
@@ -292,7 +357,12 @@ def verified_play(
     if (play.action == "rebound") != (play.coverage == "both"):
         raise ValueError("Reserve both for classifying an offensive versus defensive rebound")
     q = normalize_text(question)
-    if prior and requests_counter(question):
+    if prior and requests_counter(question) and prior.action == "defend":
+        if play.action == "defend" and (
+            play.coverage == prior.coverage != "other" and play.roles == prior.roles
+        ):
+            raise ValueError("Change how the Knicks defend the action, not whose ball it is")
+    elif prior and requests_counter(question):
         same_outlet = (
             play.coverage in {"help", "tag"}
             and prior.coverage in {"help", "tag"}
@@ -309,7 +379,14 @@ def verified_play(
         ):
             raise ValueError("Change the action, not the label on the same pass")
     elif prior and not _SWITCH_PLAY.search(q):
-        if play.action == prior.action and play.action not in {"lineup", "defend", "other"}:
+        if (
+            play.action == prior.action
+            and play.action not in {"lineup", "defend", "other"}
+            and (
+                play.action != "balance"
+                or (play.coverage == prior.coverage and court_intent(q) != "assignment")
+            )
+        ):
             if any(
                 roles.get(k) != v and k not in fixed and v not in fixed.values()
                 for k, v in prior.roles.items()

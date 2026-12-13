@@ -2,18 +2,13 @@ from __future__ import annotations
 
 import json
 import re
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
 from app.conversation.basketball import team_context
 from app.conversation.event_window import event_window
-from app.conversation.fact_text import (
-    bounded,
-    clarification_question,
-    fact_statement,
-    grouped_claim,
-)
+from app.conversation.fact_projection import game_entities, project
+from app.conversation.fact_text import bounded, clarification_question, grouped_claim
 from app.conversation.insights import (
     analysis_result,
     answer_refs,
@@ -21,6 +16,7 @@ from app.conversation.insights import (
     followup_comparison,
     sample_detail,
 )
+from app.conversation.measure_sets import measure_answer
 from app.conversation.metric_context import metric_followup
 from app.conversation.publication import PublishedClaim
 from app.core.db import AsyncSessionLocal
@@ -28,9 +24,8 @@ from app.core.logging import get_logger
 from app.models.dataset_release import DatasetRelease
 from app.services.analyst_citations import collection, priority, requested_sources
 from app.services.analyst_dispatch import season_matches
-from app.services.analyst_player_stats import METRICS
 from app.services.analyst_tools import AnalystTools
-from app.services.evidence_contracts import Evidence, ToolCall, ToolResult, VerifiedClaim
+from app.services.evidence_contracts import Evidence, ToolCall, ToolResult
 from app.services.query_operations import RANKING_OPERATIONS, normalize_text
 from app.services.query_players import _player_aliases
 from app.services.team_aliases import TEAM_ALIASES
@@ -51,6 +46,8 @@ PERSISTED_STATE_KEYS = (
     "short_average",
     "delivered_fact_ids",
     "last_subjects",
+    "measure_set",
+    "measure_leader",
 )
 UNAVAILABLE = {"status": "unavailable", "message": "Exact season data is unavailable right now."}
 
@@ -184,6 +181,20 @@ class FactDesk:
             tools = AnalystTools(session, release, question, self.season, state)
             await tools.prepare()
             tools.request_id = self.request_id
+            players = {player.id: player for _, player in tools.rows}
+            for player in players.values():
+                for alias in _player_aliases(player):
+                    self._alias(alias, f"player:{player.id}")
+            if answer := await measure_answer(tools, self.state):
+                claim = answer.claim
+                ref = self._register(claim)
+                if not ref:
+                    return {"status": "limit", "message": "No room for the complete measure set."}
+                self._anchors[claim.authority] = self.state = answer.anchor
+                if self.lookups == 1:
+                    self.answer_refs = [ref]
+                    self.leader = answer.leader
+                return {"status": "found", "facts": [{"ref": ref, "text": claim.text}]}
             followup = await metric_followup(tools, self.state)
             if isinstance(followup, ToolResult):
                 return self._outcome(tools, followup)
@@ -196,10 +207,6 @@ class FactDesk:
                 if self.lookups == 1:
                     self.answer_refs = [ref]
                 return {"status": "found", "facts": [{"ref": ref, "text": detail.text}]}
-            players = {player.id: player for _, player in tools.rows}
-            for player in players.values():
-                for alias in _player_aliases(player):
-                    self._alias(alias, f"player:{player.id}")
             result = await followup_comparison(tools, self.state)
             if result is None:
                 result = await lookup_result(tools, request_id=self.request_id)
@@ -258,7 +265,7 @@ class FactDesk:
             [grouped]
             if grouped
             else [
-                self._project(tools, claim)
+                project(tools, claim)
                 for claim in result.claims
                 if claim.metric_id != "event_window"
             ]
@@ -331,57 +338,6 @@ class FactDesk:
             return_body["choices"] = [bounded(choice, 60) for choice in result.choices[:8]]
         return return_body
 
-    @staticmethod
-    def _game_entities(tools: AnalystTools, game_ids: frozenset[int]) -> frozenset[str]:
-        return frozenset(
-            f"team:{team}"
-            for game in tools.games
-            if game.id in game_ids
-            for team in (game.away_team_id, game.home_team_id)
-        )
-
-    def _project(self, tools: AnalystTools, claim: VerifiedClaim) -> PublishedClaim:
-        game_ids = frozenset(claim.game_ids or ())
-        metric, separator, aggregation = claim.metric_id.partition(":")
-        one_game_average = (
-            aggregation == "average"
-            and len(game_ids) == 1
-            and claim.sample_size == claim.denominator == 1
-            and tools.scope is not None
-            and {game.id for game in tools.considered_games(tools.scope)} == game_ids
-        )
-        value = None
-        if (
-            claim.subject_id is not None
-            and claim.subject_id.startswith("player:")
-            and len(game_ids) == 1
-            and separator
-            and (aggregation in {"game", "total"} or one_game_average)
-            and metric in METRICS
-            and not any(
-                value
-                for key, value in claim.filters.items()
-                if key not in {"opponent_id", "home_away", "game_result"}
-            )
-            and isinstance(claim.value, (int, float, str))
-            and not isinstance(claim.value, bool)
-        ):
-            try:
-                candidate = Decimal(str(claim.value))
-                if candidate.is_finite():
-                    value = candidate
-            except InvalidOperation:
-                pass
-        return PublishedClaim(
-            authority=claim.claim_id,
-            text=fact_statement(tools, claim),
-            subject=claim.subject_id,
-            value=value,
-            metric=metric if value is not None else None,
-            game_ids=game_ids,
-            game_entities=self._game_entities(tools, game_ids),
-        )
-
     def _evidence_claim(
         self, tools: AnalystTools, item: Evidence, *, event_atom: bool = False
     ) -> PublishedClaim:
@@ -396,7 +352,7 @@ class FactDesk:
             ),
             subject=f"player:{player_id}" if isinstance(player_id, int) else None,
             game_ids=game_ids,
-            game_entities=self._game_entities(tools, game_ids),
+            game_entities=game_entities(tools, game_ids),
         )
 
     def _narrative(self, tools: AnalystTools, text: str, game_id: int | None) -> str:

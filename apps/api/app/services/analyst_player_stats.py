@@ -394,7 +394,10 @@ def leaderboard(
         receipts = [tools.receipt(game_map[stat.game_id], stat, player) for stat, player in rows]
         evidence.extend(receipts)
         key = "average" if per_game else "total"
-        displayed = round(value, 1) if per_game else int(value)
+        if per_game:
+            displayed = round(value, 1)
+        else:
+            displayed = round(value, 2) if metric == "minutes" else int(value)
         if len(leaders) > 1:
             subject_phrase = f"{name} tied for the Knicks lead"
         else:

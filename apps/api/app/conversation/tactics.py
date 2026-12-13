@@ -11,14 +11,16 @@ from app.conversation.gate import Violation
 from app.conversation.play_state import (
     Play,
     Verdict,
+    court_intent,
     exposes_instructions,
     flat_object,
     locked_fields,
+    opponent_attack,
     requests_counter,
     verified_play,
 )
 from app.conversation.publication import Publication
-from app.conversation.scenario import lineup_choice, scenario
+from app.conversation.scenario import Scenario, lineup_choice, scenario
 from app.services.query_operations import normalize_text
 from pydantic import ValidationError
 
@@ -29,7 +31,7 @@ _COURT = re.compile(
     r"blitz\w*|pick (?:and |n )?(?:pop|roll)|draw\w* up|zone|man to man|coverage|"
     r"handoff\w*|roll\w*|game plan|defend|guard (?:the|their)|help defense|helps? on|post up|"
     r"inbound\w*|paint|crash\w*|need (?:a |one )?(?:bucket|stop)|close with|"
-    r"(?:offensive|defensive) rebounds?|transition defense|off ball|on ball|"
+    r"(?:offensive|defensive) rebounds?|transition defense|off (?:the )?ball|on ball|"
     r"spacing|weak ?side|strong ?side|rotat\w*|isolation|double team|scheme\w*)\b"
 )
 _ACTION = re.compile(
@@ -83,6 +85,7 @@ def tactical(question: str, previous: bool, factual: bool) -> bool:
         lineup_choice(q)
         or _COURT.search(q)
         or _ACTION.search(q)
+        or (opponent_attack(q) and court_intent(q) == "timing")
         or (
             previous
             and not factual
@@ -105,7 +108,9 @@ _PLAN = (
     "All opponent assignments are implicit. Omit unused "
     "fields. locked_fields are already filled; supply ONLY the remaining fields. "
     "On Knicks defense, defender guards the ball or protects the rim, helper rotates. "
-    "For a switch choose a guard and big from the roster as a hypothetical example. "
+    "For a switching definition use a guard and big as a hypothetical example. "
+    "For a scheme choice, don't invent individual assignments. A switch, drop or zone "
+    "describe different jobs; don't carry a role label across schemes. "
     "Retain defensive perspective on challenges until possession actually changes. "
     "For lineup or substitution choices use lineup, including a change from scoring "
     "to needing a stop. For ball handling cues use drive with focus cue. "
@@ -138,8 +143,12 @@ _REVIEW = (
     "Roster labels may be surnames or nicknames. Hypothetical examples are not past events. "
     "Check who handles the ball before and after a pass, who screens and rolls, which "
     "defender moved and which offensive player was left free. Respect any prohibitions "
-    "from the fan. Reject treating a teammate as an opponent or claiming invented results."
-    " Reject needless clarification of a named player and treating a proposed change "
+    "from the fan. For a choice, require a recommendation with the tradeoff that matters "
+    "to this situation, not a definition or a different play. For a lesson, require an "
+    "explanation of the requested concept. For timing of a coverage change, require an "
+    "observable reason to adjust rather than an arbitrary possession count. "
+    "Reject treating a teammate as an opponent or claiming invented results. "
+    "Reject needless clarification of a named player and treating a proposed change "
     "as something that already happened."
     " Extract any requested roles only from the DRAFT, not from the question. "
     "Use exact roster labels. For absent or unnamed players use null, never guess."
@@ -166,10 +175,10 @@ async def investigate(
     names: list[str],
     previous: Play | None,
 ) -> tuple[Play, str] | None:
+    q = normalize_text(question)
     fixed = locked_fields(question, previous, names)
+    intent = court_intent(q)
     context: dict[str, Any] = {"question": question, "roster": names}
-    if "screen" in question.lower() and re.search(r"\bwhat is (?:a|the)\b", question, re.I):
-        fixed.setdefault("focus", "teach")
     if history and history[-1].reply.status == "complete":
         context["previous_turn"] = (history[-1].message, history[-1].reply.text)
     # Blind extraction: the reviewer gets the conversation, never the answer key.
@@ -178,23 +187,42 @@ async def investigate(
     if previous:
         context["previous_play"] = previous.model_dump(exclude_none=True)
         if requests_counter(question):
-            context["task"] = (
-                "Counter the defense with a different action. Keep the named players, not the "
-                "old action. A drive followed by the same outlet pass is not an adjustment. "
-                "Change who creates the opening or introduce a new screen, cut or handoff."
-            )
+            if fixed.get("action") == "defend":
+                context["task"] = (
+                    "The opponent still has possession. Change how the Knicks guard the action. "
+                    "Explain what the change takes away and what it concedes."
+                )
+            elif previous.action != "sequence":
+                context["task"] = (
+                    "Counter the defense with a different action. Keep the named players, not the "
+                    "old action. A drive followed by the same outlet pass is not an adjustment. "
+                    "Change who creates the opening or introduce a new screen, cut or handoff."
+                )
     if fixed.get("action") == "rebound":
         context["definition"] = (
             "Compare the shooting and recovering teams, no named example needed."
         )
     prior_question = history[-1].message if previous and history else ""
     frame = scenario(question, fixed, previous, names, prior_question)
+    if not frame and fixed.keys() == {"handler", "wing"}:
+        frame = Scenario(fixed, (), question, previous.roles if previous else {}, ())
+    inherited_handler = None
     if frame:
         roles = {key: value for key, value in fixed.items() if value in names}
+        if (
+            previous
+            and previous.action == "sequence"
+            and previous.handler
+            and not roles
+            and "action" not in fixed
+            and re.search(r"\b(?:his|him|that|defender)\b", q)
+        ):
+            roles = previous.roles
+            inherited_handler = previous.handler
         play = Play.model_validate(
             {"action": "sequence", "coverage": fixed.get("coverage", "other"), **roles}
         )
-        context["scenario"] = frame.evidence()
+        context["scenario"] = {**frame.evidence(), "roles": roles, "constraints": fixed}
     else:
         for _ in range(2):
             raw = await ask(_request(_PLAN, context))
@@ -241,18 +269,36 @@ async def investigate(
         )
     review = _REVIEW
     fields = ["assignments", "consequence", "answers_question"]
+    if inherited_handler:
+        fields.append("handler")
+        writer += f"\nStart from {inherited_handler} handling the ball, before any pass or handoff."
+        review += " Extract handler, the Knick who has the ball to start the play."
+    if intent == "choice":
+        writer += "\nGive your choice and weigh what it gains against what it gives up."
+    elif intent == "assignment":
+        writer += "\nIf changing one player's job, account for who covers it for the team."
+    elif intent == "timing":
+        writer += (
+            "\nName the observable breakdown that would trigger an adjustment. "
+            "Distinguish the coverage failing from a missed assignment or a tough make. "
+            "Suggest what to change on the same end of the floor."
+        )
+    elif intent == "teach":
+        writer += "\nDefine the concept first, then give an example of what to watch for."
     if "task" in context:
-        writer += "\nDescribe the new action first. Explain how it changes the previous read."
+        writer += "\n" + context["task"]
         review += " Reject restating the previous action when the fan asks for an adjustment."
-        if play.screener:
+        if play.screener and play.action != "defend":
             fields.append("screener")
             writer += f"\nExplain the new screen set by {play.screener} and what it creates."
             review += " Extract screener, the player explicitly setting the new screen."
     if play.action == "defend":
         fields.extend(("primary", "helper"))
         review += (
-            " Extract primary (Knick guarding the opponent, including after a switch) and "
-            "helper (Knick who rotates or provides backup). A hypothetical matchup counts."
+            " Extract the primary defender and helper from the initial coverage. In drop, "
+            "primary protects the rim and helper navigates the screen. In other coverages, "
+            "primary starts on the main threat and helper rotates or provides backup. "
+            "A hypothetical matchup counts."
         )
         writer += (
             "\nSay who guards whom after any change and who rotates to help. "
@@ -287,6 +333,7 @@ async def investigate(
             if (
                 verdict.model_fields_set == set(fields)
                 and ("screener" not in fields or verdict.screener == play.screener)
+                and ("handler" not in fields or verdict.handler == inherited_handler)
                 and verdict.supports(play)
             ):
                 return play, draft
@@ -297,6 +344,8 @@ async def investigate(
                 )
             if not verdict.consequence:
                 writer += "\nCheck the direction of the advantage and how possession changes."
+            if inherited_handler and verdict.handler != inherited_handler:
+                writer += f"\nDo not switch who starts with the ball. That is {inherited_handler}."
         writer += (
             "\nRewrite with explicit names rather than pronouns. Follow these relationships: "
             + " ".join(play.constraints())

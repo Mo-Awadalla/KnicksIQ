@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Callable
 from contextlib import aclosing
 from dataclasses import dataclass, field
@@ -39,6 +40,27 @@ GENERATION_MARGIN_SECONDS = 3.0
 
 Emit = Callable[[str, dict[str, Any]], None]
 logger = get_logger("knicksiq.conversation")
+
+
+def _measure_request(question: str, state: dict[str, Any]) -> bool:
+    if re.search(r"\b(?:should|would|could|opinion|take on|what if)\b", question):
+        return False
+    return bool(
+        re.search(
+            r"\b(?:per game leader|games played|points per game|minutes per game|"
+            r"percentages?|records?|field goals?|free throws?|makes and attempts|"
+            r"(?:shoot|shot|shooting|percentage|better) from (?:three|deep|the line))\b",
+            question,
+        )
+        or (
+            state.get("measure_set")
+            and re.search(
+                r"\b(?:those|these|same|each|those numbers|both|totals?|"
+                r"those averages|per game|in the playoffs|full season)\b",
+                question,
+            )
+        )
+    )
 
 
 def lease_seconds(settings: Settings) -> float:
@@ -174,9 +196,13 @@ class Turn:
         message = self.attempt.message
         found = None
         discussion = None
+        normalized = normalize_text(message)
+        if limit := tracking_limit(normalized):
+            await self.desk.season_context(message)
+            await self._publish(limit)
+            return "complete", ""
         if limit := (
-            tracking_limit(normalize_text(message))
-            or persona.missing_context(message, self.attempt.history)
+            persona.missing_context(message, self.attempt.history)
             or tactics.historical_scheme(message)
             or rule_answer(message, self.attempt.history)
         ):
@@ -192,8 +218,13 @@ class Turn:
             if self.attempt.history and (self.attempt.history[-1].reply.status == "complete")
             else None
         )
-        factual = not kind and wants_facts(message, state)
-        tactical = kind != "interpret" and tactics.tactical(message, bool(previous), factual)
+        measure = _measure_request(normalized, state) and kind not in {"lesson", "interpret"}
+        factual = measure or (not kind and wants_facts(message, state))
+        tactical = (
+            not measure
+            and kind not in {"interpret", "opinion"}
+            and tactics.tactical(message, bool(previous), factual)
+        )
         if (
             quiz
             or explains_comparison(message, state, prior)
