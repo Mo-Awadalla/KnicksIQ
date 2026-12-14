@@ -9,9 +9,15 @@
     "bundle_path": "release-artifacts/2025-26/reliability-approved-20260928.json.gz",
     "bundle_sha256": "549af2edd0d195eff60bb318bdc58a8c8e217ea0359c0684d492d5292dcb595b",
     "approved_report_content_sha256": "c5c3c49a4233a306aed908c2740bc496a50e59315280d4d2e0f2a21f2aef98c0",
-    "staged": false,
-    "aliases_verified": false,
-    "source_sha256": "8c8780b2a6fb977fc9a701ec524b4b902b33bbd66dba3e9804e322d02f929dad"
+    "staged": true,
+    "aliases_verified": true,
+    "source_sha256": "8c8780b2a6fb977fc9a701ec524b4b902b33bbd66dba3e9804e322d02f929dad",
+    "aliases": {
+      "knicks_box_scores": "knicks_box_scores__2025_26_20260928_1__render_r2_20261214",
+      "knicks_games": "knicks_games__2025_26_20260928_1__render_r2_20261214",
+      "knicks_possessions": "knicks_possessions__2025_26_20260928_1__render_r2_20261214",
+      "knicks_reports": "knicks_reports__2025_26_20260928_1__render_r2_20261214"
+    }
   },
   "configuration": {
     "hosting": "existing Render services",
@@ -145,7 +151,7 @@
       "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
       "path": "docs/release-evidence/candidate-d3747df0/production-observation.json",
       "sha256": "ef8e8cc0a16930782e37f83f4a5fad179359943c5819b19563de5ef1ee501046",
-      "scope": "Verified both Render deployment IDs, the active release and schema on the Render database, and all four live Qdrant alias targets. Recheck before promotion."
+      "scope": "Pre-promotion July recovery targets. The original database release and all four text collections remain available. See the deployment evidence for the radar setting."
     }
   },
   "approvals": {
@@ -179,8 +185,8 @@
     }
   },
   "deployments": {
-    "api": null,
-    "web": null
+    "api": "dep-dcg2n8ks728c73c0fk9g",
+    "web": "dep-dcg2fmbncjis73ekvv90"
   },
   "rollback": {
     "api_deployment": "dep-dcg2e26k1f9s73ceiai0",
@@ -215,16 +221,20 @@
       "path": "docs/release-evidence/candidate-d3747df0/browser.json",
       "sha256": "4ec309c746b5fcef3fc37d1a524c288d219f763393d104b7699b426790549d5a"
     },
-    "note": "The merged application is live on July data. The September release remains blocked. The rollback snapshot points to the current services for a future data promotion.",
+    "note": "The September archive and three seasons of statistical profiles are live. The July snapshot is the recovery target for this rollout. Release certification remains blocked pending the signed evaluation and owner review.",
     "code_only_deployment": {
       "path": "docs/release-evidence/candidate-d3747df0/code-only-deployment.json",
       "sha256": "fe05c5a8f759f828c9324f5c343136e4d2dc016b170c7d0afd877d18add65b4f"
+    },
+    "archive_and_radar": {
+      "path": "docs/release-evidence/candidate-d3747df0/archive-radar-live.json",
+      "sha256": "7b380b0ea6d9365b7a80ac9ac55b5b7b6f6d29900724667bfc2779593e5d83fd"
     }
   },
   "remaining_external_checks": [
-    "The September bundle is not staged on the Render database. Check read-only runtime grants, hosted edge behavior and the September cloud index bindings before any data promotion.",
+    "Verify read-only runtime grants and hosted edge behavior. Capture new rollback targets before any later promotion.",
     "Obtain owner label, rubric and semantic target review. Freeze the reviewed evaluation inputs. Verify the provider-side limit and obtain the candidate-specific evaluation budget approval before running the enabled scorer.",
     "Attach the passing scorer report and content digest. Recheck conversation quality on fresh prompts across all audiences. Local outage recovery and retrieval checks cannot substitute for these results.",
-    "Confirm hosting credentials, staged bundle and index identity. Refresh rollback targets and obtain final launch approval before deployment."
+    "Obtain the required content-bound evaluation and launch approvals. The manual rollout does not substitute for these records."
   ]
 }
