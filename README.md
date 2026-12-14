@@ -1,6 +1,9 @@
 # KnicksIQ
 
-KnicksIQ is an anonymous, unofficial place to talk about the Knicks' 2025-26 season.
+KnicksIQ is an anonymous, unofficial place to talk about the Knicks.
+Chat defaults to the latest published season, not a live scoreboard.
+Ask for a previous season by name or compare two seasons. Ask “What season are you using?”
+to check the last completed game in each published season.
 One chat supports takes, disagreements, relevant basketball history, hypotheticals and quizzes.
 Replies stream from the model. Read-only tools check exact season facts quietly;
 game records, reports, receipts and source panels are not public browsing surfaces.

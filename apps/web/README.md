@@ -1,6 +1,6 @@
 # KnicksIQ web
 
-One fixed-light conversation about the Knicks’ 2025–26 season. The public product lives at `/`. Privacy, terms, and explicit feedback remain standalone utilities. Retired application URLs redirect to chat. There is no archive readiness request, public evidence view, or theme provider.
+One fixed-light Knicks conversation, with the latest published completed games by default and past seasons on request. The public product lives at `/`. Privacy, terms, and explicit feedback remain standalone utilities. Retired application URLs redirect to chat. There is no archive readiness request, public evidence view, or theme provider.
 
 ## Local development
 

@@ -19,6 +19,13 @@ from app.conversation.insights import (
 from app.conversation.measure_sets import measure_answer
 from app.conversation.metric_context import metric_followup
 from app.conversation.publication import PublishedClaim
+from app.conversation.season_compare import compare_seasons
+from app.conversation.season_request import (
+    coverage_answer,
+    published,
+    resolve_seasons,
+    season_context_prefix,
+)
 from app.core.db import AsyncSessionLocal
 from app.core.logging import get_logger
 from app.models.dataset_release import DatasetRelease
@@ -29,7 +36,6 @@ from app.services.evidence_contracts import Evidence, ToolCall, ToolResult
 from app.services.query_operations import RANKING_OPERATIONS, normalize_text
 from app.services.query_players import _player_aliases
 from app.services.team_aliases import TEAM_ALIASES
-from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -49,6 +55,7 @@ PERSISTED_STATE_KEYS = (
     "measure_set",
     "game_selection",
     "measure_leader",
+    "season_comparison",
 )
 UNAVAILABLE = {"status": "unavailable", "message": "Exact season data is unavailable right now."}
 
@@ -90,7 +97,7 @@ class FactDesk:
         self._references: dict[tuple[str, str], str] = {}
         self.lookups = 0
         self._session: AsyncSession | None = None
-        self._release: DatasetRelease | None = None
+        self._releases: tuple[DatasetRelease, ...] | None = None
 
     def persisted_state(self, shown: set[str] | None = None) -> dict[str, Any]:
         if shown is None:
@@ -105,31 +112,29 @@ class FactDesk:
             session, self._session = self._session, None
             await session.close()
 
-    async def _open(self) -> tuple[AsyncSession, DatasetRelease | None]:
+    async def _open(self) -> tuple[AsyncSession, tuple[DatasetRelease, ...]]:
         if self._session is None:
             self._session = AsyncSessionLocal()
-        if self._release is None:
-            self._release = (
-                await self._session.execute(
-                    select(DatasetRelease).where(
-                        DatasetRelease.status == "active",
-                        DatasetRelease.validation_passed.is_(True),
-                    )
-                )
-            ).scalar_one_or_none()
-        return self._session, self._release
+        if self._releases is None:
+            self._releases = await published(self._session)
+        return self._session, self._releases
 
     async def season_context(self, message: str) -> tuple[str, list[str]]:
         try:
-            db, release = await self._open()
-            if release and release.season == self.season:
+            db, releases = await self._open()
+            plan = resolve_seasons(releases, message, self.state)
+            if plan.releases:
+                release = plan.releases[0]
+                self.season = release.season
                 text, self._topic, names = await team_context(db, release, message)
-                return text, names
+                prefix = await season_context_prefix(db, release, releases[0].season)
+                return prefix + text, names
+            return plan.message, []
         except SQLAlchemyError as exc:
             logger.warning("conversation.roster_unavailable", error_type=type(exc).__name__)
         finally:
             await self.close()
-            self._release = None
+            self._releases = None
         return "", []
 
     def _alias(self, alias: str, identity: str) -> None:
@@ -166,48 +171,66 @@ class FactDesk:
         self._references[key] = ref
         return ref
 
+    def _direct(
+        self, claim: PublishedClaim, anchor: dict[str, Any], leader: str | None = None
+    ) -> dict[str, Any]:
+        ref = self._register(claim)
+        if not ref:
+            return {"status": "limit", "message": "No room for the complete measure set."}
+        self._anchors[claim.authority] = self.state = anchor
+        if self.lookups == 1:
+            self.answer_refs = [ref]
+            self.leader = leader
+        return {"status": "found", "facts": [{"ref": ref, "text": claim.text}]}
+
     async def lookup(self, question: str) -> dict[str, Any]:
         question = " ".join(question.split())[:MAX_QUESTION_CHARS]
         if not question:
             return {"status": "error", "error": "invalid arguments: a question is required"}
         self.lookups += 1
         try:
-            session, release = await self._open()
-            if release is None:
+            session, releases = await self._open()
+            if not releases:
                 return UNAVAILABLE
-            state = dict(self.state)
-            if state.get("release") != release.version:
-                state.pop("sample", None)
-                state.pop("comparison", None)
-            tools = AnalystTools(session, release, question, self.season, state)
+            plan = resolve_seasons(releases, question, self.state)
+            if not plan.releases:
+                self.clarification = plan.message
+                return {"status": "ambiguous", "message": plan.message}
+            if len(plan.releases) == 2:
+                result = await compare_seasons(
+                    session, plan.releases, question, self.state, self.request_id
+                )
+                if result is not None:
+                    return self._direct(*result)
+                self.clarification = (
+                    "Which player or team stat should I compare across those seasons?"
+                )
+                return {"status": "ambiguous", "message": self.clarification}
+            release = plan.releases[0]
+            self.season = release.season
+            question = plan.question
+            self.state = dict(plan.state)
+            if self.state.get("release") != release.version:
+                self.state = {
+                    "scope": {"player_ids": self.state.get("scope", {}).get("player_ids", [])}
+                }
+            tools = AnalystTools(session, release, question, self.season, dict(self.state))
             await tools.prepare()
             tools.request_id = self.request_id
+            if coverage := await coverage_answer(tools, releases, self.state):
+                return self._direct(*coverage)
             players = {player.id: player for _, player in tools.rows}
             for player in players.values():
                 for alias in _player_aliases(player):
                     self._alias(alias, f"player:{player.id}")
             if answer := await measure_answer(tools, self.state):
-                claim = answer.claim
-                ref = self._register(claim)
-                if not ref:
-                    return {"status": "limit", "message": "No room for the complete measure set."}
-                self._anchors[claim.authority] = self.state = answer.anchor
-                if self.lookups == 1:
-                    self.answer_refs = [ref]
-                    self.leader = answer.leader
-                return {"status": "found", "facts": [{"ref": ref, "text": claim.text}]}
+                return self._direct(answer.claim, answer.anchor, answer.leader)
             followup = await metric_followup(tools, self.state)
             if isinstance(followup, ToolResult):
                 return self._outcome(tools, followup)
             detail, anchor = followup or (sample_detail(tools, self.state), self.state)
             if detail:
-                ref = self._register(detail)
-                if not ref:
-                    return {"status": "limit", "message": "No room for the complete sample."}
-                self._anchors[detail.authority] = self.state = anchor
-                if self.lookups == 1:
-                    self.answer_refs = [ref]
-                return {"status": "found", "facts": [{"ref": ref, "text": detail.text}]}
+                return self._direct(detail, anchor)
             result = await followup_comparison(tools, self.state)
             if result is None:
                 result = await lookup_result(tools, request_id=self.request_id)
@@ -231,7 +254,7 @@ class FactDesk:
         except Exception as exc:
             logger.warning("conversation.lookup_failed", error_type=type(exc).__name__)
             await self.close()
-            self._release = None
+            self._releases = None
             return UNAVAILABLE
 
     @staticmethod

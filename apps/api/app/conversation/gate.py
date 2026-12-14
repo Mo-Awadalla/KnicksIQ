@@ -13,7 +13,7 @@ REFERENCE = re.compile(r"\[\[(f\d{1,3})\]\](?=([.!?])?)")
 _END = re.compile(r"[.!?\u2026]+[\"'\u201d\u2019)\]]*(?=\s|$)|\n")
 _LIST_MARKER_ONLY = re.compile(r"\s*\d{1,2}[.)]")
 _LIST_MARKER = re.compile(r"^[ \t]*(?:\d{1,2}[.)]|[-*\u2022])[ \t]+", re.MULTILINE)
-_SEASON = re.compile(r"\b2025[-\u2013/](?:20)?26\b")
+_SEASON = re.compile(r"\b(?:2025[-\u2013/](?:20)?26|2026[-\u2013/](?:20)?27)\b")
 _ERA = re.compile(r"(?<!\w)(?:['’‘]\d0s|(?:19|20)\d0s)\b", re.IGNORECASE)
 _ELISION = re.compile(
     r"['’‘](?:(?:em|cause|cuz|til|bout|round|tis|twas|melo|\d0s)\b(?!['’])|n['’](?=\s))",

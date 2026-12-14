@@ -93,7 +93,17 @@ def build(args: argparse.Namespace, season: str, version: int) -> dict[str, Any]
     )
     if args.publish:
         report = asyncio.run(
-            publish(season, rows, matchups, events, models, profiles, metadata, remote=args.remote)
+            publish(
+                season,
+                rows,
+                matchups,
+                events,
+                models,
+                profiles,
+                metadata,
+                remote=args.remote,
+                chat_source=args.source if args.publish_chat else None,
+            )
         )
     (directory / "report.json").write_text(encode(report) + "\n")
     return report
@@ -112,7 +122,16 @@ def main() -> None:
     parser.add_argument("--nightly", action="store_true")
     parser.add_argument("--publish", action="store_true")
     parser.add_argument("--remote", action="store_true")
+    parser.add_argument(
+        "--publish-chat",
+        action="store_true",
+        help="Publish completed Knicks games and plays alongside the radar.",
+    )
     args = parser.parse_args()
+    if args.publish_chat and not (args.publish and (args.nightly or len(args.season or []) == 1)):
+        parser.error("--publish-chat requires --publish and exactly one season")
+    if args.publish_chat and args.remote and not args.nightly:
+        parser.error("Remote chat publication requires --nightly")
     if args.remote and not (args.publish and args.fetch):
         parser.error("Remote refresh requires --fetch --publish")
     if bool(args.bundle) != bool(args.sha256):

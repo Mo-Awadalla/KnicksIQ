@@ -1,4 +1,4 @@
-name: Refresh offline NBA statistical profiles
+name: Refresh Knicks chat and NBA statistical profiles
 on:
   schedule:
     - cron: '45 12 * * *'
@@ -10,16 +10,19 @@ concurrency:
   cancel-in-progress: false
 jobs:
   refresh:
-    if: vars.RADAR_NIGHTLY_ENABLED == 'true'
-    environment: radar-staging
+    if: github.ref == 'refs/heads/main' && vars.RADAR_NIGHTLY_ENABLED == 'true'
+    environment: radar-production
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
       OPENBLAS_NUM_THREADS: '1'
+      PGSSLROOTCERT: /etc/ssl/certs/ca-certificates.crt
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check PostgreSQL trust roots
+        run: test -s "$PGSSLROOTCERT"
       - uses: astral-sh/setup-uv@v6
         with:
           version: '0.8.6'
@@ -32,13 +35,13 @@ jobs:
           path: release-artifacts/radar-source/espn-*.json
           key: radar-games-${{ github.run_id }}
           restore-keys: radar-games-
-      - name: Refresh staging stats and verify the inactive Qdrant index
+      - name: Verify profiles and publish completed games atomically
         env:
           RADAR_DATABASE_URL: ${{ secrets.RADAR_DATABASE_URL }}
           RADAR_QDRANT_URL: ${{ secrets.RADAR_QDRANT_URL }}
           RADAR_QDRANT_API_KEY: ${{ secrets.RADAR_QDRANT_API_KEY }}
         run: >-
-          .venv/bin/python -m tools.radar.refresh --nightly --fetch --publish --remote
+          .venv/bin/python -m tools.radar.refresh --nightly --fetch --publish --publish-chat --remote
           --source release-artifacts/radar-source --out release-artifacts/radar-build
       - uses: actions/upload-artifact@v4
         if: always()

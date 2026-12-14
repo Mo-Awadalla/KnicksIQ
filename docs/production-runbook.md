@@ -119,7 +119,19 @@ database grants, hosted health and directory membership remain separate producti
 
 Leave `ANALYST_RADAR_ENABLED` off until the profiles match the active release. The offline worker uses the `radar` extra. The API reads the profiles and verifies its numbers against the archived box scores. If the profiles are unavailable, discovery can still use the existing catalog.
 
-The scheduled workflow requires `RADAR_NIGHTLY_ENABLED=true` and the `radar-staging` environment. It selects the current season. A nightly refresh does not backfill the 2025-26 archive or switch the public chat to another season. Keep the staging database and Qdrant credentials separate from the read-only API role.
+The `stat-radar.yml` workflow runs daily at 12:45 UTC when `RADAR_NIGHTLY_ENABLED=true`.
+Restrict the `radar-production` environment to the `main` branch. Supply
+`RADAR_DATABASE_URL` for the separate database publisher, `RADAR_QDRANT_URL` and
+`RADAR_QDRANT_API_KEY` there. Keep these out of the web build and the chat API.
+The worker needs the existing archive tables and radar schema.
+
+The job verifies the inactive profile index before committing the new active season,
+box scores, eligible plays and model pointers together. It retains the previous season.
+An unavailable or inconsistent play feed leaves the game with a box score only.
+The job does not generate scouting reports or change the previous season's search aliases.
+Check `coverage.json`, `report.json`, `/health/ready` and a current vs previous comparison.
+Disable the variable to pause publication. To recover a previous release, restore its
+matching SQL and profile snapshot together before restarting the schedule.
 
 For a local check, set `DB_URL`, `QDRANT_URL` and `REDIS_URL` to disposable loopback services. Restore the approved archive and its profiles first. Run `uv run --frozen --package knicksiq-worker --extra radar python -m tools.radar.verify`. Verify the direct opponent sample before interpreting the separate group of similar defenses.
 

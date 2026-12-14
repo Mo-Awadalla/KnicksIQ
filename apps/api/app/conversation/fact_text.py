@@ -279,7 +279,7 @@ def _team_stat(scope: ResolvedQuery, claim: VerifiedClaim, phase: str | None) ->
                 unit = "win" if unit == "wins" else "loss"
             summary = f"had {value:g} {unit}"
         case "games":
-            summary = f"played {value:g} games"
+            summary = f"played {value:g} {'game' if value == 1 else 'games'}"
         case _:
             return None
     qualifiers = _qualifiers(scope)
@@ -308,7 +308,7 @@ def fact_statement(tools: AnalystTools, claim: VerifiedClaim) -> str:
     if series and claim.season_type == "playoffs":
         phase = round_label(series)
     scope = tools.scope
-    if scope and claim.subject_id == "team:NYK" and not game:
+    if scope and claim.subject_id == "team:NYK" and (not game or claim.metric_id == "games"):
         if text := _team_stat(scope, claim, phase):
             return text
         if (
@@ -380,8 +380,18 @@ def fact_statement(tools: AnalystTools, claim: VerifiedClaim) -> str:
             return f"In the {phase}, {name} {line} in {len(games)} games."
         return f"{group.label}: {name} {line} ({len(games)} appearances, {phase})."
     if (
-        not game
-        and games
+        games
+        and (
+            not game
+            or (
+                scope
+                and not scope.date_start
+                and not scope.date_end
+                and not scope.relative_game_count
+                and not scope.opponent_id
+                and re.search(r"\bseason\b", tools.question, re.I)
+            )
+        )
         and claim.subject_id
         and claim.subject_id.startswith("player:")
         and aggregation in {"average", "total"}
@@ -415,7 +425,8 @@ def fact_statement(tools: AnalystTools, claim: VerifiedClaim) -> str:
         ):
             filters.append(f"from {games[0].game_date} to {games[-1].game_date}")
         context = " ".join([f"in {phase} ({claim.season})", *filters])
-        return f"{name} had {value} {label}{rate} across {len(games)} appearances {context}."
+        unit = "appearance" if game else "appearances"
+        return f"{name} had {value} {label}{rate} across {len(games)} {unit} {context}."
     game_bound = (
         game is not None
         and str(game.game_date) in statement

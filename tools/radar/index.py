@@ -72,7 +72,8 @@ def stage_index(
             hnsw_config=models.HnswConfigDiff(m=0),
             on_disk_payload=True,
         )
-    vectors = client.get_collection(collection).config.params.vectors
+    info = client.get_collection(collection)
+    vectors = info.config.params.vectors
     if (
         not isinstance(vectors, dict)
         or set(vectors) != set(_DISTANCES)
@@ -82,6 +83,16 @@ def stage_index(
         )
     ):
         raise ValueError("Incompatible profile collection")
+    # Qdrant Cloud rejects a filtered read on a field without a payload index.
+    fields = info.payload_schema
+    for field in ("generation", "season", "side", "team_id", "entity_id", "window", "entity_type"):
+        if field not in fields:
+            client.create_payload_index(
+                collection,
+                field_name=field,
+                field_schema=models.PayloadSchemaType.KEYWORD,
+                wait=True,
+            )
     for start in range(0, len(points), _BATCH):
         client.upsert(collection, points[start : start + _BATCH], wait=True)
     if not complete_index(client, collection, generation, len(points)):

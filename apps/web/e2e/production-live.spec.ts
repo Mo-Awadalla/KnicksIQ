@@ -42,7 +42,7 @@ test('provider-off chat stays honest through retry, refresh, keyboard, and New c
   ).toBeDisabled()
   await expect(
     page.getByRole('button', {
-      name: 'Were we really contenders?',
+      name: 'Are we contenders this season?',
       exact: true,
     })
   ).toBeVisible()
