@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import os
 from collections import Counter
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -145,8 +146,11 @@ def main() -> None:
         response = httpx.get(DATASET, timeout=30, follow_redirects=True)
         response.raise_for_status()
         args.version = int(response.json()["currentVersionNumber"])
+        token = os.environ.get("RADAR_GITHUB_TOKEN")
         source = httpx.get(
-            "https://api.github.com/repos/shufinskiy/nba_data/commits/main", timeout=30
+            "https://api.github.com/repos/shufinskiy/nba_data/commits/main",
+            headers={"Authorization": f"Bearer {token}"} if token else {},
+            timeout=30,
         )
         source.raise_for_status()
         args.revision = source.json()["sha"]

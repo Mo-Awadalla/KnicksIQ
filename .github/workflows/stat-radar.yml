@@ -37,6 +37,7 @@ jobs:
           restore-keys: radar-games-
       - name: Verify profiles and publish completed games atomically
         env:
+          RADAR_GITHUB_TOKEN: ${{ github.token }}
           RADAR_DATABASE_URL: ${{ secrets.RADAR_DATABASE_URL }}
           RADAR_QDRANT_URL: ${{ secrets.RADAR_QDRANT_URL }}
           RADAR_QDRANT_API_KEY: ${{ secrets.RADAR_QDRANT_API_KEY }}
