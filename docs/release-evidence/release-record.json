@@ -144,7 +144,7 @@
       "status": "passed",
       "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
       "path": "docs/release-evidence/candidate-d3747df0/production-observation.json",
-      "sha256": "81311b66b45787835b200eac3bee8258c936a8e605143b77e26f2bad230264f9",
+      "sha256": "ef8e8cc0a16930782e37f83f4a5fad179359943c5819b19563de5ef1ee501046",
       "scope": "Verified both Render deployment IDs, the active release and schema on the Render database, and all four live Qdrant alias targets. Recheck before promotion."
     }
   },
@@ -183,8 +183,8 @@
     "web": null
   },
   "rollback": {
-    "api_deployment": "dep-dc7jcb2jnfac73fl4q2g",
-    "web_deployment": "dep-dc7eins0916s73feq6r0",
+    "api_deployment": "dep-dcg2e26k1f9s73ceiai0",
+    "web_deployment": "dep-dcg2fmbncjis73ekvv90",
     "data_version": "2025-26.20260714.1",
     "qdrant_aliases": {
       "knicks_box_scores": "knicks_box_scores__2025_26_20260714_1",
@@ -205,7 +205,7 @@
     },
     "production": {
       "path": "docs/release-evidence/candidate-d3747df0/production-observation.json",
-      "sha256": "81311b66b45787835b200eac3bee8258c936a8e605143b77e26f2bad230264f9"
+      "sha256": "ef8e8cc0a16930782e37f83f4a5fad179359943c5819b19563de5ef1ee501046"
     },
     "evaluation": {
       "path": "docs/release-evidence/candidate-d3747df0/evaluation-status.json",
@@ -215,7 +215,11 @@
       "path": "docs/release-evidence/candidate-d3747df0/browser.json",
       "sha256": "4ec309c746b5fcef3fc37d1a524c288d219f763393d104b7699b426790549d5a"
     },
-    "note": "Code and evidence are separate commits. Retain the tested PR head, not the later evidence commit. No hosted changes made."
+    "note": "The merged application is live on July data. The September release remains blocked. The rollback snapshot points to the current services for a future data promotion.",
+    "code_only_deployment": {
+      "path": "docs/release-evidence/candidate-d3747df0/code-only-deployment.json",
+      "sha256": "fe05c5a8f759f828c9324f5c343136e4d2dc016b170c7d0afd877d18add65b4f"
+    }
   },
   "remaining_external_checks": [
     "The September bundle is not staged on the Render database. Check read-only runtime grants, hosted edge behavior and the September cloud index bindings before any data promotion.",
