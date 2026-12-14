@@ -1,0 +1,163 @@
+{
+  "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+  "data_version": "2025-26.20260928.1",
+  "scope": "Isolated Qdrant, local embeddings. One sampled value per applicable filter, compared with a full payload scan. A nonexistent release was used for exclusion. No cloud aliases checked.",
+  "collections": {
+    "knicks_possessions__2025_26_20260928_1": {
+      "count": 15864,
+      "filters": [
+        {
+          "key": "game_id",
+          "value": 98,
+          "expected": 157,
+          "observed": 157
+        },
+        {
+          "key": "data_version",
+          "value": "2025-26.20260928.1",
+          "expected": 15864,
+          "observed": 15864
+        },
+        {
+          "key": "date",
+          "value": "2026-06-05",
+          "expected": 157,
+          "observed": 157
+        },
+        {
+          "key": "player_ids",
+          "value": 48,
+          "expected": 31,
+          "observed": 31
+        },
+        {
+          "key": "team_ids",
+          "value": "DET",
+          "expected": 325,
+          "observed": 325
+        },
+        {
+          "key": "start_period",
+          "value": 1,
+          "expected": 3837,
+          "observed": 3837
+        }
+      ],
+      "wrong_version": 0
+    },
+    "knicks_games__2025_26_20260928_1": {
+      "count": 101,
+      "filters": [
+        {
+          "key": "game_id",
+          "value": 99,
+          "expected": 1,
+          "observed": 1
+        },
+        {
+          "key": "data_version",
+          "value": "2025-26.20260928.1",
+          "expected": 101,
+          "observed": 101
+        },
+        {
+          "key": "date",
+          "value": "2026-06-08",
+          "expected": 1,
+          "observed": 1
+        },
+        {
+          "key": "team_ids",
+          "value": "WAS",
+          "expected": 3,
+          "observed": 3
+        }
+      ],
+      "wrong_version": 0
+    },
+    "knicks_box_scores__2025_26_20260928_1": {
+      "count": 2950,
+      "filters": [
+        {
+          "key": "game_id",
+          "value": 10,
+          "expected": 29,
+          "observed": 29
+        },
+        {
+          "key": "data_version",
+          "value": "2025-26.20260928.1",
+          "expected": 2950,
+          "observed": 2950
+        },
+        {
+          "key": "date",
+          "value": "2025-11-11",
+          "expected": 29,
+          "observed": 29
+        },
+        {
+          "key": "player_ids",
+          "value": 411,
+          "expected": 2,
+          "observed": 2
+        },
+        {
+          "key": "team_ids",
+          "value": "WAS",
+          "expected": 43,
+          "observed": 43
+        }
+      ],
+      "wrong_version": 0
+    },
+    "knicks_reports__2025_26_20260928_1": {
+      "count": 101,
+      "filters": [
+        {
+          "key": "game_id",
+          "value": 61,
+          "expected": 1,
+          "observed": 1
+        },
+        {
+          "key": "data_version",
+          "value": "2025-26.20260928.1",
+          "expected": 101,
+          "observed": 101
+        },
+        {
+          "key": "date",
+          "value": "2026-03-01",
+          "expected": 1,
+          "observed": 1
+        },
+        {
+          "key": "team_ids",
+          "value": "DET",
+          "expected": 3,
+          "observed": 3
+        }
+      ],
+      "wrong_version": 0
+    }
+  },
+  "corpus": {
+    "expected_documents": 19016,
+    "observed_documents": 19016,
+    "missing": 0,
+    "mismatches": [],
+    "counts": {
+      "knicks_possessions__2025_26_20260928_1": 15864,
+      "knicks_games__2025_26_20260928_1": 101,
+      "knicks_box_scores__2025_26_20260928_1": 2950,
+      "knicks_reports__2025_26_20260928_1": 101
+    },
+    "embedding_profile": {
+      "model": "sentence-transformers/all-MiniLM-L6-v2",
+      "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+      "dimension": 384,
+      "max_sequence_length": 128
+    }
+  }
+}

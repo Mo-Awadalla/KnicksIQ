@@ -1,0 +1,116 @@
+{
+  "observed_at": "2026-12-14T16:08:21.178352+00:00",
+  "base_url": "http://127.0.0.1:19432",
+  "scope": "Local production-profile HTTP and canonical SQL row verification. Optional providers disabled. Not a retrieval evaluation, provider evaluation, or deployment approval.",
+  "base_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+  "worktree_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "verifier_sha256": "3e2b6d80e4d5bf95c1a64e4ef9809ecaae1afc166e4251bd369eeb2514ae3c2f",
+  "bundle_sha256": "549af2edd0d195eff60bb318bdc58a8c8e217ea0359c0684d492d5292dcb595b",
+  "checks": [
+    {
+      "name": "bundle_identity",
+      "passed": true,
+      "evidence": "549af2edd0d195eff60bb318bdc58a8c8e217ea0359c0684d492d5292dcb595b"
+    },
+    {
+      "name": "ready",
+      "passed": true,
+      "evidence": {
+        "status": "ready",
+        "data_version": "2025-26.20260928.1",
+        "required_failures": [],
+        "optional_dependencies": {
+          "qdrant": "disabled",
+          "redis": "configured",
+          "openrouter": "disabled"
+        }
+      }
+    },
+    {
+      "name": "providers_disabled",
+      "passed": true,
+      "evidence": {
+        "qdrant": "disabled",
+        "redis": "configured",
+        "openrouter": "disabled"
+      }
+    },
+    {
+      "name": "database_rows",
+      "passed": true,
+      "evidence": {
+        "release_id": 1,
+        "version": "2025-26.20260928.1",
+        "bundle_sha256": "549af2edd0d195eff60bb318bdc58a8c8e217ea0359c0684d492d5292dcb595b",
+        "collections": {
+          "games": 101,
+          "player_game_stats": 2748,
+          "team_game_stats": 202,
+          "period_scores": 816,
+          "game_events": 46500
+        },
+        "rows_verified": 50367,
+        "players_verified": 599,
+        "problems": [],
+        "transaction": "repeatable read, read only"
+      }
+    },
+    {
+      "name": "api_database_binding",
+      "passed": true,
+      "evidence": {
+        "api_pid": 2067,
+        "release_id": 1
+      }
+    },
+    {
+      "name": "ready_after_rows",
+      "passed": true,
+      "evidence": {
+        "status": "ready",
+        "data_version": "2025-26.20260928.1",
+        "required_failures": [],
+        "optional_dependencies": {
+          "qdrant": "disabled",
+          "redis": "configured",
+          "openrouter": "disabled"
+        }
+      }
+    },
+    {
+      "name": "live",
+      "passed": true,
+      "evidence": 200
+    },
+    {
+      "name": "private_route:/docs",
+      "passed": true,
+      "evidence": 404
+    },
+    {
+      "name": "private_route:/openapi.json",
+      "passed": true,
+      "evidence": 404
+    },
+    {
+      "name": "private_route:/jobs",
+      "passed": true,
+      "evidence": 404
+    },
+    {
+      "name": "private_route:/health/rag",
+      "passed": true,
+      "evidence": 404
+    },
+    {
+      "name": "security_headers",
+      "passed": true,
+      "evidence": {
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "DENY",
+        "strict-transport-security": "max-age=31536000; includeSubDomains"
+      }
+    }
+  ],
+  "passed": true
+}

@@ -1,99 +1,151 @@
 {
   "schema_version": 1,
-  "id": "2025-26-verified-parity",
-  "tested_commit": "e003db2d7f179c8d490d90155f260ec0eeb31620",
+  "id": "2025-26-fan-chat-d3747df0",
+  "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+  "candidate_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
   "status": "blocked",
+  "candidate": {
+    "data_version": "2025-26.20260928.1",
+    "bundle_path": "release-artifacts/2025-26/reliability-approved-20260928.json.gz",
+    "bundle_sha256": "549af2edd0d195eff60bb318bdc58a8c8e217ea0359c0684d492d5292dcb595b",
+    "approved_report_content_sha256": "c5c3c49a4233a306aed908c2740bc496a50e59315280d4d2e0f2a21f2aef98c0",
+    "staged": null,
+    "aliases_verified": false,
+    "source_sha256": "8c8780b2a6fb977fc9a701ec524b4b902b33bbd66dba3e9804e322d02f929dad"
+  },
   "configuration": {
-    "answer_mode": "shadow",
-    "shadow_sample_rate": 0.1,
     "hosting": "existing Render services",
-    "automatic_deployments": false
+    "automatic_deployments": false,
+    "blueprint_provider": "openrouter",
+    "blueprint_model": "deepseek/deepseek-v4.1-flash",
+    "monthly_cutoff_usd": 2
   },
   "hashes": {
     "data": "b2ad21c69175600c3192ef6133f8c11fd63890609a8204f92508a5fb04d05170",
-    "bundle": "549af2edd0d195eff60bb318bdc58a8c8e217ea0359c0684d492d5292dcb595b",
-    "evaluation": "7c3c549e6a540f4ce03a3fa4ba38821ddc6f7641c9d081270cff8607ec9b007e"
+    "bundle": "549af2edd0d195eff60bb318bdc58a8c8e217ea0359c0684d492d5292dcb595b"
   },
   "checks": {
-    "backend": {
+    "active_archive_identity": {
       "status": "passed",
-      "tested_commit": "e003db2d7f179c8d490d90155f260ec0eeb31620",
-      "path": "docs/release-evidence/preparation-20260928/merge-ci.json",
-      "sha256": "cf19d455afa417aca11ca1ab69d6371afbbb95addd50b06de7422445315f9ccc",
-      "scope": "Merge CI: 389 passed, 11 skipped; separately 6 PostgreSQL loader tests passed. Prior identical-tree local run: 400 passed, including Redis integration."
+      "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+      "path": "docs/release-evidence/candidate-d3747df0/api-smoke.json",
+      "sha256": "29dcc9cbb9b7c4422f5718bdefad8405a893edc724635489caca73ffac51137a",
+      "scope": "Local production-profile API and SQL row identity for the candidate bundle. Not a claim about the live Render dataset."
     },
-    "frontend": {
+    "production_router_contracts": {
       "status": "passed",
-      "tested_commit": "e003db2d7f179c8d490d90155f260ec0eeb31620",
-      "path": "docs/release-evidence/preparation-20260928/merge-ci.json",
-      "sha256": "cf19d455afa417aca11ca1ab69d6371afbbb95addd50b06de7422445315f9ccc",
-      "scope": "Merge CI build, lint, format, 47 browser unit tests, 38 E2E passed. Prior same-tree production-API URL fixture suite: 25 passed."
-    },
-    "migrations_loader": {
-      "status": "passed",
-      "tested_commit": "e003db2d7f179c8d490d90155f260ec0eeb31620",
-      "path": "docs/release-evidence/preparation-20260928/merge-ci.json",
-      "sha256": "cf19d455afa417aca11ca1ab69d6371afbbb95addd50b06de7422445315f9ccc",
-      "scope": "Exact merge CI upgraded empty and populated legacy PostgreSQL schemas, tested expand-only rollback, loader and idempotency."
-    },
-    "security": {
-      "status": "passed",
-      "tested_commit": "e003db2d7f179c8d490d90155f260ec0eeb31620",
-      "path": "docs/release-evidence/preparation-20260928/merge-ci.json",
-      "sha256": "cf19d455afa417aca11ca1ab69d6371afbbb95addd50b06de7422445315f9ccc",
-      "scope": "Exact merge CI gitleaks, CodeQL, API/web builds and Trivy critical-fixable vulnerability gates passed."
-    },
-    "desktop_mobile_keyboard": {
-      "status": "passed",
-      "tested_commit": "e003db2d7f179c8d490d90155f260ec0eeb31620",
-      "path": "docs/release-evidence/preparation-20260928/merge-ci.json",
-      "sha256": "cf19d455afa417aca11ca1ab69d6371afbbb95addd50b06de7422445315f9ccc",
-      "scope": "Merge E2E includes responsive 390/735/768/1024/1440 landing, keyboard submission/retry and focus regression on both chat surfaces."
-    },
-    "accessibility": {
-      "status": "passed",
-      "tested_commit": "e003db2d7f179c8d490d90155f260ec0eeb31620",
-      "path": "docs/release-evidence/preparation-20260928/merge-ci.json",
-      "sha256": "cf19d455afa417aca11ca1ab69d6371afbbb95addd50b06de7422445315f9ccc",
-      "scope": "Passing merge E2E asserts zero serious/critical axe findings for landing at five widths and games/reports/analyst at 390/1440.",
-      "metrics": {
-        "serious": 0,
-        "critical": 0
-      }
+      "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+      "path": "docs/release-evidence/candidate-d3747df0/api-smoke.json",
+      "sha256": "29dcc9cbb9b7c4422f5718bdefad8405a893edc724635489caca73ffac51137a",
+      "scope": "Isolated production profile. Readiness, canonical database binding, private route restrictions and security headers. Hosted edge unverified."
     },
     "report_audit": {
       "status": "passed",
-      "tested_commit": "e003db2d7f179c8d490d90155f260ec0eeb31620",
-      "path": "docs/release-evidence/preparation-20260928/content-binding.json",
-      "sha256": "0a3da098bacdc4061abfd956e300e0736e336ca4e7e46c4d82f49e4868351f76",
-      "scope": "Content hash and source provenance binding to existing approved audit; not a new production audit or serving verification."
+      "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+      "path": "docs/release-evidence/candidate-d3747df0/report-binding.json",
+      "sha256": "d1da851b42495b7f3ea4ec1f02562012be17eb40ad92304f12e02062eb4bbb50",
+      "scope": "Reverified the approved bundle digest, content binding and three unchanged approval files. No new approvals issued."
+    },
+    "accessibility": {
+      "status": "passed",
+      "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+      "path": "docs/release-evidence/candidate-d3747df0/browser.json",
+      "sha256": "4ec309c746b5fcef3fc37d1a524c288d219f763393d104b7699b426790549d5a",
+      "scope": "axe-core initial built chat surface only. Desktop 1440x900 and mobile 375x667. Not a manual accessibility review.",
+      "metrics": {
+        "critical": 0,
+        "serious": 0
+      }
     },
     "warm_load": {
       "status": "passed",
-      "tested_commit": "e003db2d7f179c8d490d90155f260ec0eeb31620",
-      "path": "docs/release-evidence/local-evidence-20261018/warm-load.json",
-      "sha256": "d756faab1b749de8efd30f8ae2a69771f8de5725bf51b80fc85532145ddb40e1",
-      "scope": "Local isolated restore of bundle 2025-26.20260928.1 (sha256 549af2ed...595b) on the pinned commit, deterministic mode, Qdrant and providers disabled, no .env. Ten distinct analyst questions plus ten archive readers for 30s. Hosted latency and Qdrant-enabled latency are not implied.",
+      "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+      "path": "docs/release-evidence/candidate-d3747df0/warm-load.json",
+      "sha256": "030f1443ac29a0c7c7716b3abec6108165983936f07129da201defd4e9cdbadf",
+      "scope": "Local warm SQL chat questions with concurrent readiness readers. No upstream generation. Not hosted or model latency.",
       "metrics": {
         "concurrency": 10,
-        "archive_p95_ms": 76.35,
-        "analyst_p95_ms": 777.29,
-        "error_rate": 0.0
+        "archive_p95_ms": 341.12466700025834,
+        "analyst_p95_ms": 1045.1355839904863,
+        "error_rate": 0.0,
+        "requests": 194,
+        "analyst_requests": 10
       }
     },
     "retrieval_targets": {
       "status": "passed",
-      "tested_commit": "e003db2d7f179c8d490d90155f260ec0eeb31620",
-      "path": "docs/release-evidence/local-evidence-20261018/index-verification.json",
-      "sha256": "4cbdc5499ae052fc4563b49c37d71da108177a13d996bb014c703ca4d548f88a",
-      "scope": "Local Qdrant 1.18 collections built from the restored 2025-26.20260928.1 bundle with local MiniLM vectors. Point counts equal restored Postgres rows (101 games, 101 reports, 2,950 box-score facts) and every payload carries the release version and a restored game id; possessions 15,864. Not cloud inference, not remote collections, aliases not promoted."
+      "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+      "path": "docs/release-evidence/candidate-d3747df0/index-verification.json",
+      "sha256": "6dd7ee5f5b17e5335a48f3843caf9c4ccd25586256968ebd5278c5343520af8c",
+      "scope": "Local Qdrant payloads compared with the frozen corpus and restored game IDs. No cloud promotion or approval of semantic labels."
     },
     "retrieval_filters": {
       "status": "passed",
-      "tested_commit": "e003db2d7f179c8d490d90155f260ec0eeb31620",
-      "path": "docs/release-evidence/local-evidence-20261018/index-verification.json",
-      "sha256": "4cbdc5499ae052fc4563b49c37d71da108177a13d996bb014c703ca4d548f88a",
-      "scope": "One sampled value per filter (game, date, team, player, period where present) per collection: Qdrant exact count equals an independent count over scrolled payloads, none zero. Wrong-release exclusion is checked against a nonexistent version string, not a populated second release."
+      "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+      "path": "docs/release-evidence/candidate-d3747df0/index-verification.json",
+      "sha256": "6dd7ee5f5b17e5335a48f3843caf9c4ccd25586256968ebd5278c5343520af8c",
+      "scope": "Isolated Qdrant, local embeddings. One sampled value per applicable filter, compared with a full payload scan. A nonexistent release was used for exclusion. No cloud aliases checked."
+    },
+    "evaluation_services_disabled": {
+      "status": "passed",
+      "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+      "path": "docs/release-evidence/candidate-d3747df0/provider-outage.json",
+      "sha256": "1850294833d6be4f5bd83d3628d450d6e4d32060f7bca7cbbab5c473dcd69e75",
+      "scope": "All 120 questions interrupted and recovered with the provider disabled. This is not an answer quality evaluation."
+    },
+    "backend": {
+      "status": "passed",
+      "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+      "path": "docs/release-evidence/candidate-d3747df0/ci.json",
+      "sha256": "3491d3211f8cd65829ad2675c9be6eade4d1b86a420d0f56a741229887d2372c",
+      "scope": "Backend behavior regressions, static checks and evaluation CLI integrity."
+    },
+    "frontend": {
+      "status": "passed",
+      "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+      "path": "docs/release-evidence/candidate-d3747df0/ci.json",
+      "sha256": "3491d3211f8cd65829ad2675c9be6eade4d1b86a420d0f56a741229887d2372c",
+      "scope": "Built frontend and browser tests, including telemetry redaction."
+    },
+    "security": {
+      "status": "passed",
+      "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+      "path": "docs/release-evidence/candidate-d3747df0/ci.json",
+      "sha256": "3491d3211f8cd65829ad2675c9be6eade4d1b86a420d0f56a741229887d2372c",
+      "scope": "CI security job and CodeQL."
+    },
+    "migrations_loader": {
+      "status": "passed",
+      "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+      "path": "docs/release-evidence/candidate-d3747df0/ci.json",
+      "sha256": "3491d3211f8cd65829ad2675c9be6eade4d1b86a420d0f56a741229887d2372c",
+      "scope": "Empty and populated schema upgrades, migration rollback and idempotent release loading."
+    },
+    "conversation_protocol": {
+      "status": "passed",
+      "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+      "path": "docs/release-evidence/candidate-d3747df0/ci.json",
+      "sha256": "3491d3211f8cd65829ad2675c9be6eade4d1b86a420d0f56a741229887d2372c",
+      "scope": "PostgreSQL-backed chat HTTP and release-row end-to-end checks."
+    },
+    "desktop_mobile_keyboard": {
+      "status": "passed",
+      "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+      "path": "docs/release-evidence/candidate-d3747df0/ci.json",
+      "sha256": "3491d3211f8cd65829ad2675c9be6eade4d1b86a420d0f56a741229887d2372c",
+      "scope": "Built-browser phone and desktop checks, keyboard composition and navigation."
+    },
+    "evaluation": {
+      "status": "blocked",
+      "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+      "scope": "Missing approved labels and passing service-enabled scorer report."
+    },
+    "rollback_snapshot": {
+      "status": "blocked",
+      "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+      "path": "docs/release-evidence/candidate-d3747df0/production-observation.json",
+      "sha256": "bbf12086a9d5a0498d3db9d1adc2eb31c976ef355348fddff166372c1fcc3816",
+      "scope": "The live API and configured database disagree on the active release. Cloud alias mapping not verified."
     }
   },
   "approvals": {
@@ -116,106 +168,6 @@
       "sha256": "985f7cc22c13d6a29b5d4588578bc779e8e6ff1b4ed03f813d0237f2bb0b1734"
     }
   },
-  "deployments": {
-    "api": null,
-    "web": null
-  },
-  "rollback": {
-    "api_deployment": "dep-datb8759fdbs73b2gsq0",
-    "web_deployment": "dep-datb8r67bikc73csq7l0",
-    "data_version": "2025-26.20260714.1",
-    "qdrant_aliases": {
-      "knicks_box_scores": "knicks_box_scores__2025_26_20260714_1",
-      "knicks_games": "knicks_games__2025_26_20260714_1",
-      "knicks_possessions": "knicks_possessions__2025_26_20260714_1",
-      "knicks_reports": "knicks_reports__2025_26_20260714_1"
-    },
-    "reports_snapshot": "docs/release-evidence/report-review-20260928/production-rollback-reports.json"
-  },
-  "review_policy": "Agents audit every report. Owner approves template, exceptions, final hash-bound audit summary and evaluation labels in batches. Unresolved checks block release.",
-  "observations": {
-    "report_audit": "docs/release-evidence/report-audit-20260907/audit.json",
-    "live_dependencies": "docs/release-evidence/live-observation.json",
-    "label_drafts": "docs/release-evidence/evaluation-label-drafts.jsonl",
-    "note": "Only explicit check entries establish exact-commit gate evidence. Local smoke results are not evaluations, hosted evidence, or approval.",
-    "local_readiness_20261028": "docs/release-evidence/readiness-20261028.json",
-    "frontend_dependency_audit": "docs/release-evidence/frontend-dependency-audit.json",
-    "local_validation": "docs/release-evidence/local-validation.json",
-    "report_baseline_binding": "docs/release-evidence/report-baseline-binding-20260907.json",
-    "label_review": "docs/release-evidence/evaluation-label-review-20260907/review.json",
-    "answer_review": "docs/release-evidence/answer-review-20260907.json",
-    "production_identity": "docs/release-evidence/production-post-migration-20260907.json",
-    "security": "docs/release-evidence/security-20260907.json",
-    "local_load": "docs/release-evidence/stress-local-20260907.json",
-    "final_verification": "docs/release-evidence/final-verification-20260907.json",
-    "local_vector": "docs/release-evidence/qdrant-local-20260907.json",
-    "cloud_vector": "docs/release-evidence/qdrant-cloud-20260907.json",
-    "border_followup": {
-      "commit": "a460cd28c7f63bfaa2f03f5a9a5bce120b5b5507",
-      "changed_files": [
-        "apps/web/src/features/knicks/archive.css",
-        "apps/web/src/features/knicks/surfaces.css"
-      ],
-      "triage": {
-        "fixed": 4,
-        "suppressed": 0,
-        "standing": 0
-      },
-      "verification": "Production frontend build, 2 report browser tests, formatting, empty detector result, desktop/mobile inspection with no overflow. Earlier full-suite evidence retains its original tested commit."
-    },
-    "reliability_release": "docs/release-evidence/reliability-20260928/verification.json",
-    "report_review": "docs/release-evidence/report-review-20260928/README.md",
-    "production_observed_deployments": {
-      "api": {
-        "commit": {
-          "createdAt": "2026-09-28T18:22:09Z",
-          "id": "98d21753910b16440970d9081a2e352a4aacdb8d",
-          "message": "Merge pull request #1 from Mo-Awadalla/codex/chat-memory-release-20260922\n\nShare ten-message analyst conversations across chat surfaces"
-        },
-        "createdAt": "2026-09-28T18:38:20.147566Z",
-        "finishedAt": "2026-09-28T18:39:28.119338Z",
-        "id": "dep-datb8759fdbs73b2gsq0",
-        "startedAt": "2026-09-28T18:38:20.116631Z",
-        "status": "live",
-        "trigger": "api",
-        "updatedAt": "2026-09-28T18:39:57.503789Z"
-      },
-      "web": {
-        "commit": {
-          "createdAt": "2026-09-28T18:22:09Z",
-          "id": "98d21753910b16440970d9081a2e352a4aacdb8d",
-          "message": "Merge pull request #1 from Mo-Awadalla/codex/chat-memory-release-20260922\n\nShare ten-message analyst conversations across chat surfaces"
-        },
-        "createdAt": "2026-09-28T18:39:40.316938Z",
-        "finishedAt": "2026-09-28T18:40:13.085838Z",
-        "id": "dep-datb8r67bikc73csq7l0",
-        "startedAt": "2026-09-28T18:39:40.3153Z",
-        "status": "live",
-        "trigger": "api",
-        "updatedAt": "2026-09-28T18:40:13.086238Z"
-      }
-    },
-    "code_only_pr": "https://github.com/Mo-Awadalla/KnicksIQ/pull/2",
-    "code_only_source_equivalence": "docs/release-evidence/reliability-20260928/code-only-source-equivalence.json",
-    "approved_report_bundle": "docs/release-evidence/report-review-20260928/approved-bundle.json",
-    "production_baseline": "docs/release-evidence/report-review-20260928/production-binding.json",
-    "merged_code_commit": "e003db2d7f179c8d490d90155f260ec0eeb31620",
-    "release_preparation": "docs/release-evidence/preparation-20260928/README.md",
-    "gate_reconciliation": "docs/release-evidence/preparation-20260928/gate-matrix.json",
-    "merge_commit_ci": "docs/release-evidence/preparation-20260928/merge-ci.json",
-    "environment_preflight": "docs/release-evidence/preparation-20260928/environment-observation.json",
-    "evaluation_approval_package": "docs/release-evidence/preparation-20260928/evaluation-approval-package.json"
-  },
-  "remaining_external_checks": [
-    "Reconcile the live production API identity and mode. Its ready endpoint reported 2025-26.20260714.1, while the candidate bundle is 2025-26.20260928.1; the live analyst failed to discover local archive facts.",
-    "Review and adjudicate the 120 proposed evaluation labels, scoring rubric and runtime ID mapping; owner approval remains missing.",
-    "Run candidate-content and services-disabled evaluation, ranked retrieval checks, production-profile dependency failure rehearsal and warm-load acceptance against the exact tested commit.",
-    "Authorize a bounded real-provider evaluation separately; one analyst request was already sent from the hosted UI during verification, and any provider charge remains unverified.",
-    "Reconcile provider billing and the production conversation ledger for that hosted request before running any further provider test.",
-    "Authorize staging the approved bundle and matching retrieval indexes, then validate them without activating them.",
-    "Refresh live rollback identities, deployments, database version and vector aliases. Bind the launch approval to the final release record.",
-    "Commit and test the final candidate, obtain owner approval, deploy exact code and data only after every gate passes, and verify both hosted services."
-  ],
   "services": {
     "api": {
       "id": "srv-d9cgko8js32c73bbvu10",
@@ -226,13 +178,44 @@
       "url": "https://www.knicksiq.win"
     }
   },
-  "candidate_commit": "e003db2d7f179c8d490d90155f260ec0eeb31620",
-  "candidate": {
-    "data_version": "2025-26.20260928.1",
-    "bundle_path": "release-artifacts/2025-26/reliability-approved-20260928.json.gz",
-    "bundle_sha256": "549af2edd0d195eff60bb318bdc58a8c8e217ea0359c0684d492d5292dcb595b",
-    "approved_report_content_sha256": "c5c3c49a4233a306aed908c2740bc496a50e59315280d4d2e0f2a21f2aef98c0",
-    "staged": false,
-    "aliases_verified": false
-  }
+  "deployments": {
+    "api": null,
+    "web": null
+  },
+  "rollback": {
+    "api_deployment": "dep-dc7jcb2jnfac73fl4q2g",
+    "web_deployment": "dep-dc7eins0916s73feq6r0",
+    "data_version": "2025-26.20260714.1",
+    "qdrant_aliases": {}
+  },
+  "review_policy": "Agents audit every report. Owner approves template, exceptions, final hash-bound audit summary and evaluation labels in batches. Unresolved checks block release.",
+  "observations": {
+    "merge": {
+      "mergeCommit": {
+        "oid": "d1345cfc15c444d19597344cbf45243c332a38de"
+      },
+      "mergedAt": "2026-12-14T16:24:46Z",
+      "state": "MERGED",
+      "url": "https://github.com/Mo-Awadalla/KnicksIQ/pull/62"
+    },
+    "production": {
+      "path": "docs/release-evidence/candidate-d3747df0/production-observation.json",
+      "sha256": "bbf12086a9d5a0498d3db9d1adc2eb31c976ef355348fddff166372c1fcc3816"
+    },
+    "evaluation": {
+      "path": "docs/release-evidence/candidate-d3747df0/evaluation-status.json",
+      "sha256": "7d836136c024f084a45e485d8e6b06f70445c4fa60d3dc625773b82d59e88bbc"
+    },
+    "browser": {
+      "path": "docs/release-evidence/candidate-d3747df0/browser.json",
+      "sha256": "4ec309c746b5fcef3fc37d1a524c288d219f763393d104b7699b426790549d5a"
+    },
+    "note": "Code and evidence are separate commits. Retain the tested PR head, not the later evidence commit. No hosted changes made."
+  },
+  "remaining_external_checks": [
+    "Reconcile the hosted July archive with the September release in the configured Neon database. Verify runtime read-only grants, edge behavior and Qdrant Cloud collections. Capture current rollback aliases before promotion.",
+    "Obtain owner label, rubric and semantic target review. Freeze the reviewed evaluation inputs. Verify the provider-side limit and obtain the candidate-specific evaluation budget approval before running the enabled scorer.",
+    "Attach the passing scorer report and content digest. Recheck conversation quality on fresh prompts across all audiences. Local outage recovery and retrieval checks cannot substitute for these results.",
+    "Confirm hosting credentials, staged bundle and index identity. Refresh rollback targets and obtain final launch approval before deployment."
+  ]
 }

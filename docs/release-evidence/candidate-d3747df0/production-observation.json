@@ -1,0 +1,44 @@
+{
+  "observed_at": "2026-12-14T16:25:39Z",
+  "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+  "render_live_deployments": {
+    "api": {
+      "name": "knicksiq-api",
+      "id": "dep-dc7jcb2jnfac73fl4q2g",
+      "commit": "a4d914f59b995e1725c7a3b7db5067aef2b92f7e",
+      "status": "live",
+      "finishedAt": "2026-12-01T21:04:46.366186Z"
+    },
+    "web": {
+      "name": "knicksiq-web",
+      "id": "dep-dc7eins0916s73feq6r0",
+      "commit": "a21a3800190a97c9037f7a99b3314860eb0b61fd",
+      "status": "live",
+      "finishedAt": "2026-12-01T15:36:23.151511Z"
+    }
+  },
+  "render_auto_deploy": false,
+  "hosted_api": {
+    "status": "ready",
+    "data_version": "2025-26.20260714.1",
+    "required_failures": [],
+    "optional_dependencies": {
+      "qdrant": "checking",
+      "redis": "configured",
+      "openrouter": "configured"
+    }
+  },
+  "locally_configured_neon": {
+    "observed_at": "2026-12-14T16:23:25.113105+00:00",
+    "releases": [
+      {
+        "version": "2025-26.20260928.1",
+        "status": "active",
+        "validation_passed": true,
+        "manifest_sha256": "549af2edd0d195eff60bb318bdc58a8c8e217ea0359c0684d492d5292dcb595b"
+      }
+    ],
+    "local_connection_writable_tables": 22
+  },
+  "scope": "Read-only observations. The configured Neon role has write grants and is not confirmed as the Render runtime role. Its active version differs from the deployed API. Cloud alias reads failed at connection setup. This is not a verified rollback snapshot."
+}

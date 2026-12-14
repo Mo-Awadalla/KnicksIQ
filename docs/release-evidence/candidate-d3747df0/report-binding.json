@@ -1,0 +1,34 @@
+{
+  "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+  "bundle_sha256": "549af2edd0d195eff60bb318bdc58a8c8e217ea0359c0684d492d5292dcb595b",
+  "canonical_data_sha256": "b2ad21c69175600c3192ef6133f8c11fd63890609a8204f92508a5fb04d05170",
+  "approved_content_sha256": "c5c3c49a4233a306aed908c2740bc496a50e59315280d4d2e0f2a21f2aef98c0",
+  "existing_binding": {
+    "path": "docs/release-evidence/preparation-20260928/content-binding.json",
+    "sha256": "0a3da098bacdc4061abfd956e300e0736e336ca4e7e46c4d82f49e4868351f76"
+  },
+  "approvals": {
+    "template": {
+      "owner": "project owner via explicit chat approval",
+      "approved_at": "2026-09-28T19:16:50.303336+00:00",
+      "path": "docs/release-evidence/report-review-20260928/owner-content-approval.json",
+      "sha256": "985f7cc22c13d6a29b5d4588578bc779e8e6ff1b4ed03f813d0237f2bb0b1734"
+    },
+    "exceptions": {
+      "owner": "project owner via explicit chat approval",
+      "approved_at": "2026-09-28T19:16:50.303336+00:00",
+      "path": "docs/release-evidence/report-review-20260928/owner-content-approval.json",
+      "sha256": "985f7cc22c13d6a29b5d4588578bc779e8e6ff1b4ed03f813d0237f2bb0b1734"
+    },
+    "report_audit": {
+      "owner": "project owner via explicit chat approval",
+      "approved_at": "2026-09-28T19:16:50.303336+00:00",
+      "path": "docs/release-evidence/report-review-20260928/owner-content-approval.json",
+      "sha256": "985f7cc22c13d6a29b5d4588578bc779e8e6ff1b4ed03f813d0237f2bb0b1734"
+    }
+  },
+  "runtime_verification": {
+    "path": "docs/release-evidence/candidate-d3747df0/api-smoke.json",
+    "sha256": "29dcc9cbb9b7c4422f5718bdefad8405a893edc724635489caca73ffac51137a"
+  }
+}

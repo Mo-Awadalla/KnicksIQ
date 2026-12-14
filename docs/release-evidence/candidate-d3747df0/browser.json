@@ -1,0 +1,48 @@
+{
+  "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+  "api": {
+    "path": "docs/release-evidence/candidate-d3747df0/api-smoke.json",
+    "sha256": "29dcc9cbb9b7c4422f5718bdefad8405a893edc724635489caca73ffac51137a"
+  },
+  "verdict": {
+    "daemon": {
+      "kind": "unix-socket"
+    },
+    "passed": true,
+    "scope": "Isolated provider-disabled chat API and built browser. No provider quality or launch approval."
+  },
+  "playwright": {
+    "stats": {
+      "startTime": "2026-12-14T16:08:24.403Z",
+      "duration": 3083.171,
+      "expected": 2,
+      "skipped": 0,
+      "unexpected": 0,
+      "flaky": 0
+    },
+    "scenarios": [
+      "provider-off chat stays honest through retry, refresh, keyboard, and New chat",
+      "retired pages return to chat and retired API paths never serve records"
+    ]
+  },
+  "axe_webkit_initial_chat": [
+    {
+      "version": "4.10.3",
+      "passes": 33,
+      "violations": [],
+      "incomplete": [],
+      "title": "KnicksIQ | Talk Knicks",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "version": "4.10.3",
+      "passes": 33,
+      "violations": [],
+      "incomplete": [],
+      "title": "KnicksIQ | Talk Knicks",
+      "width": 375,
+      "height": 667
+    }
+  ]
+}
