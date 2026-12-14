@@ -5,3 +5,6 @@
 449c2d8fdd08f94025562f05d0b55268e9339a30:docs/architecture.md:generic-api-key:260
 # Render's public deployment ID, verified against the live API rollback target.
 0ae4a0d5472f8766aad053ba619da0cd596016b4:docs/release-evidence/release-record.json:generic-api-key:186
+# The same public API deployment ID in the forward recovery journal and new snapshot.
+5d554668de64198e731b27e318e671863c70d2bd:docs/release-evidence/release-record.json:generic-api-key:186
+5d554668de64198e731b27e318e671863c70d2bd:docs/release-evidence/candidate-d3747df0/code-only-deployment.json:generic-api-key:22
