@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 import asyncpg
 from qdrant_client import QdrantClient
 
+from tools.radar.chat_archive import stage_archive
 from tools.radar.index import complete_index, stage_index
 
 _STATS = (
@@ -122,6 +123,56 @@ async def _archive_version(
     return archive[0]["version"]
 
 
+async def _publish_chat(
+    db: asyncpg.Connection,
+    source: Path,
+    season: str,
+    rows: list[dict[str, Any]],
+    events: list[tuple[Any, ...]],
+    generation: str,
+    metadata: dict[str, Any],
+) -> tuple[str, bool]:
+    previous = await db.fetchrow(
+        "SELECT id,version,season FROM public.dataset_releases WHERE status='active'"
+    )
+    if not previous or previous["season"] > season:
+        raise ValueError("Missing active archive or attempted season regression")
+    version = await stage_archive(db, season, rows, events, source, generation, metadata)
+    if previous["version"] == version:
+        return version, False
+    target = await db.fetchval(
+        "SELECT id FROM public.dataset_releases WHERE version=$1 AND validation_passed "
+        "AND season=$2 AND status='staged'",
+        version,
+        season,
+    )
+    if target is None:
+        raise ValueError("Refusing to republish a retired archive")
+    if previous["season"] == season and await db.fetchval(
+        """
+        SELECT EXISTS (
+            SELECT FROM public.games old
+            LEFT JOIN public.games fresh ON fresh.nba_game_id=old.nba_game_id
+                AND fresh.release_id=$2
+            WHERE old.release_id=$1 AND (fresh.id IS NULL OR
+                (old.data_status='events_ready' AND fresh.data_status!='events_ready'))
+        )
+        """,
+        previous["id"],
+        target,
+    ):
+        raise ValueError("A completed game or verified play feed disappeared")
+    await db.execute(
+        "UPDATE public.dataset_releases SET status='superseded' WHERE id=$1", previous["id"]
+    )
+    await db.execute(
+        "UPDATE public.dataset_releases SET status='active',activated_at=now() WHERE id=$1", target
+    )
+    if await _archive_version(db, season, rows) != version:
+        raise ValueError("Public archive and radar input disagree")
+    return version, True
+
+
 async def publish(
     season: str,
     rows: list[dict[str, Any]],
@@ -132,6 +183,7 @@ async def publish(
     metadata: dict[str, Any],
     *,
     remote: bool,
+    chat_source: Path | None = None,
 ) -> dict[str, Any]:
     if {m["side"] for m in models} != {"player", "offense", "defense"} or len(models) != 3:
         raise ValueError("A complete generation requires all three models")
@@ -165,14 +217,39 @@ async def publish(
     db = await asyncpg.connect(dsn, ssl="verify-full" if remote else None)
     try:
         async with db.transaction():
+            if chat_source:
+                await db.execute(
+                    "SELECT pg_advisory_xact_lock(hashtext('knicksiq:active-release'))"
+                )
             await db.execute("SELECT pg_advisory_xact_lock(19779, 1427)")
-            await db.execute(Path(__file__).with_name("schema.sql").read_text())
+            if not (chat_source and remote):
+                await db.execute(Path(__file__).with_name("schema.sql").read_text())
             previous = await db.fetchrow(
                 "SELECT generation,collection,metadata FROM radar.embedding_models "
                 "WHERE season=$1 AND side='player'",
                 season,
             )
-            version = await _archive_version(db, season, rows)
+            if (
+                remote
+                and await db.fetchval("SELECT pg_database_size(current_database())") > 850_000_000
+            ):
+                raise ValueError("Insufficient SQL storage headroom for staging a season")
+            published = False
+            if chat_source:
+                version, published = await _publish_chat(
+                    db, chat_source, season, rows, events, generation, metadata
+                )
+                missing = await db.fetch(
+                    """SELECT g.nba_game_id FROM games g
+                       JOIN dataset_releases d ON d.id=g.release_id
+                       WHERE d.version=$1 AND g.data_status='summary_only'
+                       ORDER BY g.game_date""",
+                    version,
+                )
+                metadata["summary_only"] = [r["nba_game_id"] for r in missing]
+                metadata["verified_play_games"] = len(games) - len(missing)
+            else:
+                version = await _archive_version(db, season, rows)
             report = {
                 **metadata,
                 "season": season,
@@ -195,12 +272,7 @@ async def publish(
                         season,
                         version,
                     )
-                    return {**report, "collection": previous["collection"], "changed": False}
-            if (
-                remote
-                and await db.fetchval("SELECT pg_database_size(current_database())") > 850_000_000
-            ):
-                raise ValueError("Insufficient SQL storage headroom for staging a season")
+                    return {**report, "collection": previous["collection"], "changed": published}
             slot = "b" if previous and previous["collection"].endswith("_a") else "a"
             collection = f"nba_stat_profiles_{season[:4]}_{size}_{slot}"
             await asyncio.to_thread(stage_index, client, collection, generation, profiles, size)

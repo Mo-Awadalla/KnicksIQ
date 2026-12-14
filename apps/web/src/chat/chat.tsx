@@ -14,7 +14,7 @@ import { ArrowDown, ArrowUp, MoreHorizontal, Plus, Square } from 'lucide-react'
 import type { Conversation } from './controller'
 
 const starters = [
-  'Were we really contenders?',
+  'Are we contenders this season?',
   'Give me your most unpopular Knicks take',
   'Quiz me on the season',
 ]
@@ -101,7 +101,10 @@ export function Chat({ conversation }: { conversation: Conversation }) {
             {showStarters ? (
               <section className='empty-chat' aria-label='Start a conversation'>
                 <h1>All Knicks. What’s your take?</h1>
-                <p>The 2025–26 season, the arguments, the what-ifs.</p>
+                <p>
+                  Talk about the latest completed games we have, or ask about a
+                  past season.
+                </p>
                 <div className='starters'>
                   {starters.map((starter) => (
                     <Button

@@ -25,6 +25,7 @@ from app.conversation.provider import (
 )
 from app.conversation.publication import Publication
 from app.conversation.scenario import rule_answer
+from app.conversation.season_request import asks_season
 from app.conversation.store import Attempt, ConversationStore, Fenced, StoreUnavailable
 from app.core.config import Settings
 from app.core.logging import get_logger
@@ -224,7 +225,9 @@ class Turn:
             if self.attempt.history and (self.attempt.history[-1].reply.status == "complete")
             else None
         )
-        measure = not kind and _measure_request(normalized, state)
+        measure = not kind and (
+            _measure_request(normalized, state) or asks_season(request.question, state)
+        )
         factual = measure or (not kind and wants_facts(request.question, state))
         tactical = (
             not measure
@@ -242,8 +245,8 @@ class Turn:
             found = await self.desk.lookup(quiz[0] if quiz else request.question)
             if found["status"] == "unsupported" and found.get("message") == UNSUPPORTED_LIVE:
                 await self._publish(
-                    f"I can only check the Knicks' {self.desk.season} archive. "
-                    "I can't verify live updates or results outside that season."
+                    f"I can check the Knicks' {self.desk.season} archive. "
+                    "I can't verify live updates or unpublished results."
                 )
                 return "complete", ""
         refs = self.desk.answer_refs
