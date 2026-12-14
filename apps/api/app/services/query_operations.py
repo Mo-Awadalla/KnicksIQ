@@ -166,12 +166,18 @@ _THRESHOLD_ASK = re.compile(
     + "|".join(sorted((re.escape(word) for word in _COMPARATOR_WORDS), key=len, reverse=True))
     + r")\s+(?P<value>\d{1,3})\b"
 )
-_MARGIN_SUBJECT = re.compile(
-    r"\b(?:margin|won by|lost by|win by|lose by|beat\b.*\bby|by the most)\b"
-)
+_MARGIN_SUBJECT = re.compile(r"\b(?:margin(?: of)?|won by|lost by|win by|lose by|beat\b.*\bby)\s*$")
 _AVERAGE_ASK = re.compile(r"\b(?:average|avg|mean|per game|per appearance|[parm]pg)\b")
 _TOTAL_ASK = re.compile(r"\b(?:total|totals|combined)\b")
-_OPPONENT_SUBJECT = re.compile(r"\b(?:opponents?|allow\w*|held?|holding|hold)\b")
+_OPPONENT_SUBJECT = re.compile(
+    r"\b(?:allow(?:ed|ing)?|gave up|give up|conced(?:e|ed|ing)|"
+    r"(?:hold|held|holding|keep|kept)\s+[\w ]+|opponents?(?:\s+(?:score|scored))?)\s*$"
+)
+_SCORE_PREDICATE = re.compile(r"\b(?:score|scored|scoring|put up)\s*$")
+_CUTOFF_CONTEXT = re.compile(
+    r"\b(?:in|for|per|at|on|during|against|over|from|by|and|or|this|last)\b"
+)
+_CUTOFF_WINDOW = re.compile(r"^(?:games?|appearances?|seasons?|years?|months?|weeks?)\b")
 # A follow-up that points back at an earlier game, stretch or possession. It is answerable
 # only from a verified anchor, never from the transcript or a season-wide metric.
 REFERENTIAL_ASK = re.compile(
@@ -272,34 +278,88 @@ def tracking_limit(q: str) -> str | None:
     return None
 
 
+_OUTCOME_RATE = re.compile(
+    r"\b(?:win(?:s|ning)?|loss(?:es)?|losing|w|l)\s+(?:percentage|percent|pct|rate)\b"
+)
+_WIN = re.compile(r"\bwins?\b")
+_LOSS = re.compile(r"\bloss(?:es)?\b")
+_EXPLICIT_RESULT = re.compile(
+    r"\b(?:in|only|during)\s+(?:(?:their|its|the|knicks|new york|nyk|s)\s+)*"
+    r"(?:wins?|loss(?:es)?)\b"
+)
+_RECORD_NOUN = re.compile(
+    r"^record\b|\b(?:the|their|our|your|a|s|win loss|w l|overall|"
+    r"home|road|away|season|playoff|postseason)\s+record\b"
+)
+_RECORD_VERB = re.compile(r"\b(?:did|does|do|can|could|would|will)\b.*\brecord\b")
+
+
+def names_outcome_rate(normalized_question: str) -> bool:
+    return bool(_OUTCOME_RATE.search(normalized_question))
+
+
+def without_outcome_rates(normalized_question: str) -> str:
+    return _OUTCOME_RATE.sub("", normalized_question)
+
+
 def is_record_request(question: str) -> bool:
     """A record spans both outcomes; explicit subsets still take precedence."""
-    q = normalize_text(question.replace("–", "-").replace("—", "-"))
-    if re.search(r"\b(?:only|in)\s+(?:wins?|loss(?:es)?)\b", q):
+    return _is_record_request(without_outcome_rates(normalize_text(question)))
+
+
+def _is_record_request(q: str) -> bool:
+    if _EXPLICIT_RESULT.search(q):
         return False
     both = re.search(r"\b(?:wins?|won)\b", q) and re.search(r"\b(?:loss(?:es)?|lose|lost)\b", q)
     if both and re.search(r"\b(?:compare|comparison|versus|vs|better|by average|per game)\b", q):
         return False
-    return bool(re.search(r"\brecord\b", q) or both)
+    noun = _RECORD_NOUN.search(q) or (re.search(r"\brecord\b", q) and not _RECORD_VERB.search(q))
+    return bool(noun or both)
 
 
-def _threshold(q: str) -> ThresholdSpec | None:
-    match = _THRESHOLD_ASK.search(q)
-    if match is None:
+def result_filter(normalized_question: str) -> Literal["W", "L"] | None:
+    """A rate is a measure, not a result; a split needs both results."""
+    population = without_outcome_rates(normalized_question)
+    if _is_record_request(population):
         return None
-    if _MARGIN_SUBJECT.search(q):
-        subject: ThresholdSubject = (
-            "deficit" if re.search(r"\b(?:lost|lose|losing|losses?)\b", q) else "margin"
+    wins, losses = _WIN.search(population), _LOSS.search(population)
+    if bool(wins) == bool(losses):
+        return None
+    return "W" if wins else "L"
+
+
+def _threshold(
+    q: str, *, counting_units: tuple[str, ...]
+) -> ThresholdSpec | Literal["unsupported"] | None:
+    threshold = None
+    for match in _THRESHOLD_ASK.finditer(q):
+        predicate = q[: match.start()]
+        suffix = q[match.end() :].lstrip()
+        if _CUTOFF_WINDOW.match(suffix):
+            continue
+        unit = _CUTOFF_CONTEXT.split(suffix, maxsplit=1)[0].strip()
+        if threshold is not None:
+            return "unsupported"
+        subject: ThresholdSubject
+        if _MARGIN_SUBJECT.search(predicate):
+            subject = (
+                "deficit" if re.search(r"\b(?:lost|lose|losing|losses?)\b", predicate) else "margin"
+            )
+        elif _OPPONENT_SUBJECT.search(predicate):
+            subject = "opponent_points"
+        else:
+            subject = "own_points"
+        if unit and unit not in {"point", "points"}:
+            if subject != "own_points" or unit not in counting_units:
+                return "unsupported"
+        elif not unit and subject == "own_points" and not _SCORE_PREDICATE.search(predicate):
+            return "unsupported"
+        threshold = ThresholdSpec(
+            subject=subject,
+            comparator=_COMPARATOR_WORDS[match.group("comparator")],
+            value=int(match.group("value")),
         )
-    elif _OPPONENT_SUBJECT.search(q):
-        subject = "opponent_points"
-    else:
-        subject = "own_points"
-    return ThresholdSpec(
-        subject=subject,
-        comparator=_COMPARATOR_WORDS[match.group("comparator")],
-        value=int(match.group("value")),
-    )
+    return threshold
 
 
 def names_three_point_attempt_share(normalized_question: str) -> bool:
@@ -332,3 +392,34 @@ def requested_aggregation(question: str) -> RequestedAggregation | None:
     if re.search(r"\bhow many\b", q):
         return "total"
     return None
+
+
+_MEASURE_CLAUSE = re.compile(r"[,;]|\band\b", re.IGNORECASE)
+_POINTS_ALLOWED = re.compile(r"\bpoints? allowed\b|\ballowed\b")
+_MARGIN_MEASURE = re.compile(r"\b(?:margin|margins|point differential|differential)\b")
+_SCORING_WORD = re.compile(r"\b(?:scor\w*|points?)\b")
+
+
+def _requested_measures(question: str) -> tuple[RequestedMeasure, ...]:
+    """Keep each raw clause's own operation and aggregation."""
+    aggregation = requested_aggregation(question)
+    if aggregation is None:
+        return ()
+    found: list[RequestedMeasure] = []
+    for clause in _MEASURE_CLAUSE.split(question):
+        clause_aggregation = requested_aggregation(clause) or aggregation
+        normalized = normalize_text(clause)
+        if _MARGIN_MEASURE.search(normalized):
+            candidate = RequestedMeasure(operation="average_margin", aggregation=clause_aggregation)
+        elif _POINTS_ALLOWED.search(normalized) and _SCORING_WORD.search(normalized):
+            candidate = RequestedMeasure(operation="points_allowed", aggregation=clause_aggregation)
+        elif _SCORING_WORD.search(normalized):
+            candidate = RequestedMeasure(
+                operation=("points_average" if clause_aggregation == "average" else "points_total"),
+                aggregation=clause_aggregation,
+            )
+        else:
+            continue
+        if candidate not in found:
+            found.append(candidate)
+    return tuple(found) if len(found) > 1 else ()

@@ -49,7 +49,8 @@ def _measure_request(question: str, state: dict[str, Any]) -> bool:
         re.search(
             r"\b(?:per game leader|games played|points per game|minutes per game|"
             r"percentages?|records?|field goals?|free throws?|makes and attempts|"
-            r"(?:shoot|shot|shooting|percentage|better) from (?:three|deep|the line))\b",
+            r"(?:who|which team) did .{1,35} (?:play|face)|"
+            r"(?:shoot|shot|shooting|percentage|better) from (?:three|deep|the line|the field))\b",
             question,
         )
         or (
@@ -218,7 +219,11 @@ class Turn:
             if self.attempt.history and (self.attempt.history[-1].reply.status == "complete")
             else None
         )
-        measure = _measure_request(normalized, state) and kind not in {"lesson", "interpret"}
+        measure = _measure_request(normalized, state) and kind not in {
+            "lesson",
+            "interpret",
+            "strategy",
+        }
         factual = measure or (not kind and wants_facts(message, state))
         tactical = (
             not measure

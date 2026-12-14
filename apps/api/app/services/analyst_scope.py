@@ -17,7 +17,12 @@ from app.models.game import Game
 from app.models.player import Player
 from app.services.query_comparison_specs import ComparisonSpec
 from app.services.query_operation_decisions import classify_operation
-from app.services.query_operations import is_record_request, normalize_text, requested_aggregation
+from app.services.query_operations import (
+    is_record_request,
+    names_outcome_rate,
+    normalize_text,
+    requested_aggregation,
+)
 from app.services.query_resolution import ResolvedQuery
 from app.services.season_scope import explicit_phase, phase_only, resets_season
 
@@ -162,6 +167,9 @@ def apply_inherited_scope(
         q = normalize_text(question)
         own_population = _names_its_own_population(scope) or bool(explicit_phase(q))
         whole_population = resets_season(q) or "archive" in q
+        clears_result = scope.game_result is None and (
+            is_record_request(q) or names_outcome_rate(q)
+        )
         updates: dict[str, Any] = {}
         if not own_population and (prior.get("date_start") or prior.get("date_end") or referential):
             updates["season_type"] = prior.get("season_type")
@@ -182,12 +190,15 @@ def apply_inherited_scope(
         for key in _INHERITED_KEYS:
             if whole_population and key != "player_ids":
                 continue
-            if key == "game_ids" and any(
-                getattr(scope, axis) and getattr(scope, axis) != prior.get(axis)
-                for axis in ("season_type", "home_away", "opponent_id", "game_result")
+            if key == "game_ids" and (
+                (clears_result and prior.get("game_result") and not referential)
+                or any(
+                    getattr(scope, axis) and getattr(scope, axis) != prior.get(axis)
+                    for axis in ("season_type", "home_away", "opponent_id", "game_result")
+                )
             ):
                 continue
-            if key == "game_result" and is_record_request(question):
+            if key == "game_result" and clears_result:
                 continue
             if own_population and (key in _POPULATION_KEYS or key == "periods"):
                 # An explicit new interval or window replaces the previous population

@@ -7,10 +7,12 @@ from typing import Literal
 
 from app.services.query_operations import (
     _KEY_SEQUENCE,
+    _MARGIN_MEASURE,
     _QUARTER_ASK,
     _RANKING_WORD,
     _RUN_ASK,
     _SCORING_RUN,
+    _SCORING_WORD,
     _UNIT_COMPARISON,
     PERCENTAGE_STATS,
     PLAYER_SUBJECT_OPERATIONS,
@@ -19,19 +21,25 @@ from app.services.query_operations import (
     Operation,
     OperationDecision,
     RequestedAggregation,
-    RequestedMeasure,
     _player_stat,
+    _requested_measures,
     _threshold,
     is_record_request,
     normalize_text,
     requested_aggregation,
     tracking_limit,
+    without_outcome_rates,
 )
+from app.services.query_scope_parsing import counting_units
 from app.services.team_aliases import team_ids_in_text
 
 UNSUPPORTED_LIVE = (
     "I can only answer from the archived Knicks games in this release. I have no live, "
     "current, future, injury, trade, standings or betting coverage."
+)
+UNSUPPORTED_CUTOFF = (
+    "I can't verify that cutoff. This lookup supports one score cutoff "
+    "or one counting-stat cutoff for a player."
 )
 UNSUPPORTED_MARGIN_WITHOUT_COUNT = (
     "The archive counts games against a numeric cutoff when the question asks how many. "
@@ -59,14 +67,12 @@ _BEST_DEFENSIVE = re.compile(
     r"\b(?:best|strongest)\s+defensive\s+(?:game|performance|outing)\b"
     r"|\b(?:fewest|least)\s+points\s+allowed\b"
 )
-_COUNT_ASK = re.compile(r"\b(?:how many|number of|count(?:ing)?)\b")
-_MARGIN_MEASURE = re.compile(r"\b(?:margin|margins|point differential|differential)\b")
+_COUNT_ASK = re.compile(r"\b(?:how many|how often|number of|count(?:ing)?)\b")
 _LEADER_ASK = re.compile(
     r"\bwho led\b|\bwho leads\b|\bwho lead\b|\bled the (?:team|knicks|club)\b"
     r"|\bteam leader\b|\bwho (?:had|has|gets|scored|grabbed|recorded|made) the most\b"
     r"|\bwhich player\b.*\b(?:most|led)\b|\btop scorer\b"
 )
-_SCORING_WORD = re.compile(r"\b(?:scor\w*|points?)\b")
 _SHOOTING_WORD = re.compile(r"\b(?:shoot\w*|field goals?|fg)\b")
 _WINS = re.compile(r"\bwins?\b")
 _LOSSES = re.compile(r"\bloss(?:es)?\b")
@@ -128,33 +134,6 @@ _EVENT_INTERVAL = re.compile(
     r"|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|\d{1,2})\s+"
     r"(?:minutes?|seconds?)\s+(?:left|remaining|to play|to go)\b"
 )
-_MEASURE_CLAUSE = re.compile(r"[,;]|\band\b", re.IGNORECASE)
-_POINTS_ALLOWED = re.compile(r"\bpoints? allowed\b|\ballowed\b")
-
-
-def _requested_measures(question: str) -> tuple[RequestedMeasure, ...]:
-    """Keep each raw clause's own operation and aggregation."""
-    aggregation = requested_aggregation(question)
-    if aggregation is None:
-        return ()
-    found: list[RequestedMeasure] = []
-    for clause in _MEASURE_CLAUSE.split(question):
-        clause_aggregation = requested_aggregation(clause) or aggregation
-        normalized = normalize_text(clause)
-        if _MARGIN_MEASURE.search(normalized):
-            candidate = RequestedMeasure(operation="average_margin", aggregation=clause_aggregation)
-        elif _POINTS_ALLOWED.search(normalized) and _SCORING_WORD.search(normalized):
-            candidate = RequestedMeasure(operation="points_allowed", aggregation=clause_aggregation)
-        elif _SCORING_WORD.search(normalized):
-            candidate = RequestedMeasure(
-                operation=("points_average" if clause_aggregation == "average" else "points_total"),
-                aggregation=clause_aggregation,
-            )
-        else:
-            continue
-        if candidate not in found:
-            found.append(candidate)
-    return tuple(found) if len(found) > 1 else ()
 
 
 _FIXED_AGGREGATION: dict[str, RequestedAggregation] = {
@@ -342,10 +321,16 @@ def classify_operation(
         )
     stat = _player_stat(q)
     aggregation = requested_aggregation(q)
-    threshold = _threshold(q)
+    player_cutoff = has_player or ambiguous_player or bool(re.search(r"\b(?:he|she)\b", q))
+    threshold = _threshold(
+        normalize_text(question.replace("%", " percent ")) if "%" in question else q,
+        counting_units=counting_units(metric) if player_cutoff else (),
+    )
+    if threshold == "unsupported":
+        return OperationDecision(reason=UNSUPPORTED_CUTOFF)
     if threshold is not None:
         if _COUNT_ASK.search(q) or re.search(r"\bgames?\b", q):
-            if has_player or ambiguous_player:
+            if player_cutoff:
                 if threshold.subject == "own_points" and (
                     stat is None or stat not in PERCENTAGE_STATS | RATIO_STATS
                 ):
@@ -383,9 +368,10 @@ def classify_operation(
         return OperationDecision(operation="player_leaderboard", aggregation=aggregation)
     if stat is not None and (has_player or ambiguous_player):
         return OperationDecision(operation="player_metric", stat=stat, aggregation=aggregation)
+    population = without_outcome_rates(q)
     if (
-        _WINS.search(q)
-        and _LOSSES.search(q)
+        _WINS.search(population)
+        and _LOSSES.search(population)
         and (_SHOOTING_WORD.search(q) or re.search(r"\b(?:compare|comparison|versus|vs)\b", q))
         and not has_player
     ):
@@ -440,6 +426,8 @@ def classify_operation(
             stat=stat,
             aggregation=_operation_aggregation(operation, aggregation),
         )
+    if (has_player or ambiguous_player) and metric and aggregation:
+        return OperationDecision(operation="player_metric", stat=stat, aggregation=aggregation)
     if _COMPARATIVE_ASK.search(q) and stat is None and metric is None:
         return _clarify_superlative(q)
     if pinned_game:

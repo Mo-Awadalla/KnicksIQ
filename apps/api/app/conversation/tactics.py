@@ -5,18 +5,23 @@ import re
 from collections.abc import Awaitable, Callable
 from typing import Any, get_args
 
+from app.conversation.court_intent import (
+    court_intent,
+    requests_counter,
+    tactical_followup,
+    wing_to_guard,
+)
 from app.conversation.court_reads import project
 from app.conversation.domain import Exchange
 from app.conversation.gate import Violation
 from app.conversation.play_state import (
     Play,
     Verdict,
-    court_intent,
+    explicit_play,
     exposes_instructions,
     flat_object,
     locked_fields,
     opponent_attack,
-    requests_counter,
     verified_play,
 )
 from app.conversation.publication import Publication
@@ -32,7 +37,7 @@ _COURT = re.compile(
     r"handoff\w*|roll\w*|game plan|defend|guard (?:the|their)|help defense|helps? on|post up|"
     r"inbound\w*|paint|crash\w*|need (?:a |one )?(?:bucket|stop)|close with|"
     r"(?:offensive|defensive) rebounds?|transition defense|off (?:the )?ball|on ball|"
-    r"spacing|weak ?side|strong ?side|rotat\w*|isolation|double team|scheme\w*)\b"
+    r"spacing|weak ?side|strong ?side|rotat\w*|isolation|double team|scheme\w*|short roll)\b"
 )
 _ACTION = re.compile(
     r"\b(?:how|where|when|why|what|who)\b.{0,60}\b(?:ball|rim|basket|floor|"
@@ -77,12 +82,16 @@ def tactical(question: str, previous: bool, factual: bool) -> bool:
         q,
     ):
         return True
-    if previous and re.search(r"\b(?:if|should|shouldn t|would|could|why not|instead)\b", q):
+    if previous and (
+        tactical_followup(q)
+        or re.search(r"\b(?:if|should|shouldn t|would|could|why not|instead)\b", q)
+    ):
         return True
     if re.search(r"\b(?:points|minutes|assists?)\b", q):
         return False
     return bool(
         lineup_choice(q)
+        or court_intent(q) == "matchup"
         or _COURT.search(q)
         or _ACTION.search(q)
         or (opponent_attack(q) and court_intent(q) == "timing")
@@ -97,9 +106,17 @@ def tactical(question: str, previous: bool, factual: bool) -> bool:
 _PLAN = (
     "Map a hypothetical basketball play, never narrate. Return ONLY a flat JSON object. "
     "Use action and coverage, then relevant player fields only. action: "
-    + ", ".join(a for a in get_args(Play.model_fields["action"].annotation) if a != "sequence")
+    + ", ".join(
+        a
+        for a in get_args(Play.model_fields["action"].annotation)
+        if a not in {"sequence", "offscreen"}
+    )
     + ". coverage: "
-    + ", ".join(get_args(Play.model_fields["coverage"].annotation))
+    + ", ".join(
+        c
+        for c in get_args(Play.model_fields["coverage"].annotation)
+        if c not in {"matchup", "show", "deny"}
+    )
     + ". Assign distinct Knicks by EXACT supplied name, without titles. Optional fields: "
     "handler (ball), screener (primary screen), wing (off-ball teammate or cutter), "
     "second_screener for an additional screen. On Knicks defense always choose action defend "
@@ -109,6 +126,10 @@ _PLAN = (
     "fields. locked_fields are already filled; supply ONLY the remaining fields. "
     "On Knicks defense, defender guards the ball or protects the rim, helper rotates. "
     "For a switching definition use a guard and big as a hypothetical example. "
+    "A primary matchup change is not a switch at a screen. The defender whose man "
+    "screens starts off the ball. A player running off a screen for a catch does "
+    "not have the ball until the pass reaches him. Do not replace a fan's rejected "
+    "screen with a drive that uses it. "
     "For a scheme choice, don't invent individual assignments. A switch, drop or zone "
     "describe different jobs; don't carry a role label across schemes. "
     "Retain defensive perspective on challenges until possession actually changes. "
@@ -116,8 +137,9 @@ _PLAN = (
     "to needing a stop. For ball handling cues use drive with focus cue. "
     "For a screen, roll or pop require handler and screener. For a drive require handler. "
     "For cut, wing is the cutter. For balance, wing is the player deciding whether to crash. "
-    "Optional focus: teach for definitions, cue for where to look, risk for a downside, "
-    "decision for a choice, read otherwise. On screens only, motion can be reject, slip "
+    "Optional focus: teach only for definitions, cue for where to look, risk for a downside, "
+    "decision for a choice or a conditional recommendation, read otherwise. "
+    "On screens only, motion can be reject, slip "
     "or rescreen. Choose recover if opponents switch back before a mismatch can be used. "
     "Use offball for a stationary spacer. Use other if the main decision is not about "
     "court spacing, assignments, a screen or a rebound. Do not force it into a screen. "
@@ -143,7 +165,9 @@ _REVIEW = (
     "Roster labels may be surnames or nicknames. Hypothetical examples are not past events. "
     "Check who handles the ball before and after a pass, who screens and rolls, which "
     "defender moved and which offensive player was left free. Respect any prohibitions "
-    "from the fan. For a choice, require a recommendation with the tradeoff that matters "
+    "from the fan. Do not confuse removing a defender from an assignment with trading "
+    "opponents during a screen. Do not confuse the screen defender with the ball defender. "
+    "For a choice, require a recommendation with the tradeoff that matters "
     "to this situation, not a definition or a different play. For a lesson, require an "
     "explanation of the requested concept. For timing of a coverage change, require an "
     "observable reason to adjust rather than an arbitrary possession count. "
@@ -176,6 +200,10 @@ async def investigate(
     previous: Play | None,
 ) -> tuple[Play, str] | None:
     q = normalize_text(question)
+    if bound := explicit_play(q, previous, names):
+        answer = project(bound, question, previous)
+        if answer and _publishable(answer):
+            return bound, answer
     fixed = locked_fields(question, previous, names)
     intent = court_intent(q)
     context: dict[str, Any] = {"question": question, "roster": names}
@@ -186,7 +214,7 @@ async def investigate(
     context["locked_fields"] = fixed
     if previous:
         context["previous_play"] = previous.model_dump(exclude_none=True)
-        if requests_counter(question):
+        if requests_counter(q):
             if fixed.get("action") == "defend":
                 context["task"] = (
                     "The opponent still has possession. Change how the Knicks guard the action. "
@@ -203,7 +231,11 @@ async def investigate(
             "Compare the shooting and recovering teams, no named example needed."
         )
     prior_question = history[-1].message if previous and history else ""
-    frame = scenario(question, fixed, previous, names, prior_question)
+    frame = (
+        None
+        if intent == "matchup" or fixed.get("motion") == "reject"
+        else scenario(question, fixed, previous, names, prior_question)
+    )
     if not frame and fixed.keys() == {"handler", "wing"}:
         frame = Scenario(fixed, (), question, previous.roles if previous else {}, ())
     inherited_handler = None
@@ -235,6 +267,8 @@ async def investigate(
                 context["retry"] = str(exc)
         else:
             return None
+        if play.defender and wing_to_guard(q):
+            play = play.model_copy(update={"coverage": "matchup"})
         answer = project(play, question, previous)
         if answer and (not history or answer != history[-1].reply.text):
             return (play, answer) if _publishable(answer) else None
@@ -275,8 +309,11 @@ async def investigate(
         review += " Extract handler, the Knick who has the ball to start the play."
     if intent == "choice":
         writer += "\nGive your choice and weigh what it gains against what it gives up."
-    elif intent == "assignment":
-        writer += "\nIf changing one player's job, account for who covers it for the team."
+    elif intent in {"assignment", "matchup"}:
+        writer += (
+            "\nAnswer the matchup decision, including who gets the original assignment. "
+            "If the user gives alternatives, compare them; don't define an at-screen switch."
+        )
     elif intent == "timing":
         writer += (
             "\nName the observable breakdown that would trigger an adjustment. "

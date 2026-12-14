@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import Any
 
+from app.conversation.game_selection import select_games, window_followup
 from app.conversation.measure_calculation import Population, calculate
 from app.conversation.measure_rankings import qualifying_population, rank
 from app.conversation.measure_request import (
@@ -16,6 +17,7 @@ from app.conversation.measure_request import (
     MeasureSet,
     measures_in,
     mode_for,
+    referenced_shot_measures,
     refers,
     shot_details,
     supported,
@@ -30,6 +32,7 @@ from app.services.query_operations import (
     RANKING_OPERATIONS,
     names_three_point_attempt_share,
     normalize_text,
+    without_outcome_rates,
 )
 from app.services.query_resolution import ResolvedQuery, resolve_query
 from app.services.season_scope import (
@@ -100,7 +103,8 @@ def _axes(
 ) -> tuple[Axis, ...]:
     result: list[Axis] = []
     home, road = bool(re.search(r"\bhome\b", q)), bool(_ROAD.search(q))
-    wins, losses = bool(_WIN.search(q)), bool(_LOSS.search(q))
+    outcome = without_outcome_rates(q)
+    wins, losses = bool(_WIN.search(outcome)), bool(_LOSS.search(outcome))
     if separate_phases(q):
         result.append("phase")
     if home and road:
@@ -264,13 +268,11 @@ async def measure_answer(tools: AnalystTools, saved: dict[str, Any]) -> Answer |
     q = normalize_text(tools.question)
     if (
         not season_matches(tools)
-        or scope.operation_reason
         or scope.periods
         or requested_sources(tools.question)
         or not supported(q)
         or names_three_point_attempt_share(q)
-        or scope.clarification_reason not in {None, "ambiguous_metric"}
-        or scope.operation in RANKING_OPERATIONS | _EXPLICIT_OPERATIONS
+        or scope.clarification_reason == "ambiguous_interval"
     ):
         return None
     if scope.comparison and (
@@ -305,6 +307,55 @@ async def measure_answer(tools: AnalystTools, saved: dict[str, Any]) -> Answer |
             )
         if scope.requires_clarification and scope.clarification_reason != "ambiguous_metric":
             return None
+    if previous and not prior and (saved.get("game_selection") or old.axes):
+        if re.search(r"\b(?:that|they|by round|the venue)\b", q) and not scope.player_ids:
+            prior = previous
+    if scope.clarification_reason == "ambiguous_player":
+        if not (scope.comparison and _TEAM.search(q) and not scope.player_ids):
+            return None
+        scope = scope.model_copy(
+            update={"requires_clarification": False, "clarification_reason": None}
+        )
+    if scope.comparison and scope.comparison.team_metric == "points_per_game":
+        named = switch_mode(named, "average")
+    if prior and prior.relative_game_count:
+        scope, named = window_followup(q, scope, prior, named, old)
+    if not scope.comparison and (
+        selected := await select_games(
+            tools,
+            q,
+            _current_scope(q, scope, prior, ()),
+            prior,
+            named,
+            old,
+            saved.get("game_selection", {}) if prior else {},
+        )
+    ):
+        return _answer(
+            selected.claims,
+            _anchor(tools, selected.scope, selected.spec, game_selection=selected.memory),
+        )
+    if (
+        scope.operation == "player_game_summary"
+        and prior
+        and old.measures
+        and not named
+        and mode_for(q)
+        and _GROUP_REFERENCE.search(q)
+    ):
+        scope = _base(prior)
+    if (
+        scope.operation_reason
+        or scope.clarification_reason not in {None, "ambiguous_metric"}
+        or scope.operation in RANKING_OPERATIONS | _EXPLICIT_OPERATIONS
+    ):
+        return None
+    if prior:
+        extra = referenced_shot_measures(tools.question, old.measures)
+        if extra:
+            named = tuple(dict.fromkeys((*named, *extra)))
+        if "both months" in q and extra:
+            named = tuple(dict.fromkeys((*old.measures, *named)))
     old_leader = saved.get("measure_leader", {}) if previous else {}
     ranking_ask = (
         scope.operation == "player_leaderboard"
@@ -378,10 +429,12 @@ async def measure_answer(tools: AnalystTools, saved: dict[str, Any]) -> Answer |
         and any(m.mode == "average" for m in old.measures)
     ):
         named = switch_mode(named, "average")
-    # Leave existing single-value lookups and mature comparison handlers in place unless
-    # this route supplies information that those handlers cannot preserve.
     shot = any(m.key in SHOTS for m in named)
-    special = any(m.key in {"offensive_rebounds", "defensive_rebounds", "games"} for m in named)
+    special = any(
+        m.key in {"offensive_rebounds", "defensive_rebounds", "games"} or m.mode == "percentage"
+        for m in named
+    )
+    special |= bool(scope.relative_game_count and not scope.player_ids and mode_for(q))
     carry = bool(prior and (saved.get("measure_set") or _GAME_REFERENCE.search(q) or old.axes))
     if not (len(named) > 1 or shot or special or carry or "outcome" in axes or "venue" in axes):
         return None
@@ -399,17 +452,18 @@ async def measure_answer(tools: AnalystTools, saved: dict[str, Any]) -> Answer |
     if cutoff and any(m.key == "record" for m in named):
         base = base.model_copy(update={"player_ids": []})
     if scope.requires_clarification and not (
-        base.player_ids or _TEAM.search(q) or prior and axes or shot and _ROAD.search(q)
-    ):
-        return None
-    if base.player_ids and any(m.key in {"record", "margin", "points_allowed"} for m in named):
-        return None
-    if not (
         base.player_ids
-        or prior
         or _TEAM.search(q)
-        or any(m.key in {"record", "margin", "points_allowed"} for m in named)
+        or prior
+        and (axes or prior.relative_game_count)
+        or shot
+        and _ROAD.search(q)
     ):
+        return None
+    team_only = {"record", "margin", "points_allowed", "win_percentage", "loss_percentage"}
+    if base.player_ids and any(m.key in team_only for m in named):
+        return None
+    if not (base.player_ids or prior or _TEAM.search(q) or any(m.key in team_only for m in named)):
         return None
     if not base.player_ids and any(m.key in {"minutes", "plus_minus"} for m in named):
         return None
@@ -424,6 +478,14 @@ async def measure_answer(tools: AnalystTools, saved: dict[str, Any]) -> Answer |
             )
     spec = MeasureSet(measures=named, axes=axes, opponents=opponents)
     populations = _populations(base, spec)
+    if (
+        prior
+        and prior.relative_game_count
+        and base.relative_game_count
+        and _GROUP_REFERENCE.search(q)
+        and (prior.relative_game_position != base.relative_game_position)
+    ):
+        populations = [Population("", _base(prior)), *populations]
     if cutoff:
         if not (selected := qualifying_population(tools, cutoff, base)):
             return None
@@ -446,7 +508,7 @@ async def measure_answer(tools: AnalystTools, saved: dict[str, Any]) -> Answer |
         prior
         and not axes
         and _COMPARING.search(q)
-        and (full or explicit_phase(q))
+        and (full or explicit_phase(q) or "both months" in q)
         and prior.player_ids == base.player_ids
     ):
         before = _base(prior)

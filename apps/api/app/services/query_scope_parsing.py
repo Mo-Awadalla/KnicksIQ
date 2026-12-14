@@ -168,6 +168,10 @@ def _metric(question: str) -> str | None:
     return "points" if re.search(r"\b(?:did|does) he score\b", q) else None
 
 
+def counting_units(metric: str | None) -> tuple[str, ...]:
+    return tuple(phrase for phrase, canonical in _METRICS.items() if canonical == metric)
+
+
 def games_in_scope(
     games: list[Game],
     *,

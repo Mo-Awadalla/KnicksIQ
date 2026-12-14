@@ -15,6 +15,42 @@ from app.services.query_players import resolve_player_mentions
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+_FAN_NAMES = {
+    "kat": "Karl-Anthony Towns",
+    "mitch": "Mitchell Robinson",
+}
+
+
+def illustrative_example(message: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(?:what|how) (?:could|can|would) (?:i|you) (?:show|illustrate|demonstrate)\b",
+            message,
+            re.I,
+        )
+        and not re.search(r"\b(?:actual|real|specific|from the game|last night)\b", message, re.I)
+    )
+
+
+def compares_total_to_average(question: str, history: tuple[Exchange, ...]) -> bool:
+    return bool(
+        history
+        and history[-1].reply.status == "complete"
+        and re.search(r"\b(?:per game|ppg|rpg|apg|average)\b", normalize_text(history[-1].message))
+        and re.search(r"\b(?:same as|difference between|different from)\b", question, re.I)
+        and re.search(r"\b(?:all season|season total|the whole season)\b", question, re.I)
+    )
+
+
+def roster_aliases(names: list[str]) -> dict[str, str]:
+    labels = set(names)
+    return {
+        alias: label
+        for alias, full_name in _FAN_NAMES.items()
+        if (label := full_name if full_name in labels else full_name.rsplit(" ", 1)[-1]) in labels
+    }
+
+
 _QUIZZES = tuple(
     f"Who led the Knicks in total {stat} in the regular season?"
     for stat in ("points", "assists", "rebounds", "steals", "blocks")
@@ -228,8 +264,12 @@ async def team_context(
         names.append(role)
     if not names:
         return "", {"scope": {}}, []
+    aliases = roster_aliases([player.full_name for player in roster])
+    resolved_message = message
+    for alias, full_name in aliases.items():
+        resolved_message = re.sub(rf"\b{alias}\b", full_name, resolved_message, flags=re.I)
     subjects, ambiguous = resolve_player_mentions(
-        message, roster, typo_threshold=1.0, allow_fuzzy=False
+        resolved_message, roster, typo_threshold=1.0, allow_fuzzy=False
     )
     context = (
         "Some Knicks teammates and where they took shots in the regular season:\n"
@@ -237,6 +277,12 @@ async def team_context(
         + "\nUse shot locations for offense only. Keep teammates on the same side. "
         "Refer to opponents by role. Don't claim that only one player has a skill."
     )
+    if aliases:
+        context += (
+            "\nFan nicknames: "
+            + ", ".join(f"{alias} means {name}" for alias, name in aliases.items())
+            + "."
+        )
     if re.search(
         r"\b(?:title|champions?|championship|contenders?|won it all|win it all)\b", message, re.I
     ):

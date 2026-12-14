@@ -3,7 +3,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from app.conversation.play_state import Play, court_intent, requests_counter
+from app.conversation.court_intent import court_intent, requests_counter, switch_advice
+from app.conversation.play_state import Play
 from app.services.query_operations import normalize_text
 
 
@@ -111,6 +112,14 @@ def _defense(play: Play) -> Read | None:
 
 def _screen(play: Play) -> Read | None:
     ball, pick, wing = play.handler, play.screener, play.wing
+    if play.motion == "reject":
+        ball, pick = ball or "the ball handler", pick or "the screener"
+        return Read(
+            f"Going away from the pick lets {ball} drive if his defender leans toward it.",
+            f"If {pick}'s defender steps up, {pick} can slip behind him for a pass. "
+            f"If that defender stays with {pick}, keep the ball and attack.",
+            f"If neither defender reacts, {ball} hasn't gained an edge.",
+        )
     if not ball or not pick:
         return None
     start = f"I'd have {pick} screen for {ball}"
@@ -122,13 +131,6 @@ def _screen(play: Play) -> Read | None:
         f"If {ball} waits for {pick} to get all the way to the rim, the help can step "
         "across the passing lane. That turns a good look into a turnover."
     )
-    if play.motion == "reject":
-        return Read(
-            f"I'd let {ball} go away from {pick}'s screen if the defender jumps ahead of it.",
-            "The defender has already shifted his weight. Going the other way makes him "
-            "turn around before he can cut off the drive.",
-            late,
-        )
     if play.coverage == "switch":
         return Read(
             f"{start} and slip inside as they switch.",
@@ -234,17 +236,82 @@ def _off_ball(play: Play) -> Read | None:
     )
 
 
+def _matchup_read(play: Play, q: str) -> str | None:
+    if not (defender := play.defender):
+        return None
+    wing = play.helper or "another defender"
+    if "short roll" in q:
+        if re.search(r"\b(?:never|rarely|doesn t|does not|can t)\b.{0,40}\bshort roll\b", q):
+            return (
+                f"I'd try {defender} on the lead guard. If the wing isn't catching on the "
+                f"short roll, {wing} can stay with him without scrambling to cover the middle."
+            )
+        return (
+            f"I'd keep {defender} on the wing if that's who keeps getting the short roll. "
+            "That catch opens the rim or the pass to the corner. I'd have the current guard "
+            "defender fight over screens instead of sending two and handing the wing that catch."
+        )
+    return (
+        f"I'd move {defender} onto the guard if {wing} can hold up against the wing. "
+        "Better ball pressure isn't worth giving the wing an easy catch or drive."
+    )
+
+
+def _show_read(play: Play, q: str) -> str:
+    on_ball = play.defender or "the on-ball defender"
+    screener_defender = play.helper
+    pre_switch = (
+        "Moving him early won't help if they call up his new man. "
+        if re.search(r"\b(?:new man|swap\w* early|before the screen|pre switch)\b", q)
+        else ""
+    )
+    return (
+        f"I'd keep {on_ball} on the ball. {pre_switch}"
+        f"Have {on_ball} fight over the screen while {screener_defender} steps out "
+        f"to slow the drive. Then {screener_defender} can recover to his man on the roll. "
+        "If the pass gets there first, the low defender has to help."
+    )
+
+
+def _offscreen_read(play: Play) -> str:
+    receiver = play.wing
+    if play.coverage == "deny":
+        return (
+            f"I'd have {receiver} cut backdoor. His defender is above the screen, so the "
+            "guard with the ball can pass behind him before help gets there."
+        )
+    return (
+        f"Have another guard pass to {receiver} coming off the screen. "
+        "He can catch on the move against a defender who's chasing, not one who's set."
+    )
+
+
 def project(play: Play, question: str, previous: Play | None) -> str | None:
     q = normalize_text(question)
     intent = court_intent(q)
+    if play.action == "offscreen":
+        return _offscreen_read(play)
+    if play.action == "defend":
+        if play.coverage == "matchup":
+            return _matchup_read(play, q)
+        if play.coverage == "show":
+            return _show_read(play, q)
+        if (
+            play.coverage == "switch"
+            and intent not in {"teach", "choice", "assignment", "timing"}
+            and (switch_advice(q) or play.focus == "decision")
+        ):
+            primary = play.defender or "the on-ball defender"
+            helper = play.helper or "the screener's defender"
+            return (
+                f"I'd switch if {helper} can stay with the ball and {primary} can cover "
+                "the screener. If it creates a mismatch they can attack, fight through "
+                "the screen and keep the matchups."
+            )
     focus = "teach" if intent == "teach" else play.focus
-    if (
-        play.action == "defend"
-        and (
-            intent in {"choice", "assignment", "timing"}
-            or (focus == "decision" and play.coverage == "switch")
-        )
-    ) or (play.action == "balance" and intent == "assignment"):
+    if (play.action == "defend" and intent in {"choice", "assignment", "matchup", "timing"}) or (
+        play.action == "balance" and intent == "assignment"
+    ):
         return None
     if intent == "beat" and play.handler and play.action == "drive":
         return (
@@ -321,6 +388,12 @@ def project(play: Play, question: str, previous: Play | None) -> str | None:
         return None
     if not read:
         return None
+    if (
+        play.motion == "reject"
+        and play.screener
+        and re.search(r"\b(?:shot|look|open|benefit\w*|get\w* the ball)\b", q)
+    ):
+        return read.reason
     if play.action == "drive" and re.search(r"\b(?:rely|dependent|depend|too much)\b", q):
         return (
             f"I'd worry if every good shot needs {play.handler} to beat his man first. "
@@ -353,7 +426,7 @@ def project(play: Play, question: str, previous: Play | None) -> str | None:
     ):
         if (
             focus == "read"
-            and not requests_counter(question)
+            and not requests_counter(q)
             and not re.search(r"\b(?:who|what happens|helps?|leaves?|stays?|covered)\b", q)
         ):
             focus = "cue" if read.cue else "risk"

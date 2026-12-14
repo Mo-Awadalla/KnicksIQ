@@ -29,10 +29,10 @@ from app.services.query_operations import (
     RequestedAggregation,
     RequestedMeasure,
     ThresholdSpec,
-    is_record_request,
     normalize_text,
     player_stat,
     requested_aggregation,
+    result_filter,
 )
 from app.services.query_players import name_candidates, resolve_player_mentions
 from app.services.query_scope_parsing import (
@@ -279,15 +279,7 @@ async def resolve_query(
         if re.search(r"\b(?:road|away)\b", q)
         else None
     )
-    game_result = (
-        None
-        if is_record_request(question)
-        else "W"
-        if re.search(r"\bwins?\b", q)
-        else "L"
-        if re.search(r"\bloss(?:es)?\b", q)
-        else None
-    )
+    game_result = result_filter(q)
 
     periods = _periods(question)
     metric = _metric(question)

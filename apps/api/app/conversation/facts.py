@@ -47,6 +47,7 @@ PERSISTED_STATE_KEYS = (
     "delivered_fact_ids",
     "last_subjects",
     "measure_set",
+    "game_selection",
     "measure_leader",
 )
 UNAVAILABLE = {"status": "unavailable", "message": "Exact season data is unavailable right now."}

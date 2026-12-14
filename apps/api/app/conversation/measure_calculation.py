@@ -20,10 +20,14 @@ class Population:
     scope: ResolvedQuery
     selection: frozenset[int] | None = None
     baseline: str | None = None
+    team: str = "NYK"
 
 
 METRIC_LABELS = {"three_pointers_made": "made three-pointers"}
-_SCORE_MEASURES = frozenset({"points", "points_allowed", "margin", "record", "games"})
+_RESULT_LABELS = {"win_percentage": "win", "loss_percentage": "loss"}
+_SCORE_MEASURES = frozenset(
+    {"points", "points_allowed", "margin", "record", "games", *_RESULT_LABELS}
+)
 
 
 def sample_label(count: int, player: bool) -> str:
@@ -70,18 +74,29 @@ def _value(
     count = len(rows) if player or key not in _SCORE_MEASURES else len(scores)
     if key == "games":
         return sample_label(count, player), count, count
-    if key == "record":
+    if key == "record" or key in _RESULT_LABELS:
         wins = sum(a > b for a, b in scores)
-        return record_label(wins, count), {"wins": wins, "losses": count - wins}, count
+        losses = count - wins
+        if key == "record":
+            return record_label(wins, count), {"wins": wins, "losses": losses}, count
+        result = _RESULT_LABELS[key]
+        hits = wins if result == "win" else losses
+        pct = 100 * hits / count
+        return f"{pct:.1f}% {result} percentage ({hits} of {count})", pct, count
     if key in SHOTS:
         label = SHOTS[key][1]
+        if mode in {"made", "made_average", "attempted", "attempted_average"}:
+            made = mode in {"made", "made_average"}
+            action = "made" if made else "attempted"
+            total = sum(getattr(row, f"{key}_{action}") for row in rows)
+            if made and key == "three_pointers":
+                label = "threes"
+            if mode in {"made_average", "attempted_average"}:
+                average = total / count
+                return f"{average:.1f} {action} {label} per game", average, count
+            return f"{total} {action} {label}", total, count
         makes = sum(getattr(row, f"{key}_made") for row in rows)
         attempts = sum(getattr(row, f"{key}_attempted") for row in rows)
-        if mode == "made":
-            made_label = "threes" if key == "three_pointers" else label
-            return f"{makes} made {made_label}", makes, count
-        if mode == "attempted":
-            return f"{attempts} attempted {label}", attempts, count
         pct = 100 * makes / attempts if attempts else None
         text = (
             f"{pct:.1f}% on {label} ({makes} of {attempts})"
@@ -116,17 +131,17 @@ async def calculate(
         }
         for pop in populations
     ]
-    team_box: dict[int, TeamGameStat] = {}
+    team_box: dict[tuple[int, str], TeamGameStat] = {}
     if not player_ids and keys - _SCORE_MEASURES:
         ids = set().union(*groups)
         if ids:
             team_box = {
-                row.game_id: row
+                (row.game_id, row.team_id): row
                 for row in (
                     await tools.db.scalars(
                         select(TeamGameStat).where(
                             TeamGameStat.release_id == tools.release.id,
-                            TeamGameStat.team_id == "NYK",
+                            TeamGameStat.team_id.in_({pop.team for pop in populations}),
                             TeamGameStat.game_id.in_(ids),
                         )
                     )
@@ -145,7 +160,8 @@ async def calculate(
                 ]
                 name, subject, count = names[pid], f"player:{pid}", len(rows)
             else:
-                rows = [team_box[gid] for gid in games if gid in team_box]
+                team = population.team
+                rows = [team_box[gid, team] for gid in games if (gid, team) in team_box]
                 measured_games = list(games.values())
                 receipts = [tools.receipt(game) for game in measured_games]
                 receipts.extend(
@@ -154,13 +170,16 @@ async def calculate(
                         games[row.game_id],
                         row,
                         collection="team_game_stats",
-                        canonical_id=f"team:{games[row.game_id].nba_game_id}:NYK",
+                        canonical_id=f"team:{games[row.game_id].nba_game_id}:{row.team_id}",
                         project=team_stat_projection,
                     )
                     for row in rows
                 )
-                name, subject, count = "Knicks", "team:NYK", len(games)
+                name = "Knicks" if team == "NYK" else team
+                subject, count = f"team:{team}", len(games)
             scores = [tools.score(game) for game in measured_games] if pid is None else []
+            if population.team != "NYK":
+                scores = [(other, own) for own, other in scores]
             stats = []
             values: dict[str, object] = {}
             for measure in spec.measures:

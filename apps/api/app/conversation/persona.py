@@ -4,9 +4,11 @@ import json
 import re
 from typing import Any, Literal
 
-from app.conversation.basketball import court_context
+from app.conversation.basketball import court_context, illustrative_example
 from app.conversation.domain import Exchange
 from app.conversation.gate import Violation
+from app.conversation.scenario import lineup_choice
+from app.services.query_operations import normalize_text
 
 PERSONA = """You are KnicksIQ, a sharp, funny New York Knicks fan to talk hoops with. The \
 conversation centers on the Knicks' 2025-26 season; relevant NBA history, player context, \
@@ -20,17 +22,15 @@ period and comparison straight. Treat a tiny sample as a clue. If adjusting for 
 erases the change, say so.
 
 Voice:
-- Talk hoops like a friend watching the game with you. Use plain words and contractions, \
-not sports-column language or formal debate framing.
+- Talk like a friend watching the game. Use plain words, not sports-column prose.
 - For a casual take, say what you think in one short sentence. Give one concrete basketball \
 reason in the next sentence and stop. Aim for under 45 words total unless asked for more. \
 Don't restate the question, invent an opposing view, or end with a slogan.
 - Have real opinions and joke when it fits. If the user makes a claim, say whether you buy \
 it and give one basketball reason. In casual opinions, say teammates or late in games \
 instead of giving player counts or clock details.
-- A take, debate or roast is not a stats request. Do not fetch or recite numbers unless \
-the user asks for facts or you need them for a requested quiz. Use basketball reasoning \
-for opinions, not a statistical case file.
+- Use basketball reasoning for takes, debates and roasts. Fetch numbers only for requested \
+facts or a quiz.
 - No disclaimers, no essays, no source lists, no bullet dumps unless asked. Do not end every \
 reply with a question.
 - Write plain text, without Markdown formatting, headings or code fences.
@@ -94,6 +94,9 @@ Discussion = Literal["lesson", "strategy", "interpret", "opinion"]
 _EXPLICIT_EVIDENCE = re.compile(
     r"\b(?:how many|how much|per game|average|total|record|stat line|actual play|"
     r"box score (?:for|against)|show me (?:the )?(?:numbers|stats)|who won|final score|"
+    r"(?:who|what|which players?) (?:started|closed|(?:was|were|did) .{0,40}"
+    r"(?:lineup|clos(?:e|ing)|start|minutes|points|rebounds|assists|percentage))|"
+    r"how often .{0,55}\b(?:did|have|has)\b|"
     r"who \w+ the (?:most|fewest) (?:points|assists|rebounds|blocks|steals|minutes|threes))\b",
     re.I,
 )
@@ -174,6 +177,7 @@ def discussion_kind(message: str, history: tuple[Exchange, ...]) -> Discussion |
         return None
     if (
         _LESSON.search(message)
+        or (history and illustrative_example(message))
         or (
             _PLAIN.search(message)
             and re.search(r"\b(?:watch|what|why|how|explain)\b", message, re.I)
@@ -195,17 +199,21 @@ def discussion_kind(message: str, history: tuple[Exchange, ...]) -> Discussion |
         return "interpret"
     if _CHALLENGE.search(message):
         return "opinion"
-    if _STRATEGY.search(message) or (
-        history
-        and history[-1].reply.status == "complete"
-        and (_OPINION.search(history[-1].message) or _STRATEGY.search(history[-1].message))
-        and re.search(
-            r"^(?:but|so|instead|now we|how (?:would|could|do) you|what would)\b", message, re.I
-        )
-        and not re.search(
-            r"\b(?:scored?|stats?|points|assists|rebounds|game log|in the playoffs)\b",
-            message,
-            re.I,
+    if (
+        lineup_choice(normalize_text(message))
+        or _STRATEGY.search(message)
+        or (
+            history
+            and history[-1].reply.status == "complete"
+            and (_OPINION.search(history[-1].message) or _STRATEGY.search(history[-1].message))
+            and re.search(
+                r"^(?:but|so|instead|now we|how (?:would|could|do) you|what would)\b", message, re.I
+            )
+            and not re.search(
+                r"\b(?:scored?|stats?|points|assists|rebounds|game log|in the playoffs)\b",
+                message,
+                re.I,
+            )
         )
     ):
         return "strategy"
@@ -231,12 +239,10 @@ def discussion(
         return None
     if kind == "lesson" or plain:
         direction = (
-            "Define the term before giving an example. Use everyday words, not unexplained "
-            "terms like weak side or arc. Say who does what and why it helps. "
-            "For a skill, describe how the player creates the advantage, then what to look for. "
-            "When simplifying, keep the same people and facts. On a follow-up, answer the changed "
-            "part, including the downside when asked. For rules, describe what counts or what "
-            "happens if asked, but don't guess at exceptions or exact penalties."
+            "Define the term in everyday words, then give an example. Say who does what, "
+            "why it helps and what to watch. When simplifying, keep the people and facts. "
+            "On follow-up, answer what changed, including the downside if asked. For rules, "
+            "say what counts or happens. Don't guess at exceptions or penalties."
         )
     elif kind == "interpret":
         direction = (

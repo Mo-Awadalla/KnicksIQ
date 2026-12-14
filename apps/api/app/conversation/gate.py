@@ -76,6 +76,9 @@ _CONCEPT = re.compile(
     re.IGNORECASE,
 )
 _TACTIC = re.compile(r"\b(?:two-for-one|fifty-fifty)\b", re.IGNORECASE)
+_SHOT_CHOICE = re.compile(
+    r"^\s*i(?: would|['’]d) (?:take|prefer|choose) the three\s*[.!?]?\s*$", re.I
+)
 _SHOT_OPTION = re.compile(
     r"\b(?:(?:can|could|would|might|should|ability to)|"
     r"(?:creates|leaves|opens up)(?:\s+\w+){0,5}\s+(?:space|room|open|free)"
@@ -276,7 +279,7 @@ def _unbound_number(text: str) -> bool:
         return True
     for match in _CLAUSE.finditer(text):
         clause = match.group()
-        if not _WORD_NUMBER.search(clause):
+        if not _WORD_NUMBER.search(clause) or _SHOT_CHOICE.fullmatch(clause):
             continue
         if (
             _NONASSERTIVE.match(clause)
