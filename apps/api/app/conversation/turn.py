@@ -25,6 +25,7 @@ from app.conversation.provider import (
 )
 from app.conversation.publication import Publication
 from app.conversation.scenario import rule_answer
+from app.conversation.season_brief import JUDGMENT_NOTE, brief_facts, judgment
 from app.conversation.season_request import asks_season
 from app.conversation.store import Attempt, ConversationStore, Fenced, StoreUnavailable
 from app.core.config import Settings
@@ -180,6 +181,8 @@ class Turn:
         )
 
     async def _publish(self, sentence: str) -> None:
+        if self.quality.continuations and sentence.strip() and sentence.strip() in self.text:
+            return
         chunk = sentence if self.text else sentence.lstrip()
         if self.text and not self.text[-1].isspace() and not chunk[:1].isspace():
             chunk = " " + chunk
@@ -213,9 +216,14 @@ class Turn:
         quiz = quiz_turn(self.attempt.history, message)
         prior = self.attempt.history[-1].reply.id if self.attempt.history else ""
         request = fan_request(message)
+        brief = (
+            await brief_facts(self.desk, request.question)
+            if not quiz and not request.premise and judgment(request.question, self.attempt.history)
+            else []
+        )
         kind = (
             "opinion"
-            if request.premise
+            if request.premise or brief
             else persona.discussion_kind(request.question, self.attempt.history)
         )
         state = self.attempt.facts_state
@@ -225,8 +233,10 @@ class Turn:
             if self.attempt.history and (self.attempt.history[-1].reply.status == "complete")
             else None
         )
-        measure = not kind and (
-            _measure_request(normalized, state) or asks_season(request.question, state)
+        measure = (
+            not kind
+            and not brief
+            and (_measure_request(normalized, state) or asks_season(request.question, state))
         )
         factual = measure or (not kind and wants_facts(request.question, state))
         tactical = (
@@ -234,7 +244,7 @@ class Turn:
             and kind not in {"interpret", "opinion"}
             and tactics.tactical(message, bool(previous), factual)
         )
-        if (
+        if not brief and (
             quiz
             or explains_comparison(message, state, prior)
             or (kind == "interpret" and (state.get("sample") or state.get("short_average")))
@@ -293,7 +303,9 @@ class Turn:
             )
             if context and not discussion:
                 messages[0]["content"] += "\n" + context
-            if found and found["status"] == "found":
+            if brief:
+                messages.insert(-1, persona.facts_note(brief, JUDGMENT_NOTE))
+            elif found and found["status"] == "found":
                 messages.insert(-1, persona.facts_note(found["facts"], found.get("message")))
             elif found:
                 messages.insert(-1, persona.lookup_note(found))

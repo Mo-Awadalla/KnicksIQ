@@ -88,6 +88,28 @@ async def test_unsupported_assertion_is_withheld_and_continued(runtime, unsuppor
     assert repair["unpublished_draft"] == unsupported
 
 
+async def test_repair_does_not_repeat_the_delivered_sentence(runtime):
+    opening = "Fair, the record says they are not contenders yet."
+    await plan(
+        runtime,
+        [
+            text_call(f"{opening} Brunson scored forty."),
+            text_call(f"{opening} Close games are the problem."),
+        ],
+    )
+    headers = token()
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
+    ) as client:
+        updates = await turn(client, headers, message("Give me a Knicks take."))
+        persisted = await current(client, headers)
+    public_only(updates)
+    reply = persisted["exchanges"][0]["reply"]
+    assert reply["status"] == "complete"
+    assert reply["text"] == f"{opening} Close games are the problem."
+    assert "".join(data["text"] for kind, data in updates if kind == "delta") == reply["text"]
+
+
 @pytest.mark.parametrize(
     "prose",
     [
