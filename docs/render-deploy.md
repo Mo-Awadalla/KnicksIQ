@@ -116,10 +116,11 @@ monitoring, and secret-rotation procedures.
 
 Current eligibility lives in [the release record](release-evidence/release-record.json),
 not historical deployment claims. `Manual verified release` is workflow_dispatch-only.
-Configure the `production-owner-approved` GitHub environment with required owner reviewers.
-Its `RELEASE_OWNER_APPROVAL_SHA256` secret must equal the reviewed record's SHA-256; the
-workflow cannot manufacture this approval. Configure existing Render service IDs/URLs in
-`services.api` and `services.web` in that record, plus environment credentials.
+The workflow currently has no GitHub environment reviewer or separate record-digest
+secret. The release record still requires evidence and content approvals, including
+evaluation labels and launch. Set the Render service IDs and URLs in `services.api`
+and `services.web`. Supply `RENDER_API_KEY`, `DB_URL`, `QDRANT_URL` and `QDRANT_API_KEY`
+as GitHub Actions secrets available to the repository.
 
 Keep code and evidence commits distinct: the workflow checks out the selected tested code
 commit under `tested/` and the workflow's evidence commit under `evidence/`. This avoids

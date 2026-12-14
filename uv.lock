@@ -964,13 +964,16 @@ dependencies = [
     { name = "structlog" },
 ]
 
-[package.optional-dependencies]
-test = [
-    { name = "fakeredis" },
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "responses" },
-]
+ [package.optional-dependencies]
+ radar = [
+     { name = "numpy" },
+ ]
+ test = [
+     { name = "fakeredis" },
+     { name = "pytest" },
+     { name = "pytest-asyncio" },
+     { name = "responses" },
+ ]
 
 [package.metadata]
 requires-dist = [
@@ -979,18 +982,19 @@ requires-dist = [
     { name = "fakeredis", marker = "extra == 'test'", specifier = ">=2.21" },
     { name = "knicksiq-api", editable = "apps/api" },
     { name = "knicksiq-basketball-core", editable = "packages/basketball-core" },
-    { name = "nba-api", specifier = ">=1.11.4" },
-    { name = "pydantic", specifier = ">=2.6" },
+     { name = "nba-api", specifier = ">=1.11.4" },
+     { name = "numpy", marker = "extra == 'radar'", specifier = ">=2.0" },
+     { name = "pydantic", specifier = ">=2.6" },
     { name = "pydantic-settings", specifier = ">=2.2" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8.0" },
     { name = "pytest-asyncio", marker = "extra == 'test'", specifier = ">=0.23" },
     { name = "redis", specifier = ">=5.0" },
     { name = "responses", marker = "extra == 'test'", specifier = ">=0.25" },
-    { name = "rq", specifier = ">=1.16" },
-    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0" },
-    { name = "structlog", specifier = ">=24.1" },
-]
-provides-extras = ["test"]
+     { name = "rq", specifier = ">=1.16" },
+     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0" },
+     { name = "structlog", specifier = ">=24.1" },
+ ]
+ provides-extras = ["radar", "test"]
 
 [[package]]
 name = "mako"

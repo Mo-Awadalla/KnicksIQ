@@ -4,11 +4,18 @@ import codecs
 import json
 import re
 from collections.abc import AsyncGenerator
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import httpx
+from app.core.logging import get_logger
+from app.evaluation.attempt_ledger import LedgerError
+from app.evaluation.provider_approval import GuardError
+from app.evaluation.provider_guard import require_run_guard
+from app.evaluation.spend_bound import SpendError
 
+logger = get_logger("knicksiq.conversation.provider")
 MAX_STREAM_BYTES = 1_048_576
 MAX_EVENT_BYTES = 65_536
 MAX_TOOL_CALLS = 16
@@ -16,7 +23,7 @@ MAX_TOOL_ARGUMENT_CHARS = 4_096
 _LINE_BREAK = re.compile(r"\r\n|\r|\n")
 
 ProviderFailure = Literal[
-    "http_status", "protocol", "too_large", "truncated", "upstream_error", "transport"
+    "http_status", "protocol", "too_large", "truncated", "upstream_error", "transport", "guard"
 ]
 
 
@@ -190,12 +197,37 @@ async def stream_completion(
     url = config.base_url.rstrip("/") + "/chat/completions"
     headers = {"Authorization": f"Bearer {config.api_key}", "Accept": "text/event-stream"}
     try:
-        async with client.stream("POST", url, json=body, headers=headers) as response:
+        guard = require_run_guard()
+        seq = None
+        request: dict[str, Any] = {"json": body}
+        if guard is not None:
+            guard.prepare(body)
+            raw = httpx.Request("POST", url, json=body).content
+            seq = guard.admit(
+                stage="chat", model=config.model, base_url=config.base_url, request=raw
+            )
+            request = {"content": raw}
+            headers["Content-Type"] = "application/json"
+    except (GuardError, LedgerError, OSError, ValueError, TypeError):
+        raise ProviderError("guard") from None
+    try:
+        async with AsyncExitStack() as stack:
+            if guard is not None:
+                client = await stack.enter_async_context(
+                    httpx.AsyncClient(
+                        timeout=client.timeout, trust_env=False, follow_redirects=False
+                    )
+                )
+            response = await stack.enter_async_context(
+                client.stream("POST", url, headers=headers, **request)
+            )
             if response.status_code != 200:
                 raise ProviderError("http_status", response.status_code)
             events = _Events()
             received = 0
             done = False
+            terminal_usage: Any = None
+            usage_packets = 0
             async for chunk in response.aiter_raw():
                 received += len(chunk)
                 if received > MAX_STREAM_BYTES:
@@ -209,6 +241,11 @@ async def stream_completion(
                     except ValueError as exc:
                         raise ProviderError("protocol") from exc
                     text = _packet(completion, packet)
+                    if guard is not None and completion.finish is not None and "usage" in packet:
+                        # A finish chunk can carry a placeholder before the billing chunk.
+                        if packet["usage"] is not None or usage_packets:
+                            usage_packets += 1
+                            terminal_usage = packet["usage"]
                     if text:
                         yield text
                 if done:
@@ -222,6 +259,17 @@ async def stream_completion(
             if completion.finish is None:
                 raise ProviderError("protocol")
             completion.terminal_received = True
+        if guard is not None and seq is not None:
+            try:
+                if usage_packets != 1 or not guard.settle(seq, terminal_usage):
+                    logger.warning(
+                        "evaluation.usage_unsettled",
+                        attempt=seq,
+                        usage_packets=usage_packets,
+                        reason="invalid_usage" if usage_packets == 1 else "missing_or_duplicate",
+                    )
+            except (GuardError, SpendError, LedgerError, OSError):
+                raise ProviderError("guard") from None
     except httpx.RemoteProtocolError as exc:
         raise ProviderError("truncated") from exc
     except httpx.HTTPError as exc:

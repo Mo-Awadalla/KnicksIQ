@@ -39,8 +39,7 @@ ARCHIVE = (
 JANUARY_BOSTON = ("2026-01-08", "2026-01-22")
 PLAYOFF_BOSTON = ("2026-04-20", "2026-04-22")
 
-# The last five games of the release: their points allowed sum to 477, or 95.4 per game.
-LAST_FIVE_ALLOWED = 477
+LAST_FIVE_ALLOWED = 90 + 95 + 92 + 101 + 99
 LAST_FIVE_AVERAGE = 95.4
 
 _SEED_COUNT = 0
@@ -182,9 +181,9 @@ async def test_compound_measures_survive_the_punctuation_they_were_joined_with(
     assert tools.scope is not None
     claims = _claims(result)
     # Both named measures are delivered, each with its own average.
-    assert claims["points_per_game"][0]["value"] == pytest.approx(100.4)
-    assert claims["margin_per_game"][0]["value"] == pytest.approx(5.1)
-    assert claims["points_per_game"][0]["denominator"] == len(ARCHIVE)
+    assert claims["points_per_game"][0]["value"] == pytest.approx(102.2)
+    assert claims["margin_per_game"][0]["value"] == pytest.approx(6.0)
+    assert claims["points_per_game"][0]["denominator"] == 6
 
 
 # --- points allowed is a per-game measure unless the request says otherwise -----------

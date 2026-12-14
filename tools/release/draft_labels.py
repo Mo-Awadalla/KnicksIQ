@@ -7,6 +7,7 @@ Does not import the analyst, retrieval pipeline, or evaluation response output.
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import sys
@@ -32,10 +33,22 @@ QUESTIONS = ROOT / "apps/api/app/evaluation/questions.jsonl"
 OUTPUT = ROOT / "docs/release-evidence/evaluation-label-review-20260907"
 
 
+REGULAR_SEASON_CASES = {
+    "exact_statistics": frozenset(range(1, 26)),
+    "date_range_last_n": frozenset({1, 2, 3, 5, 7, 8, 10, 11, 12, 13}),
+    "comparisons": frozenset(range(1, 16)) - {7},
+    "aliases_typos": frozenset({1, 4, 6, 8, 9}),
+}
+
+
 def review_cases(payload, cases):
-    canonical = Canonical(payload)
+    archive = Canonical(payload)
+    regular = Canonical(payload, season_type="regular")
     common = {
-        "season_scope": "2025-26 regular season and postseason unless explicitly restricted",
+        "season_scope": (
+            "2025-26 regular season for unqualified statistical aggregates and relative windows; "
+            "explicit dates, game comparisons and narratives retain archive scope"
+        ),
         "player_rate_denominator": (
             "appearances with minutes > 0; last N player games means last N appearances"
         ),
@@ -43,7 +56,84 @@ def review_cases(payload, cases):
         "no_api_outputs_used": True,
         "owner_approval": None,
     }
-    return [CaseReview(canonical).review_case(case) for case in cases], common
+    reviewed = []
+    for case in cases:
+        category, number = case["id"].rsplit("-", 1)
+        canonical = regular if int(number) in REGULAR_SEASON_CASES.get(category, ()) else archive
+        reviewed.append(CaseReview(canonical).review_case(case))
+    return reviewed, common
+
+
+def pending_proposal(previous, labels, labels_sha256, payload):
+    from enrich_expectations import enrich
+    from expectation_subject import Archive
+
+    if previous.get("owner_approval") is not None or previous.get("frozen") is not False:
+        raise ValueError("Regeneration requires an unapproved, unfrozen proposal")
+    if any(case.get("owner_approved") for case in previous["cases"]):
+        raise ValueError("Regeneration cannot rewrite owner-approved cases")
+    proposal = json.loads(json.dumps(previous))
+    by_id = {label["id"]: label for label in labels}
+    if set(by_id) != {case["id"] for case in proposal["cases"]}:
+        raise ValueError("Pending proposal and immutable questions have different case IDs")
+    for case in proposal["cases"]:
+        label = by_id[case["id"]]
+        if case["question"] != label["question"]:
+            raise ValueError(f"Question changed for {case['id']}")
+        case["proposed_expectation"] = label["proposed_label"]
+    proposal, _, unresolved, observations, _ = enrich(proposal, Archive(payload))
+    changes = []
+    for old_case, case in zip(previous["cases"], proposal["cases"], strict=True):
+        old = old_case["proposed_expectation"]
+        updated = case["proposed_expectation"]
+        if old != updated:
+            changes.append(
+                {
+                    "id": case["id"],
+                    "disposition_before": old["disposition"],
+                    "disposition_after": updated["disposition"],
+                    "disposition_requires_adjudication": (
+                        old["disposition"] != updated["disposition"]
+                    ),
+                    "facts_before": old["canonical_facts"],
+                    "facts_after": updated["canonical_facts"],
+                }
+            )
+    proposal["candidate"] = None
+    proposal["labels_sha256"] = labels_sha256
+    proposal["proposed_dispositions"] = dict(
+        Counter(case["proposed_expectation"]["disposition"] for case in proposal["cases"])
+    )
+    return proposal, {
+        "status": "pending_owner_adjudication",
+        "owner_approval": None,
+        "gold_labels_eligible": False,
+        "case_count": len(labels),
+        "semantic_case_count": sum(
+            bool(case["original_semantic_member"]) for case in proposal["cases"]
+        ),
+        "semantic_case_ids": [
+            case["id"] for case in proposal["cases"] if case["original_semantic_member"]
+        ],
+        "preserved_review_fields": [
+            "question",
+            "category",
+            "original_answerable",
+            "original_route",
+            "original_semantic_member",
+            "semantic_targets",
+            "semantic_status",
+            "provisional_canonical_support",
+            "remaining_owner_decisions",
+            "owner_approved",
+        ],
+        "previous_labels_sha256": previous.get("labels_sha256"),
+        "previous_candidate": previous.get("candidate"),
+        "candidate_binding": "Unbound working-tree proposal; parent must bind the final candidate.",
+        "unresolved": unresolved,
+        "observations": observations,
+        "changes": changes,
+    }
 
 
 def main():
@@ -51,9 +141,10 @@ def main():
     parser.add_argument("--baseline", type=Path, default=BASELINE)
     parser.add_argument("--questions", type=Path, default=QUESTIONS)
     parser.add_argument("--output", type=Path, default=OUTPUT)
+    parser.add_argument("--previous-review", type=Path)
     args = parser.parse_args()
     raw = args.baseline.read_bytes()
-    payload = json.loads(raw)
+    payload = json.loads(gzip.decompress(raw) if args.baseline.suffix == ".gz" else raw)
     cases = [json.loads(line) for line in args.questions.read_text().splitlines() if line.strip()]
     labels, policy = review_cases(payload, cases)
     identity = {
@@ -71,6 +162,21 @@ def main():
     labels_path.write_text(
         "".join(json.dumps(label, sort_keys=True, separators=(",", ":")) + "\n" for label in labels)
     )
+    if args.previous_review:
+        proposal, changes = pending_proposal(
+            json.loads(args.previous_review.read_text()),
+            labels,
+            hashlib.sha256(labels_path.read_bytes()).hexdigest(),
+            payload,
+        )
+        changes["identity"] = identity
+        changes["previous_review_sha256"] = hashlib.sha256(
+            args.previous_review.read_bytes()
+        ).hexdigest()
+        (args.output / "expectation-review-proposed.json").write_text(
+            json.dumps(proposal, indent=2) + "\n"
+        )
+        (args.output / "change-summary.json").write_text(json.dumps(changes, indent=2) + "\n")
     summary = {
         "schema_version": 1,
         "identity": identity,

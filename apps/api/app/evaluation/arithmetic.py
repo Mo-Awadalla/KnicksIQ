@@ -11,7 +11,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.evaluation import arithmetic_advanced, arithmetic_box, arithmetic_game, arithmetic_window
+from app.evaluation import (
+    arithmetic_advanced,
+    arithmetic_box,
+    arithmetic_cohort,
+    arithmetic_game,
+    arithmetic_window,
+)
 from app.evaluation.arithmetic_core import (
     EXPANSION_MISMATCH,
     GAME,
@@ -75,6 +81,8 @@ def prove(
     if not rows or len(collections) != len(rows):
         return blocked(UNSUPPORTED)
     oracle = population if population is not None else Population()
+    if view.metric.startswith("cohort:"):
+        return arithmetic_cohort.prove(view, rows, collections, oracle)
     direct = arithmetic_advanced.prove_direct(view, rows, oracle)
     if direct is not None:
         return direct

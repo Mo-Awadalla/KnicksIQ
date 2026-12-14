@@ -59,8 +59,16 @@ async def execute_call(tools: AnalystTools, call: ToolCall) -> ToolResult:
             message=f"Available season: {tools.release.season}.",
         )
     # Resolve model suggestions locally, but they may only narrow the user's scope.
-    scope = await resolve_query(
-        tools.db, call.question, intent=call.name, data_version=tools.release.version
+    scope = (
+        tools.scope
+        if call.question == tools.question
+        else await resolve_query(
+            tools.db,
+            call.question,
+            intent=call.name,
+            data_version=tools.release.version,
+            previous_phase=tools.scope.season_type,
+        )
     )
     if scope.requires_clarification:
         return ToolResult(
@@ -102,6 +110,7 @@ async def execute_call(tools: AnalystTools, call: ToolCall) -> ToolResult:
                     "aggregation",
                     "relative_game_count",
                     "relative_game_position",
+                    "team_game_window",
                 )
             },
         }

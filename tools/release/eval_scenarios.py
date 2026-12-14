@@ -142,6 +142,8 @@ from eval_scenarios_semantics import (
 from eval_scenarios_service import (
     scenario_collect_service_needs_guard_proof,
     scenario_collect_service_run_stamp,
+    scenario_first_metered_case,
+    scenario_late_missing_receipt,
     scenario_runner_service_refuses_without_inputs,
     scenario_score_service_requires_attestation,
 )
@@ -198,6 +200,8 @@ SCENARIOS: dict[str, Callable[[Path], list[str]]] = {
     "budget_seal_fences_and_origin_denied": scenario_budget_seal_fences_and_origin_denied,
     "collect_service_needs_guard_proof": scenario_collect_service_needs_guard_proof,
     "collect_service_run_stamp": scenario_collect_service_run_stamp,
+    "first_metered_case": scenario_first_metered_case,
+    "late_missing_receipt": scenario_late_missing_receipt,
     "score_service_requires_attestation": scenario_score_service_requires_attestation,
     "runner_service_refuses_without_inputs": scenario_runner_service_refuses_without_inputs,
     "collect_ignores_ambient_proxy": scenario_collect_ignores_ambient_proxy,

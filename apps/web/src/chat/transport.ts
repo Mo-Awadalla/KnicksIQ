@@ -150,7 +150,12 @@ export async function turn(
       signal,
     })
   )
-  if (!response.headers.get('content-type')?.startsWith('text/event-stream')) {
+  const mediaType = response.headers
+    .get('content-type')
+    ?.split(';', 1)[0]
+    .trim()
+    .toLowerCase()
+  if (mediaType !== 'text/event-stream') {
     await response.body?.cancel()
     throw new ChatFailure('unknown')
   }
@@ -159,7 +164,12 @@ export async function turn(
   const decoder = new TextDecoder('utf-8', { fatal: true })
   let buffer = ''
   let bytes = 0
-  let terminal = false
+  let accepted = false
+  let streamed = ''
+  let terminal: Extract<ChatEvent, { kind: 'settled' | 'recovery' }> | null =
+    null
+  const exchangeId =
+    command.kind === 'message' ? command.request_id : command.exchange_id
   try {
     while (true) {
       const chunk = await reader.read()
@@ -198,13 +208,52 @@ export async function turn(
         const event = eventSchema.parse({ ...parsed, kind: name })
         if (event.request_id !== command.request_id)
           throw new ChatFailure('unknown')
-        terminal = event.kind === 'settled' || event.kind === 'recovery'
-        receive(event)
+        switch (event.kind) {
+          case 'accepted':
+            if (
+              accepted ||
+              event.exchange_id !== exchangeId ||
+              event.revision !== command.expected_revision + 1
+            )
+              throw new ChatFailure('unknown')
+            accepted = true
+            receive(event)
+            break
+          case 'delta':
+          case 'checking':
+            if (!accepted) throw new ChatFailure('unknown')
+            if (event.kind === 'delta') streamed += event.text
+            receive(event)
+            break
+          case 'settled': {
+            const exchange = event.snapshot.exchanges.find(
+              (item) => item.id === exchangeId
+            )
+            if (
+              event.snapshot.revision !== command.expected_revision + 2 ||
+              !exchange ||
+              exchange.reply.id !== command.request_id ||
+              exchange.reply.status === 'writing' ||
+              (exchange.reply.status === 'complete' &&
+                !exchange.reply.text.trim()) ||
+              (streamed !== '' && exchange.reply.text !== streamed) ||
+              (command.kind === 'message' &&
+                exchange.message !== command.message)
+            )
+              throw new ChatFailure('unknown')
+            terminal = event
+            break
+          }
+          case 'recovery':
+            terminal = event
+            break
+        }
       }
       if (buffer.length > 100_000) throw new ChatFailure('unknown')
     }
     buffer += decoder.decode()
     if (buffer.trim() || !terminal) throw new ChatFailure('unknown')
+    receive(terminal)
   } finally {
     await reader.cancel().catch(() => {})
   }

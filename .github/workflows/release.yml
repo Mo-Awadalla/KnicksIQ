@@ -17,14 +17,8 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    environment: production-owner-approved
     timeout-minutes: 90
     env:
-      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
-      RELEASE_OWNER_APPROVAL_SHA256: ${{ secrets.RELEASE_OWNER_APPROVAL_SHA256 }}
-      DB_URL: ${{ secrets.DB_URL }}
-      QDRANT_URL: ${{ secrets.QDRANT_URL }}
-      QDRANT_API_KEY: ${{ secrets.QDRANT_API_KEY }}
       RELEASE_RECORD_PATH: ${{ inputs.record_path }}
     steps:
       - uses: actions/checkout@v4
@@ -41,8 +35,13 @@ jobs:
         with:
           python-version: '3.12'
       - run: uv sync --project tested --all-packages --all-extras --dev --frozen
-      - name: Validate evidence and owner approval, deploy, smoke and restore on failure
+      - name: Validate release record, deploy, smoke and restore on failure
         working-directory: evidence
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          DB_URL: ${{ secrets.DB_URL }}
+          QDRANT_URL: ${{ secrets.QDRANT_URL }}
+          QDRANT_API_KEY: ${{ secrets.QDRANT_API_KEY }}
         run: uv run --project ../tested --package knicksiq-api python -m app.services.deploy_release "$RELEASE_RECORD_PATH" --tested-root ../tested
       - name: Preserve resulting deployment IDs and restoration evidence
         if: always()

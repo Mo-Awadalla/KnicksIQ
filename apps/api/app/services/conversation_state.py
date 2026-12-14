@@ -7,6 +7,7 @@ from datetime import date
 from typing import Literal
 
 from app.services.query_resolution import ResolvedQuery
+from app.services.season_scope import SeasonFilter
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -21,7 +22,7 @@ class ConversationState(BaseModel):
     date_start: date | None = None
     date_end: date | None = None
     periods: list[int] = Field(default_factory=list, max_length=16)
-    season_type: Literal["regular", "play_in", "playoffs"] | None = None
+    season_type: SeasonFilter | None = None
     home_away: Literal["home", "away"] | None = None
     game_result: Literal["W", "L"] | None = None
     metric: str | None = Field(default=None, max_length=64)

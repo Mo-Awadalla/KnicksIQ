@@ -29,6 +29,8 @@ export function Chat({ conversation }: { conversation: Conversation }) {
   const busy = ['sending', 'writing', 'checking', 'stopping'].includes(
     view.lifecycle
   )
+  const showStarters =
+    view.snapshot.exchanges.length === 0 && view.lifecycle === 'ready'
   const canSend =
     view.lifecycle === 'ready' && !view.submission && Boolean(view.draft.trim())
   const status =
@@ -96,33 +98,31 @@ export function Chat({ conversation }: { conversation: Conversation }) {
           aria-label='Conversation'
         >
           <ScrollAreaContent className='transcript-content'>
-            {view.snapshot.exchanges.length === 0 &&
-              view.lifecycle === 'ready' && (
-                <section
-                  className='empty-chat'
-                  aria-label='Start a conversation'
-                >
-                  <h1>All Knicks. What’s your take?</h1>
-                  <p>The 2025–26 season, the arguments, the what-ifs.</p>
-                  <div className='starters'>
-                    {starters.map((starter) => (
-                      <Button
-                        key={starter}
-                        className='starter'
-                        onClick={() => {
-                          conversation.setDraft(starter)
-                          composer.current?.focus()
-                        }}
-                      >
-                        {starter}
-                        <ArrowUp aria-hidden='true' size={15} />
-                      </Button>
-                    ))}
-                  </div>
-                </section>
-              )}
+            {showStarters ? (
+              <section className='empty-chat' aria-label='Start a conversation'>
+                <h1>All Knicks. What’s your take?</h1>
+                <p>The 2025–26 season, the arguments, the what-ifs.</p>
+                <div className='starters'>
+                  {starters.map((starter) => (
+                    <Button
+                      key={starter}
+                      className='starter'
+                      onClick={() => {
+                        conversation.setDraft(starter)
+                        composer.current?.focus()
+                      }}
+                    >
+                      {starter}
+                      <ArrowUp aria-hidden='true' size={15} />
+                    </Button>
+                  ))}
+                </div>
+              </section>
+            ) : (
+              <h1 className='sr-only'>KnicksIQ conversation</h1>
+            )}
             {view.snapshot.exchanges.map((exchange) => (
-              <section
+              <article
                 className='exchange'
                 key={exchange.id}
                 aria-label='Chat exchange'
@@ -155,7 +155,7 @@ export function Chat({ conversation }: { conversation: Conversation }) {
                       Retry reply
                     </Button>
                   )}
-              </section>
+              </article>
             ))}
             {view.submission && (
               <section

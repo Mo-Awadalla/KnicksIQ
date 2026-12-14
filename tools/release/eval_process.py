@@ -160,6 +160,9 @@ def clean_env(
                 "AI_BASE_URL": binding.provider_base_url,
                 "AI_CHAT_MODEL": binding.provider_model,
                 "OPENROUTER_ALLOWED_MODELS": json.dumps([binding.provider_model]),
+                "OPENROUTER_MONTHLY_CUTOFF_USD": str(
+                    binding.spend_bound.max_total_nano_usd / 1_000_000_000
+                ),
                 ENV_CONFIG: str(service.config_path),
                 ENV_CONFIG_SHA256: binding.config_sha256,
             }

@@ -15,6 +15,13 @@ if TYPE_CHECKING:
     from app.services.analyst_tools import AnalystTools
 from app.services.analyst_player_stats import METRICS
 
+BOX_STATS = ("points", "rebounds", "assists", "turnovers")
+
+
+def box_line(values: dict[str, Any]) -> str:
+    fields = [f"{values[k]:g} {k.removesuffix('s') if values[k] == 1 else k}" for k in BOX_STATS]
+    return ", ".join(fields[:-1]) + " and " + fields[-1]
+
 
 def discover(tools: AnalystTools, scope: ResolvedQuery, games: list[Game]) -> ToolResult:
     game_map = {g.id: g for g in games}
@@ -36,16 +43,12 @@ def discover(tools: AnalystTools, scope: ResolvedQuery, games: list[Game]) -> To
         metrics = [scope.metric] if scope.metric in METRICS else ["box_score"]
         claims = []
         for metric in metrics:
-            values = {
-                key: getattr(stat, key) for key in ("points", "rebounds", "assists", "turnovers")
-            }
-            value = values if metric == "box_score" else getattr(stat, metric)
-            line = (
-                f"{stat.points} points, {stat.rebounds} rebounds, "
-                f"{stat.assists} assists and {stat.turnovers} turnovers"
-                if metric == "box_score"
-                else f"{value} {metric}"
-            )
+            if metric == "box_score":
+                value = {key: getattr(stat, key) for key in BOX_STATS}
+                line = box_line(value)
+            else:
+                value = getattr(stat, metric)
+                line = f"{value} {metric}"
             claims.append(
                 tools.claim(
                     subject=subject,

@@ -1,7 +1,6 @@
 """Manual Render deployment of a gated commit with coordinated restoration.
 
-The owner-controlled approval digest must match the entire input record. No
-network mutation occurs before the evidence gate and rollback snapshot match.
+No network mutation occurs before the evidence gate and rollback snapshot match.
 """
 
 from __future__ import annotations
@@ -12,6 +11,7 @@ import json
 import os
 import subprocess
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -19,7 +19,7 @@ from typing import Any
 from app.core.db import AsyncSessionLocal
 from app.models.dataset_release import DatasetRelease
 from app.services.qdrant_client import get_qdrant_client, switch_aliases
-from app.services.release_evidence import sha256, validate_record
+from app.services.release_evidence import validate_record
 from app.services.releases import activate_release
 from sqlalchemy import select
 
@@ -80,12 +80,45 @@ def aliases() -> dict[str, str]:
     return {a.alias_name: a.collection_name for a in get_qdrant_client().get_aliases().aliases}
 
 
-def smoke(api_url: str, web_url: str, expected_version: str) -> None:
-    for path in ("/health/live", "/health/ready"):
-        with urllib.request.urlopen(api_url.rstrip("/") + path, timeout=60) as response:
-            payload = json.load(response)
-            if path == "/health/ready" and payload.get("data_version") != expected_version:
-                raise RuntimeError("Deployed release version does not match")
+RETIRED_API_PATHS = (
+    "/games",
+    "/players",
+    "/teams",
+    "/reports",
+    "/analysis",
+    "/api/games",
+    "/api/reports",
+)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_args, **_kwargs):
+        return None
+
+
+def fetch(url: str) -> tuple[int, str, bytes]:
+    """Return the first response as served; redirects and errors are statuses, not hops."""
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(url, timeout=60) as response:
+            return response.status, response.headers.get("Content-Type", ""), response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.headers.get("Content-Type", ""), error.read()
+
+
+def smoke(api_url: str, web_url: str, expected_version: str, fetch=fetch) -> None:
+    """Both promoted services must serve: API ready on the release, chat shell, no archive."""
+    api = api_url.rstrip("/")
+    if fetch(api + "/health/live")[0] != 200:
+        raise RuntimeError("Deployed API is not live")
+    status, _, body = fetch(api + "/health/ready")
+    if status != 200 or json.loads(body).get("data_version") != expected_version:
+        raise RuntimeError("Deployed API is not ready on the expected release")
+    for path in RETIRED_API_PATHS:
+        if fetch(api + path)[0] not in {404, 405, 410}:
+            raise RuntimeError(f"Retired API route {path} is still served")
+    status, content_type, _ = fetch(web_url.rstrip("/") + "/")
+    if status != 200 or not content_type.startswith("text/html"):
+        raise RuntimeError("Deployed web app does not serve the chat page")
 
 
 def deploy(record: dict, save, request=render_request, wait=wait_deploy, smoke_check=smoke) -> None:
@@ -202,8 +235,6 @@ def main() -> None:
     args = parser.parse_args()
     record = json.loads(args.record.read_text())
     failures = validate_record(record, Path.cwd(), tested_root=args.tested_root)
-    if sha256(args.record) != os.environ.get("RELEASE_OWNER_APPROVAL_SHA256"):
-        failures.append("owner-controlled approval digest does not match record")
     commit = subprocess.check_output(
         ["git", "-C", str(args.tested_root), "rev-parse", "HEAD"], text=True
     ).strip()

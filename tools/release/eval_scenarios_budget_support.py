@@ -114,9 +114,9 @@ def spend_for_scenarios() -> SpendBound:
             "max_total_nano_usd": 2_000_000_000,
             "model_context_tokens": 1_048_576,
             "max_completion_tokens": 1200,
-            "prompt_nano_usd_per_token": 45,
-            "completion_nano_usd_per_token": 500,
-            "provider_tags": ["open-inference/fp4", "morph/fp8", "baidu/fp8", "wafer/us"],
+            "prompt_nano_usd_per_token": 50,
+            "completion_nano_usd_per_token": 480,
+            "provider_tags": ["wafer/us"],
             "pricing_sha256": "1" * 64,
             "endpoints_sha256": "2" * 64,
         }

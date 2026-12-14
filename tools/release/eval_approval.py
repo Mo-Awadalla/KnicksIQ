@@ -39,9 +39,9 @@ from app.evaluation.provider_approval import (
     approval_payload,
     load_approval,
 )
-from app.evaluation.provider_funding import FundingError, verify_provider_funding
+from app.evaluation.provider_funding import FundingError, live_spend_bound, verify_provider_funding
 from app.evaluation.provider_guard import RunBinding, issue_run_binding
-from app.evaluation.spend_bound import MAX_ATTEMPTS, SpendBound, SpendError
+from app.evaluation.spend_bound import MAX_ATTEMPTS, PROVIDER_BASE_URL, SpendBound, SpendError
 from eval_process import (
     ARTIFACTS,
     DEFAULT_REDIS_URL,
@@ -198,6 +198,10 @@ def service_settings(
         )
     try:
         verify_provider_funding(approval.provider_origin, api_key)
+        if approval.provider_origin == PROVIDER_BASE_URL:
+            approved = approval.spend_bound
+            if live_spend_bound(approved.max_total_nano_usd) != approved:
+                raise FundingError("The approved price evidence no longer matches the live route")
     except FundingError as exc:
         raise RunnerFailure(str(exc)) from exc
     redis_url = validate_redis_url(args.redis_url or DEFAULT_REDIS_URL)

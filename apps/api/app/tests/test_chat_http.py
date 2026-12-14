@@ -28,7 +28,7 @@ from app.tests.support.chat_client import (
     token,
     turn,
 )
-from app.tests.support.conversation_runtime import ConversationRuntime, free_port
+from app.tests.support.conversation_runtime import ConversationRuntime
 
 __all__ = ["runtime"]
 
@@ -217,7 +217,7 @@ async def test_lookup_reference_expands_real_fixture_fact(runtime):
         items = await turn(
             client,
             token(),
-            message("How many points did Jalen Brunson score against Boston on January 1, 2026?"),
+            message("Tell me about Brunson and Boston."),
         )
         public_only(items)
         text = settled(items)["exchanges"][0]["reply"]["text"]
@@ -331,7 +331,7 @@ async def test_fragmented_tool_call_and_usage_only_packet(runtime):
         items = await turn(
             client,
             token(),
-            message("How many points did Brunson score against Boston on January 1, 2026?"),
+            message("Tell me about Brunson and Boston."),
         )
         text = settled(items)["exchanges"][0]["reply"]["text"]
         assert "20" in text and "Brunson" in text
@@ -339,9 +339,7 @@ async def test_fragmented_tool_call_and_usage_only_packet(runtime):
 
 
 async def test_missing_credentials_are_not_mock_success(tmp_path):
-    runtime = ConversationRuntime(
-        tmp_path, free_port(), free_port(), free_port(), {"AI_API_KEY": ""}
-    )
+    runtime = ConversationRuntime(tmp_path, overrides={"AI_API_KEY": ""})
     try:
         await runtime.start()
         async with httpx.AsyncClient(
@@ -359,9 +357,7 @@ async def test_missing_credentials_are_not_mock_success(tmp_path):
 
 
 async def test_budget_cutoff_prevents_provider_call(tmp_path):
-    runtime = ConversationRuntime(
-        tmp_path, free_port(), free_port(), free_port(), {"OPENROUTER_MONTHLY_CUTOFF_USD": "0.001"}
-    )
+    runtime = ConversationRuntime(tmp_path, overrides={"OPENROUTER_MONTHLY_CUTOFF_USD": "0.001"})
     try:
         await runtime.start()
         async with httpx.AsyncClient(

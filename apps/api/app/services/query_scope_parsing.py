@@ -9,16 +9,23 @@ from __future__ import annotations
 
 import calendar
 import re
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal
 
 from app.models.game import Game
 from app.services.query_comparison_specs import MONTH_NAMES
 from app.services.query_operations import normalize_text
+from app.services.season_scope import SeasonFilter, admits_phase
 
-INTERVAL_WORDING = re.compile(r"\b(between|from|through|until)\b")
+INTERVAL_WORDING = re.compile(r"\b(between|from|through|until|since|before|after)\b")
 
 _METRICS = {
+    "ppg": "points",
+    "apg": "assists",
+    "rpg": "rebounds",
+    "mpg": "minutes",
+    "minutes": "minutes",
+    "playing time": "minutes",
     "point": "points",
     "points": "points",
     "scoring": "points",
@@ -52,6 +59,7 @@ _MONTH_YEAR = re.compile(
 def _periods(question: str) -> list[int]:
     q = normalize_text(question)
     values = {int(value) for value in re.findall(r"\bq([1-9])\b", q)}
+    values.update(int(value) for value in re.findall(r"\b([1-4])q\b", q))
     values.update(int(value) for value in re.findall(r"\b([1-9])(?:st|nd|rd|th) quarter\b", q))
     values.update(int(value) for value in re.findall(r"\bquarter\s+([1-9])\b", q))
     for period, ordinal in enumerate(("first", "second", "third", "fourth"), start=1):
@@ -88,6 +96,24 @@ def _month_day_dates(q: str, games: list[Game]) -> list[date]:
         except ValueError:
             continue
     return resolved
+
+
+def directional_dates(q: str, day: date) -> tuple[date | None, date | None]:
+    """Translate a single directional date into inclusive archive bounds."""
+    match = re.search(
+        r"\b(after|before|since|through|from)\s+(?=20\d{2} \d{2} \d{2}\b|(?:"
+        + "|".join(MONTH_NAMES)
+        + r") \d{1,2}\b)",
+        q,
+    )
+    if not match:
+        return day, day
+    direction = match.group(1)
+    if direction == "before":
+        return None, day - timedelta(days=1)
+    if direction == "through":
+        return None, day
+    return day + timedelta(days=direction == "after"), None
 
 
 def _named_year(q: str) -> int | None:
@@ -136,21 +162,21 @@ def _month_interval(
 
 def _metric(question: str) -> str | None:
     q = normalize_text(question)
-    return next(
-        (
-            metric
-            for phrase, metric in sorted(_METRICS.items(), key=lambda item: -len(item[0]))
-            if re.search(rf"\b{re.escape(phrase)}\b", q)
-        ),
-        None,
-    )
+    for phrase, metric in sorted(_METRICS.items(), key=lambda item: -len(item[0])):
+        if re.search(rf"\b{re.escape(phrase)}\b", q):
+            return metric
+    return "points" if re.search(r"\b(?:did|does) he score\b", q) else None
+
+
+def counting_units(metric: str | None) -> tuple[str, ...]:
+    return tuple(phrase for phrase, canonical in _METRICS.items() if canonical == metric)
 
 
 def games_in_scope(
     games: list[Game],
     *,
     opponent_id: str | None,
-    season_type: Literal["regular", "play_in", "playoffs"] | None,
+    season_type: SeasonFilter | None,
     home_away: Literal["home", "away"] | None,
     date_start: date | None,
     date_end: date | None,
@@ -170,7 +196,7 @@ def games_in_scope(
     if dates:
         candidates = [game for game in candidates if game.game_date in dates]
     if season_type:
-        candidates = [game for game in candidates if game.season_type == season_type]
+        candidates = [game for game in candidates if admits_phase(season_type, game.season_type)]
     if home_away == "home":
         candidates = [game for game in candidates if game.home_team_id == "NYK"]
     elif home_away == "away":

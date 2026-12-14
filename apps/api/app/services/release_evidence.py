@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from app.evaluation.scoring_metrics import GATE_THRESHOLDS
+from app.services.release_evaluation import scorer_failures
 
 REQUIRED_CHECKS = (
     "active_archive_identity",
@@ -63,10 +63,17 @@ def validate_record(
             failures.append("deployment blueprint requires $2 cutoff and allowlisted chat model")
     except (OSError, ValueError, TypeError, KeyError, StopIteration, yaml.YAMLError):
         failures.append("deployment blueprint missing or invalid")
+    hashes = record.get("hashes", {})
+    candidate = record.get("candidate", {})
     for name in ("data", "bundle", "evaluation"):
-        if not re.fullmatch(r"[0-9a-f]{64}", str(record.get("hashes", {}).get(name, ""))):
+        if not re.fullmatch(r"[0-9a-f]{64}", str(hashes.get(name, ""))):
             failures.append(f"missing {name} hash")
+    if hashes.get("bundle") != candidate.get("bundle_sha256"):
+        failures.append("candidate: bundle hash must match the candidate archive bundle")
     evidence = record.get("checks", {})
+    if hashes.get("evaluation") != evidence.get("evaluation", {}).get("sha256"):
+        failures.append("evaluation: evaluation hash must be the scorer report content hash")
+    questions = (tested_root or root) / "apps/api/app/evaluation/questions.jsonl"
     for name in REQUIRED_CHECKS:
         item = evidence.get(name, {})
         if item.get("status") != "passed" or item.get("tested_commit") != commit:
@@ -75,26 +82,20 @@ def validate_record(
         path = root / str(item.get("path", ""))
         if not path.is_file() or sha256(path) != item.get("sha256"):
             failures.append(f"{name}: evidence content hash mismatch or missing file")
-    for mode in ("evaluation", "evaluation_services_disabled"):
-        metrics = evidence.get(mode, {}).get("metrics", {})
-        for name, minimum in GATE_THRESHOLDS.items():
-            value = metrics.get(name)
-            if type(value) not in (int, float) or not minimum <= value <= 1:
-                failures.append(f"{mode}: {name} must be >= {minimum}")
-        if metrics.get("grounding_answer_case_count") != 58:
-            failures.append(f"{mode}: all 58 answer cases required for internal evidence grounding")
-        if metrics.get("query_count") != 120 or metrics.get("missing_labels") != 0:
-            failures.append(f"{mode}: all 120 reviewed labels required")
-        if metrics.get("original_semantic_case_count") != 50:
-            failures.append(f"{mode}: all 50 original semantic cases required")
-        if (
-            metrics.get("narrative_query_count") != 20
-            or metrics.get("narrative_missing_cases") != 0
-            or metrics.get("narrative_duplicate_cases") != 0
-            or metrics.get("narrative_invalid_cases") != 0
-        ):
-            failures.append(
-                f"{mode}: 20 complete, distinct, valid narrative retrieval cases required"
+        elif name == "evaluation_services_disabled":
+            version = candidate.get("data_version")
+            if not _verified_outage(path, questions, commit, version):
+                failures.append(f"{name}: all 120 interruptions and recoveries must be verified")
+        elif name == "evaluation":
+            failures.extend(
+                scorer_failures(
+                    path,
+                    questions,
+                    commit=commit,
+                    data_version=candidate.get("data_version"),
+                    source_sha256=candidate.get("source_sha256"),
+                    tested_identity=_tested_identity(tested_root),
+                )
             )
     load = evidence.get("warm_load", {}).get("metrics", {})
     if not (
@@ -124,6 +125,41 @@ def validate_record(
     ):
         failures.append("missing coordinated rollback targets")
     return failures
+
+
+def _tested_identity(tested_root: Path | None) -> dict[str, Any] | None:
+    """The deployable checkout must be the exact clean source the scorer evaluated."""
+    if tested_root is None:
+        return None
+    from app.evaluation.candidate_identity import candidate_identity
+
+    try:
+        return candidate_identity(tested_root.resolve())
+    except RuntimeError:
+        return {"unidentifiable": str(tested_root)}
+
+
+def _verified_outage(path: Path, questions: Path, commit: str | None, version: str | None) -> bool:
+    from app.evaluation.labels import load_questions
+
+    try:
+        rows, digest = load_questions(questions)
+        report = json.loads(path.read_bytes())
+        return (
+            report["schema"] == "provider-outage-v1"
+            and report["tested_commit"] == commit
+            and report["questions_sha256"] == digest
+            and len(rows) == 120
+            and bool(version)
+            and report["data_version"] == version
+            and report["cases"].keys() == {row["id"] for row in rows}
+            and all(
+                case["interrupted"] is True and case["recovered"] is True
+                for case in report["cases"].values()
+            )
+        )
+    except (OSError, AttributeError, TypeError, ValueError, KeyError):
+        return False
 
 
 def render(record: dict[str, Any], failures: list[str]) -> str:

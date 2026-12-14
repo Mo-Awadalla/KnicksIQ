@@ -1,0 +1,51 @@
+name: Refresh offline NBA statistical profiles
+on:
+  schedule:
+    - cron: '45 12 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: knicksiq-stat-radar
+  cancel-in-progress: false
+jobs:
+  refresh:
+    if: vars.RADAR_NIGHTLY_ENABLED == 'true'
+    environment: radar-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.8.6'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: uv sync --frozen --package knicksiq-worker --extra radar --no-dev
+      - uses: actions/cache@v4
+        with:
+          path: release-artifacts/radar-source/espn-*.json
+          key: radar-games-${{ github.run_id }}
+          restore-keys: radar-games-
+      - name: Refresh staging stats and verify the inactive Qdrant index
+        env:
+          RADAR_DATABASE_URL: ${{ secrets.RADAR_DATABASE_URL }}
+          RADAR_QDRANT_URL: ${{ secrets.RADAR_QDRANT_URL }}
+          RADAR_QDRANT_API_KEY: ${{ secrets.RADAR_QDRANT_API_KEY }}
+        run: >-
+          .venv/bin/python -m tools.radar.refresh --nightly --fetch --publish --remote
+          --source release-artifacts/radar-source --out release-artifacts/radar-build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: radar-verification-${{ github.run_id }}
+          path: |
+            release-artifacts/radar-build/*/diagnostics.json
+            release-artifacts/radar-build/*/coverage.json
+            release-artifacts/radar-build/*/report.json
+          retention-days: 14

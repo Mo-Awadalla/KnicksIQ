@@ -205,9 +205,8 @@ def main(argv: list[str] | None = None) -> int:
                 expectations=args.expectations,
             )
             proof_key = key.private_key
-        env = clean_env(db_url, loop_enabled=args.evidence_loop, service=service)
-        # Only the candidate child receives the private key in its environment.
-        # The collector and scorer receive public verification material.
+        # Only the candidate needs the provider credential or private signing key.
+        env = clean_env(db_url, loop_enabled=args.evidence_loop)
         candidate_env = (
             clean_env(
                 db_url,
@@ -365,13 +364,13 @@ def main(argv: list[str] | None = None) -> int:
         "base_url": base_url,
         "database": redact_url(db_url),
         "environment": {
-            key: env[key]
+            key: candidate_env[key]
             for key in (
                 "RAG_QDRANT_ENABLED",
                 "RAG_QDRANT_CLOUD_INFERENCE",
                 "AI_PROVIDER",
             )
-            if key in env
+            if key in candidate_env
         },
         "provider_guard": guard_block,
         "readiness": readiness,

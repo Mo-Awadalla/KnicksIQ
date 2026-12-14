@@ -351,6 +351,8 @@ def _collect_all(
 ) -> list[dict[str, Any]]:
     selected = cases[:limit] if limit else cases
     records: list[dict[str, Any]] = []
+    ledger = binding.ledger() if binding is not None else None
+    usage_verified = False
     for case in selected:
         challenge = new_nonce() if binding is not None else ""
         record = collect_case(base_url, case, season=season, timeout=timeout, challenge=challenge)
@@ -358,7 +360,26 @@ def _collect_all(
             # Verified before the record is kept: an unproven answer stops the run rather
             # than joining the submission and borrowing another record's evidence.
             verify_record_proof(record, binding)
+            assert ledger is not None
+            try:
+                state = ledger.snapshot()
+            except LedgerError as exc:
+                raise RunnerError("Cannot verify provider settlements") from exc
+            if state.refused or len(state.attempts) != len(state.settlements):
+                raise RunnerError(
+                    f"Case {case.id} lacks verified provider usage for every attempt. "
+                    "Stopping without releasing any outstanding reservation."
+                )
+            usage_verified = bool(state.settlements)
+            if (
+                binding.scope == "provider"
+                and not usage_verified
+                and record["response"].get("status") != "complete"
+            ):
+                raise RunnerError("Incomplete case with no verified provider usage")
         records.append(record)
+    if binding is not None and binding.scope == "provider" and not usage_verified:
+        raise RunnerError("Collection has no verified provider usage")
     return records
 
 

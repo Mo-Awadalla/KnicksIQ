@@ -100,6 +100,7 @@ def collect_case(
     request_body = requests[0]
     status, body, proof = 0, {}, None
     for request_body in requests:
+        proof = None
         request_body["expected_revision"] = revision
         headers = {
             "Content-Type": "application/json",
@@ -118,6 +119,8 @@ def collect_case(
         try:
             with direct_opener().open(request, timeout=timeout) as response:
                 status, lines = int(response.status), []
+                if response.headers.get_content_type() != "text/event-stream":
+                    raise ValueError("chat response is not an event stream")
                 for raw in response:
                     line = raw.decode("utf-8").rstrip("\r\n")
                     if line:
@@ -127,11 +130,10 @@ def collect_case(
                         if event:
                             if event[0] == "evaluation_proof":
                                 proof = event[1]
-                            else:
-                                events.append(event)
+                            events.append(event)
                 if lines:
                     raise ValueError("unterminated chat frame")
-                body = response_from_events(events)
+                body = response_from_events(events, request_body)
                 revision = body.get("revision", revision)
         except urllib.error.HTTPError as exc:
             status, body = int(exc.code), json.loads(exc.read() or b"{}")

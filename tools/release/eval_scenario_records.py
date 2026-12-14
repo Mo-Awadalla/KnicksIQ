@@ -245,17 +245,19 @@ def observation(case_id: str, response: dict[str, Any], *, latency_ms: int = 20)
     from eval_scenario_fixtures import question_for
 
     response = deepcopy(response)
-    request_id = uuid.uuid4().hex
+    request_id = str(uuid.uuid4())
     response["request_id"] = request_id
     for entry in response.get("tool_calls") or []:
         if isinstance(entry, dict) and entry.get("kind") == "retrieval_trace":
             entry["request_id"] = request_id
     response.pop("response_sha256", None)
     private = response.pop("calculation_audit", None)
+    response.update(status="complete", revision=2)
     response["snapshot"] = {
-        "revision": 1,
+        "revision": 2,
         "exchanges": [
             {
+                "id": request_id,
                 "message": question_for(case_id),
                 "reply": {"id": request_id, "text": response["text"], "status": "complete"},
             }

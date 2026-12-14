@@ -144,6 +144,20 @@ def archive():
     return subject.Archive(payload())
 
 
+def test_regular_season_subset_identity_ignores_postseason_rows():
+    body = payload()
+    postseason = game("p", 4, 200, 90)
+    postseason["season_type"] = "playoffs"
+    body["data"]["games"].append(postseason)
+    body["manifest"]["content_sha256"] = subject.digest(body["data"])
+    facts = [fact("games", "regular season", 3, ["game:a", "game:b", "game:c"])]
+    proposal, _, unresolved, _, _ = enrich.enrich(review(facts), subject.Archive(body))
+    stored = proposal["cases"][0]["proposed_expectation"]["canonical_facts"][0]
+    assert stored["subject"] == "team:NYK"
+    assert stored["value"] == 3
+    assert not unresolved
+
+
 def test_team_subject_only_when_the_value_reproduces():
     facts = [fact("games", "archive", 3, ["game:a", "game:b", "game:c"])]
     proposal, changes, unresolved, _, families = enrich.enrich(review(facts), archive())

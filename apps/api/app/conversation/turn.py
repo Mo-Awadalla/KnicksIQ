@@ -2,15 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Callable
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
-from app.conversation import persona
-from app.conversation.facts import FactDesk, wants_facts
+from app.conversation import persona, tactics
+from app.conversation.basketball import fan_request, quiz_turn, quiz_verdict
+from app.conversation.facts import FactDesk
 from app.conversation.gate import Violation
+from app.conversation.insights import explains_comparison, wants_facts
+from app.conversation.play_state import Play
 from app.conversation.provider import (
     Completion,
     ProviderConfig,
@@ -20,10 +24,13 @@ from app.conversation.provider import (
     stream_completion,
 )
 from app.conversation.publication import Publication
+from app.conversation.scenario import rule_answer
 from app.conversation.store import Attempt, ConversationStore, Fenced, StoreUnavailable
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.services.analyst_budget import BudgetReservation, BudgetStoreUnavailable
+from app.services.query_operation_decisions import UNSUPPORTED_LIVE
+from app.services.query_operations import normalize_text, tracking_limit
 
 MAX_REPLY_CHARS = 4_000
 OUTPUT_TOKENS_PER_CALL = 600
@@ -33,6 +40,28 @@ GENERATION_MARGIN_SECONDS = 3.0
 
 Emit = Callable[[str, dict[str, Any]], None]
 logger = get_logger("knicksiq.conversation")
+
+
+def _measure_request(question: str, state: dict[str, Any]) -> bool:
+    if re.search(r"\b(?:should|would|could|opinion|take on|what if)\b", question):
+        return False
+    return bool(
+        re.search(
+            r"\b(?:per game leader|games played|points per game|minutes per game|"
+            r"percentages?|records?|field goals?|free throws?|makes and attempts|"
+            r"(?:who|which team) did .{1,35} (?:play|face)|"
+            r"(?:shoot|shot|shooting|percentage|better) from (?:three|deep|the line|the field))\b",
+            question,
+        )
+        or (
+            state.get("measure_set")
+            and re.search(
+                r"\b(?:those|these|same|each|those numbers|both|totals?|"
+                r"those averages|per game|in the playoffs|full season)\b",
+                question,
+            )
+        )
+    )
 
 
 def lease_seconds(settings: Settings) -> float:
@@ -118,7 +147,9 @@ class Turn:
                     status,
                     reason if status == "interrupted" else "",
                     self.text,
-                    self.desk.persisted_state(),
+                    self.desk.persisted_state(self.publication.shown)
+                    if status == "complete"
+                    else None,
                 )
             self.emit("settled", {"request_id": request_id, "snapshot": snapshot.public()})
             outcome = status
@@ -163,25 +194,143 @@ class Turn:
         config = provider_config(settings)
         if config is None:
             return "interrupted", "unavailable"
-        messages = persona.conversation(
-            self.attempt.history, self.attempt.message, settings.analyst_input_tokens
+        message = self.attempt.message
+        found = None
+        discussion = None
+        normalized = normalize_text(message)
+        if limit := tracking_limit(normalized):
+            await self.desk.season_context(message)
+            await self._publish(limit)
+            return "complete", ""
+        if limit := (
+            persona.missing_context(message, self.attempt.history)
+            or tactics.historical_scheme(message)
+            or rule_answer(message, self.attempt.history)
+        ):
+            await self._publish(limit)
+            return "complete", ""
+        quiz = quiz_turn(self.attempt.history, message)
+        prior = self.attempt.history[-1].reply.id if self.attempt.history else ""
+        request = fan_request(message)
+        kind = (
+            "opinion"
+            if request.premise
+            else persona.discussion_kind(request.question, self.attempt.history)
         )
-        if wants_facts(self.attempt.message):
+        state = self.attempt.facts_state
+        names: list[str] = []
+        previous = (
+            state.get("play")
+            if self.attempt.history and (self.attempt.history[-1].reply.status == "complete")
+            else None
+        )
+        measure = not kind and _measure_request(normalized, state)
+        factual = measure or (not kind and wants_facts(request.question, state))
+        tactical = (
+            not measure
+            and kind not in {"interpret", "opinion"}
+            and tactics.tactical(message, bool(previous), factual)
+        )
+        if (
+            quiz
+            or explains_comparison(message, state, prior)
+            or (kind == "interpret" and (state.get("sample") or state.get("short_average")))
+            or (factual and not tactical)
+        ):
             self.quality.prefetch = True
             self.emit("checking", {"request_id": self.attempt.request_id})
-            found = await self.desk.lookup(self.attempt.message)
-            if found["status"] == "found":
+            found = await self.desk.lookup(quiz[0] if quiz else request.question)
+            if found["status"] == "unsupported" and found.get("message") == UNSUPPORTED_LIVE:
+                await self._publish(
+                    f"I can only check the Knicks' {self.desk.season} archive. "
+                    "I can't verify live updates or results outside that season."
+                )
+                return "complete", ""
+        refs = self.desk.answer_refs
+        clarification = found if found and found["status"] == "ambiguous" and not quiz else None
+        if clarification:
+            if self.desk.clarification:
+                await self._publish(self.desk.clarification)
+                return "complete", ""
+            messages = persona.clarification_request(self.attempt.history, message, clarification)
+        elif quiz:
+            if not self.desk.leader or len(refs) != 1:
+                if not found or found["status"] == "unavailable":
+                    return "interrupted", "unavailable"
+                await self._publish("I couldn't verify a single leader for that quiz question.")
+            elif not quiz[1]:
+                await self._publish(quiz[0])
+            else:
+                fact = self.desk.facts[refs[0]]
+                verdict = quiz_verdict(message, fact.subject, self.desk.lexicon)
+                await self._publish(f"{verdict} {self.publication.checked([fact])}")
+            return "complete", ""
+        elif refs:
+            await self._publish(self.publication.checked(self.desk.facts[ref] for ref in refs))
+            return "complete", ""
+        else:
+            context = ""
+            if not found:
+                if tactical:
+                    kind = kind or "strategy"
+                if kind or persona.talking_hoops(message) or state.get("scope"):
+                    context, names = await self.desk.season_context(message)
+                if request.premise:
+                    context += (
+                        " The fan supplied a premise, not a request to retrieve it. Treat it as "
+                        "conditional, not verified. Don't repeat figures or assert events. "
+                        "Give your decision on the question that follows it and explain the "
+                        "tradeoff on the court. Don't ask for a game date."
+                    )
+                discussion = persona.discussion(
+                    self.attempt.history, message, context, kind, tactical=tactical
+                )
+            messages = discussion or persona.conversation(
+                self.attempt.history, message, settings.analyst_input_tokens
+            )
+            if context and not discussion:
+                messages[0]["content"] += "\n" + context
+            if found and found["status"] == "found":
                 messages.insert(-1, persona.facts_note(found["facts"], found.get("message")))
-            elif found["status"] == "unavailable":
-                messages.insert(-1, persona.unavailable_note())
+            elif found:
+                messages.insert(-1, persona.lookup_note(found))
         timeout = httpx.Timeout(settings.ai_request_timeout_seconds, connect=5.0)
         async with httpx.AsyncClient(
             timeout=timeout, trust_env=False, follow_redirects=False
         ) as client:
+            if tactical and discussion:
+                topic = self.desk.persisted_state(set())
+                previous_play = (
+                    Play.model_validate(previous)
+                    if previous and topic.get("release") == state.get("release") and names
+                    else None
+                )
+
+                async def private(messages: list[dict[str, Any]]) -> str:
+                    if self.quality.calls >= settings.analyst_max_model_calls:
+                        raise _Stop("incomplete")
+                    result, raw, _ = await self._call(client, config, messages, False, private=True)
+                    if result.finish != "stop" or result.tool_calls:
+                        raise _Stop("incomplete")
+                    return raw
+
+                checked = await tactics.investigate(
+                    private, discussion, self.attempt.history, message, names, previous_play
+                )
+                if not checked:
+                    return "interrupted", "incomplete"
+                play, answer = checked
+                topic["play"] = play.model_dump(exclude_none=True)
+                await self._publish(answer)
+                return "complete", ""
             while True:
                 if self.quality.calls >= settings.analyst_max_model_calls:
                     return "interrupted", "incomplete"
-                offer_tools = self.quality.tool_rounds < settings.analyst_max_tool_rounds
+                offer_tools = (
+                    not clarification
+                    and not discussion
+                    and self.quality.tool_rounds < settings.analyst_max_tool_rounds
+                )
                 completion, said, violation = await self._call(
                     client, config, messages, offer_tools
                 )
@@ -192,15 +341,23 @@ class Turn:
                     self.quality.continuations += 1
                     if self.text:
                         messages.append({"role": "assistant", "content": self.text})
-                    messages.append(persona.continuation_note(violation))
+                    messages.append(
+                        persona.continuation_note(violation, has_facts=bool(self.desk.facts))
+                    )
                     continue
                 if completion.tool_calls:
+                    if clarification:
+                        return "interrupted", "incomplete"
                     self.quality.tool_rounds += 1
                     self.emit("checking", {"request_id": self.attempt.request_id})
                     messages.append(self._assistant_tools(said, completion.tool_calls))
                     messages.extend(await self._answer(completion.tool_calls))
                     continue
                 if completion.finish == "stop":
+                    if not self.text or any(
+                        self.desk.facts[ref].authority not in self.publication.shown for ref in refs
+                    ):
+                        return "interrupted", "incomplete"
                     return "complete", ""
                 self.quality.truncated = True
                 return "interrupted", "incomplete"
@@ -211,6 +368,8 @@ class Turn:
         config: ProviderConfig,
         messages: list[dict[str, Any]],
         offer_tools: bool,
+        *,
+        private: bool = False,
     ) -> tuple[Completion, str, Violation | None]:
         reservation = await BudgetReservation.reserve(self.settings.analyst_call_reservation_usd)
         if reservation is None:
@@ -224,6 +383,10 @@ class Turn:
             async with aclosing(stream_completion(client, config, body, completion)) as stream:
                 async for text in stream:
                     said += text
+                    if private:
+                        if len(said) > MAX_REPLY_CHARS:
+                            raise _Stop("incomplete")
+                        continue
                     for compiled in self.publication.feed(text):
                         if isinstance(compiled, Violation):
                             violation = compiled
@@ -231,7 +394,7 @@ class Turn:
                         await self._publish(compiled)
                     if violation is not None:
                         break
-            if violation is None and completion.finish in {"stop", "tool_calls"}:
+            if not private and violation is None and completion.finish in {"stop", "tool_calls"}:
                 for compiled in self.publication.end():
                     if isinstance(compiled, Violation):
                         violation = compiled

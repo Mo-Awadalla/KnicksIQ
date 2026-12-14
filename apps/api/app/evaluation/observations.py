@@ -164,6 +164,7 @@ class Observation:
     run_stamp: RunStamp | None = None
     proof: ResponseProof | None = None
     context: tuple[dict[str, str], ...] = ()
+    declared_context: tuple[dict[str, str], ...] = ()
     calculation_audit: CalculationAudit | None = None
 
 
@@ -212,6 +213,42 @@ def _citations(response: dict[str, Any]) -> tuple[Citation, ...]:
     return tuple(parsed)
 
 
+def _matches_history(history: Any, exchanges: list[dict[str, Any]]) -> bool:
+    if not isinstance(history, list) or len(history) != len(exchanges) - 1:
+        return False
+    for index, turn in enumerate(history):
+        if not isinstance(turn, dict):
+            return False
+        command, response = turn.get("request"), turn.get("response")
+        if not isinstance(command, dict) or not isinstance(response, dict):
+            return False
+        exchange = exchanges[index]
+        reply = exchange["reply"]
+        revision = 2 * (index + 1)
+        snapshot = response.get("snapshot")
+        if (
+            command.get("kind") != "message"
+            or command.get("message") != exchange["message"]
+            or command.get("request_id") != exchange.get("id")
+            or command.get("request_id") != reply.get("id")
+            or type(command.get("expected_revision")) is not int
+            or command["expected_revision"] != revision - 2
+            or response.get("request_id") != reply.get("id")
+            or response.get("status") != "complete"
+            or reply.get("status") != "complete"
+            or not reply["text"].strip()
+            or response.get("text") != reply["text"]
+            or response.get("reason") is not None
+            or type(response.get("revision")) is not int
+            or response["revision"] != revision
+            or not isinstance(snapshot, dict)
+            or type(snapshot.get("revision")) is not int
+            or snapshot != {"revision": revision, "exchanges": exchanges[: index + 1]}
+        ):
+            return False
+    return True
+
+
 def parse_record(record: dict[str, Any]) -> Observation:
     try:
         case_id = str(record["case_id"])
@@ -253,8 +290,25 @@ def parse_record(record: dict[str, Any]) -> Observation:
             audit = CalculationAudit(
                 str(raw_audit.get("response_sha256") or ""), season, claims, citations, evidence
             )
+    from app.evaluation.chat_stream import validate_snapshot
+
     context: list[dict[str, str]] = []
+    declared = record.get("declared_context", [])
+    if not isinstance(declared, list) or not all(isinstance(item, dict) for item in declared):
+        problems.append("request_context_mismatch")
+        declared = []
     snapshot = response.get("snapshot")
+    try:
+        validate_snapshot(snapshot)
+    except ValueError:
+        problems.append("chat_terminal_invalid")
+    if (
+        response.get("status") != "complete"
+        or not isinstance(response.get("text"), str)
+        or not response["text"].strip()
+        or record.get("http_status") != 200
+    ):
+        problems.append("chat_terminal_incomplete")
     if not isinstance(snapshot, dict) or not isinstance(snapshot.get("exchanges"), list):
         problems.append("request_context_missing")
     else:
@@ -280,11 +334,18 @@ def parse_record(record: dict[str, Any]) -> Observation:
             request = raw_request if isinstance(raw_request, dict) else {}
             expected_revision = request.get("expected_revision")
             if (
-                last["message"] != request.get("message")
+                not _matches_history(record.get("context_turns", []), exchanges)
+                or last["message"] != request.get("message")
+                or last.get("id") != record.get("request_id")
                 or last["reply"].get("id") != record.get("request_id")
                 or last["reply"]["text"] != response.get("text")
+                or last["reply"].get("status") != response.get("status")
+                or last["reply"].get("reason") != response.get("reason")
+                or response.get("revision") != snapshot.get("revision")
                 or type(expected_revision) is not int
-                or snapshot.get("revision") != expected_revision + 1
+                or expected_revision != 2 * (len(exchanges) - 1)
+                or type(snapshot.get("revision")) is not int
+                or snapshot["revision"] != expected_revision + 2
             ):
                 problems.append("request_context_mismatch")
 
@@ -358,6 +419,7 @@ def parse_record(record: dict[str, Any]) -> Observation:
         run_stamp=binding.stamp,
         proof=binding.proof,
         context=tuple(context),
+        declared_context=tuple(declared),
         calculation_audit=audit,
     )
 

@@ -4,6 +4,8 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
+from app.services.team_aliases import team_ids_in_text
+
 MAX_SENTENCE_CHARS = 400
 MAX_REJECTED_CHARS = 448
 
@@ -67,10 +69,24 @@ _QUANTITY_FILLER = re.compile(
 _REPORTED_QUANTITY = re.compile(r"\b(?:according to|in the official report)\b", re.IGNORECASE)
 _CONCEPT = re.compile(
     r"\b(?:two-way|one-on-one|three-and-d|one-two punch|two-man game|"
-    r"three-point(?:ers?| shooting| line)?|zero-sum|one-off|at one point)\b",
+    r"three-point(?:ers?| shooting| line)?|catch[- ]and[- ]shoot(?=\s+three\b)|"
+    r"zero-sum|one-off|at one point|"
+    r"(?:2[-–]3|3[-–]2|1[-–]3[-–]1|two-three|three-two|one-three-one) (?:matchup )?zone|"
+    r"per (?:100|one hundred) possessions)\b",
     re.IGNORECASE,
 )
 _TACTIC = re.compile(r"\b(?:two-for-one|fifty-fifty)\b", re.IGNORECASE)
+_SHOT_CHOICE = re.compile(
+    r"^\s*i(?: would|['’]d) (?:take|prefer|choose) the three\s*[.!?]?\s*$", re.I
+)
+_SHOT_OPTION = re.compile(
+    r"\b(?:(?:can|could|would|might|should|ability to)|"
+    r"(?:creates|leaves|opens up)(?:\s+\w+){0,5}\s+(?:space|room|open|free)"
+    r"(?:\s+for(?:\s+[\w'’-]+){1,5})?\s+to)"
+    r"\s+(?:(?:drive|pass|cut|pull up|step out) (?:or|and) )?"
+    r"(?:hit|take|shoot|make|knock down) (?:a|the|an open|a corner)\s+$",
+    re.IGNORECASE,
+)
 _CLAUSE = re.compile(r"[^,;:!?\u2014()]+")
 _NONASSERTIVE = re.compile(
     r"^\s*(?:(?:(?:and|but|or|so|yet|even|only|then|now|well)\s+)?"
@@ -148,9 +164,53 @@ def _label_comparison(text: str, quotes: _Quotes) -> bool:
     return bool(_COMPARISON_END.fullmatch(terminal))
 
 
+ViolationReason = Literal[
+    "unbound_number",
+    "unknown_reference",
+    "tool_markup",
+    "unsupported_quote",
+    "unsupported_transaction",
+    "unsupported_game",
+]
+
+_ROSTER_MOVE = re.compile(
+    r"\b(?:traded(?!\s+(?:baskets|buckets|shots|leads|runs|threes|wins|blows)\b)|"
+    r"waived|signed (?:with|by|a contract)|acquired (?:him|them|[A-Z]\w+)|"
+    r"(?:instead of|after|before|since|by) trading (?:for|away))\b",
+    re.I,
+)
+_COUNTERFACTUAL = re.compile(
+    r"\b(?:what if|if|imagine|suppose|hypothetically|would have|could have|should have|"
+    r"would be|could be|should be|might be|to be)\b[^,;.!?]*$",
+    re.I,
+)
+
+
+_GAME_CLAIM = re.compile(
+    r"\b(?:was|were|had|saw|won|lost|played|scored|beat|struggled|pushed|used|went|"
+    r"that (?:game|stretch|night|series))\b.*?\b(?:against|versus|vs)\b",
+    re.I,
+)
+
+
+def unverified_game(text: str) -> bool:
+    match = _GAME_CLAIM.search(text)
+    if not match or _COUNTERFACTUAL.search(text[: match.start()]):
+        return False
+    return bool(team_ids_in_text(text[match.end() :]) - {"NYK"})
+
+
+def unverified_move(text: str) -> bool:
+    for match in _ROSTER_MOVE.finditer(text):
+        before = text[: match.start()]
+        if not _COUNTERFACTUAL.search(before) or match[0].lower().startswith("instead of"):
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class Violation:
-    reason: Literal["unbound_number", "unknown_reference", "unsupported_quote"]
+    reason: ViolationReason
     detail: Literal["value", "entity", "metric", "qualifier", "owner", "none"] = "none"
     withheld: str = ""
 
@@ -219,7 +279,7 @@ def _unbound_number(text: str) -> bool:
         return True
     for match in _CLAUSE.finditer(text):
         clause = match.group()
-        if not _WORD_NUMBER.search(clause):
+        if not _WORD_NUMBER.search(clause) or _SHOT_CHOICE.fullmatch(clause):
             continue
         if (
             _NONASSERTIVE.match(clause)
@@ -238,9 +298,10 @@ def _unbound_number(text: str) -> bool:
             return True
         for number in _WORD_NUMBER.finditer(clause):
             before, after = clause[: number.start()], clause[number.end() :]
+            shot_option = number[0].lower() == "three" and _SHOT_OPTION.search(before)
             if (
                 _STAT_AFTER.match(after)
-                or _STAT_BEFORE.search(before)
+                or (not shot_option and _STAT_BEFORE.search(before))
                 or (
                     _VALUE_BEFORE.search(before)
                     and (_VALUE_END.fullmatch(after) or _VALUE_CONTEXT.match(after))

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Literal
 from app.models.box_score import PlayerGameStat
 from app.models.game import Game
 from app.models.player import Player
+from app.services.analyst_scope import window_games
 from app.services.evidence_contracts import ToolResult
 from app.services.query_resolution import ResolvedQuery
 from basketball_core.analytics.calculations import aggregate_rows, count_double_doubles
@@ -49,21 +50,20 @@ def metric_id_for(stat: str) -> str:
     return _METRIC_IDS.get(stat, stat)
 
 
-def _window_games(tools: AnalystTools, games: list[Game], scope: ResolvedQuery) -> list[Game]:
-    if scope.relative_game_count and "appearance" not in tools.question.lower():
-        count = scope.relative_game_count
-        return games[:count] if scope.relative_game_position == "first" else games[-count:]
-    return games
-
-
 def observed_appearances(
-    tools: AnalystTools, player_id: int, game_map: dict[int, Game]
+    tools: AnalystTools,
+    player_id: int,
+    game_map: dict[int, Game],
+    scope: ResolvedQuery | None = None,
 ) -> tuple[list[tuple[PlayerGameStat, Player]], list[int], int]:
     """Observed rows for one player, the archived games with no row, and DNP rows."""
     rows = [(s, p) for s, p in tools.rows if s.player_id == player_id and s.game_id in game_map]
     absent = sorted(set(game_map) - {s.game_id for s, _ in rows})
     observed = [(s, p) for s, p in rows if s.minutes > 0]
-    return observed, absent, len(rows) - len(observed)
+    dropped = len(rows) - len(observed)
+    if scope and scope.player_window:
+        observed = window_games(observed, scope)
+    return observed, absent, dropped
 
 
 def _derived_value(
@@ -103,7 +103,7 @@ def _derived_player_claims(
     missing = False
     undefined: list[str] = []
     for player_id in scope.player_ids:
-        observed, absent, dropped = observed_appearances(tools, player_id, game_map)
+        observed, absent, dropped = observed_appearances(tools, player_id, game_map, scope)
         if not observed:
             continue
         value, unit, metric = _derived_value(stat, observed)
@@ -164,11 +164,9 @@ def _derived_player_claims(
                 denominator=count,
                 limitations=limitations,
                 window={
-                    "date_start": str(games[0].game_date),
-                    "date_end": str(games[-1].game_date),
-                }
-                if games
-                else None,
+                    "date_start": str(game_map[observed[0][0].game_id].game_date),
+                    "date_end": str(game_map[observed[-1][0].game_id].game_date),
+                },
             )
         )
     coverage = " ".join(undefined)
@@ -202,22 +200,13 @@ def player(
     tools: AnalystTools, scope: ResolvedQuery, games: list[Game], metric: str, aggregation: str
 ) -> ToolResult:
     """Answer a player question from every observed appearance the scope admits."""
-    games = _window_games(tools, games, scope)
     if scope.stat:
         return _derived_player_claims(tools, scope, games, scope.stat)
     game_map = {g.id: g for g in games}
     claims, evidence = [], []
     missing = False
     for player_id in scope.player_ids:
-        all_rows = [
-            (s, p) for s, p in tools.rows if s.player_id == player_id and s.game_id in game_map
-        ]
-        # Zero minutes means observed DNP, not an appearance; missing rows remain unknown.
-        absent = sorted(set(game_map) - {s.game_id for s, _ in all_rows})
-        rows = [(s, p) for s, p in all_rows if s.minutes > 0]
-        if scope.relative_game_count:
-            count = scope.relative_game_count
-            rows = rows[:count] if scope.relative_game_position == "first" else rows[-count:]
+        rows, absent, _ = observed_appearances(tools, player_id, game_map, scope)
         if not rows:
             continue
         count = len(rows)
@@ -258,11 +247,9 @@ def player(
                 numerator=total if aggregation == "average" else None,
                 limitations=limitations,
                 window={
-                    "date_start": str(games[0].game_date),
-                    "date_end": str(games[-1].game_date),
-                }
-                if games
-                else None,
+                    "date_start": str(game_map[rows[0][0].game_id].game_date),
+                    "date_end": str(game_map[rows[-1][0].game_id].game_date),
+                },
             )
         )
     return ToolResult(
@@ -301,7 +288,7 @@ def player_threshold(tools: AnalystTools, scope: ResolvedQuery) -> ToolResult:
     claims, evidence = [], []
     missing = False
     for player_id in scope.player_ids:
-        observed, absent, dropped = observed_appearances(tools, player_id, game_map)
+        observed, absent, dropped = observed_appearances(tools, player_id, game_map, scope)
         if not observed:
             continue
         qualifying = [row for row in observed if spec.accepts(getattr(row[0], metric))]
@@ -407,7 +394,10 @@ def leaderboard(
         receipts = [tools.receipt(game_map[stat.game_id], stat, player) for stat, player in rows]
         evidence.extend(receipts)
         key = "average" if per_game else "total"
-        displayed = round(value, 1) if per_game else int(value)
+        if per_game:
+            displayed = round(value, 1)
+        else:
+            displayed = round(value, 2) if metric == "minutes" else int(value)
         if len(leaders) > 1:
             subject_phrase = f"{name} tied for the Knicks lead"
         else:

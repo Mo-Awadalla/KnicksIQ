@@ -24,6 +24,7 @@ _NAME_STOPWORDS = {
     "against",
     "average",
     "before",
+    "break",
     "compare",
     "game",
     "games",
@@ -40,6 +41,7 @@ _NAME_STOPWORDS = {
     "the",
     "this",
     "wins",
+    "well",
 }
 
 
@@ -80,7 +82,7 @@ def resolve_player_mentions(
     for player in players:
         first_name = normalize_text(player.full_name).split()[0]
         exact_aliases = _player_aliases(player)
-        if len(first_name) > 1:
+        if len(first_name) > 1 and len(player.full_name.split()) > 1:
             first_names.add(first_name)
             exact_aliases.add(first_name)
         for alias in exact_aliases:

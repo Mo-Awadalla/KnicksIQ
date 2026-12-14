@@ -45,7 +45,7 @@ _DISTANCE = {
 }
 
 
-def _row_evidence(
+def capture_row_evidence(
     tools: AnalystTools,
     game: Game,
     row: Any,
@@ -199,7 +199,7 @@ async def period_scoring(tools: AnalystTools, scope: ResolvedQuery) -> ToolResul
         name = _PERIOD_NAMES.get(period, f"period {period}")
         covered_games = [game_by_id[row.game_id] for row in period_rows]
         receipts = [
-            _row_evidence(
+            capture_row_evidence(
                 tools,
                 game_by_id[row.game_id],
                 row,
@@ -336,7 +336,7 @@ async def result_split(tools: AnalystTools, scope: ResolvedQuery) -> ToolResult:
             continue
         covered_games = [game_by_id[row.game_id] for row in stored]
         receipts = [
-            _row_evidence(
+            capture_row_evidence(
                 tools,
                 game_by_id[row.game_id],
                 row,

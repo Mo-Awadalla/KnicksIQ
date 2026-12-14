@@ -62,7 +62,9 @@ async def test_source_names_and_signed_values_preserve_checked_meaning(
     repair = "[[f1]]" if expected_calls == 2 else draft + " [[f1]]"
     await plan(runtime, [text_call(draft + " [[f1]]"), text_call(repair)])
     headers = token()
-    question = f"How many {metric} did Karl-Anthony Towns have against Boston on January 1, 2026?"
+    question = (
+        f"What do you think of Karl-Anthony Towns's {metric} against Boston on January 1, 2026?"
+    )
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
     ) as client:

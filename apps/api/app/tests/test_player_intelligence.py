@@ -86,7 +86,7 @@ async def test_availability_separates_appearances_from_archive_coverage(db_sessi
     assert len(result["source_game_ids"]) == 3
 
 
-async def test_default_archive_includes_postseason_but_explicit_regular_does_not(db_session):
+async def test_default_scoring_matches_regular_and_combined_is_explicit(db_session):
     release, _ = await _seed_release_stats(db_session)
     game = (
         await db_session.execute(
@@ -95,8 +95,16 @@ async def test_default_archive_includes_postseason_but_explicit_regular_does_not
     ).scalar_one()
     game.season_type = "playoffs"
     await db_session.commit()
-    whole = await answer_player_question(
+    default = await answer_player_question(
         db_session, question="What was Jalen Brunson's scoring average?", season="2025-26"
+    )
+    assert default is not None
+    assert default.analytics["results"][0]["raw_values"]["points"] == 20
+    assert default.analytics["plan"]["timeframe"]["kind"] == "regular_season"
+    whole = await answer_player_question(
+        db_session,
+        question="What was Brunson's scoring average including playoffs?",
+        season="2025-26",
     )
     assert whole is not None
     regular = await answer_player_question(

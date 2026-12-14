@@ -146,12 +146,12 @@ async def test_home_and_away_keep_separate_populations(client, monkeypatch):
     assert set(_claims(result)) == {"points_per_game"}
     claims = _by_group(_claims(result)["points_per_game"])
     home, away = claims["home"], claims["away"]
-    assert home["value"] == pytest.approx(108.8)
+    assert home["value"] == pytest.approx(109.8)
     assert away["value"] == pytest.approx(102.7)
-    assert (home["sample_size"], home["denominator"]) == (5, 5)
+    assert (home["sample_size"], home["denominator"]) == (4, 4)
     assert (away["sample_size"], away["denominator"]) == (3, 3)
     assert home["game_ids"] == sorted(
-        ids[day] for day in ("2025-11-01", "2025-11-10", "2025-11-15", "2026-01-20", "2026-06-10")
+        ids[day] for day in ("2025-11-01", "2025-11-10", "2025-11-15", "2026-01-20")
     )
     assert away["game_ids"] == sorted(
         ids[day] for day in ("2025-11-05", "2026-02-10", "2026-02-20")
@@ -169,15 +169,13 @@ async def test_two_opponent_comparison_never_sums_the_groups(client, monkeypatch
     wins = _by_group(claims["wins"])
     losses = _by_group(claims["losses"])
     margin = _by_group(claims["margin_per_game"])
-    assert (wins["BOS"]["value"], losses["BOS"]["value"]) == (3, 0)
+    assert (wins["BOS"]["value"], losses["BOS"]["value"]) == (2, 0)
     assert (wins["TOR"]["value"], losses["TOR"]["value"]) == (1, 1)
-    assert margin["BOS"]["value"] == pytest.approx(16.7)
+    assert margin["BOS"]["value"] == pytest.approx(20)
     assert margin["TOR"]["value"] == pytest.approx(0.5)
-    assert margin["BOS"]["denominator"] == 3 and margin["TOR"]["denominator"] == 2
+    assert margin["BOS"]["denominator"] == 2 and margin["TOR"]["denominator"] == 2
     assert "better" in " ".join(margin["BOS"]["coverage_limitations"]).lower()
-    assert margin["BOS"]["game_ids"] == sorted(
-        ids[d] for d in ("2025-11-01", "2025-11-05", "2026-06-10")
-    )
+    assert margin["BOS"]["game_ids"] == sorted(ids[d] for d in ("2025-11-01", "2025-11-05"))
     assert margin["TOR"]["game_ids"] == sorted(ids[d] for d in ("2025-11-10", "2025-11-15"))
     assert all(claim["release_id"] == version for claim in margin.values())
 
@@ -194,13 +192,14 @@ async def test_first_and_last_window_comparison_honours_direction(client, monkey
     assert (wins["first:2"]["value"], losses["first:2"]["value"]) == (2, 0)
     assert (wins["last:2"]["value"], losses["last:2"]["value"]) == (1, 1)
     assert wins["first:2"]["game_ids"] == sorted(ids[d] for d in ("2025-11-01", "2025-11-05"))
-    assert wins["last:2"]["game_ids"] == sorted(ids[d] for d in ("2026-02-20", "2026-06-10"))
+    assert wins["last:2"]["game_ids"] == sorted(ids[d] for d in ("2026-02-10", "2026-02-20"))
     assert wins["first:2"]["release_id"] == wins["last:2"]["release_id"] == version
 
 
 async def test_all_star_comparison_uses_the_archive_break_and_its_coverage(db_session):
     tools, _, result = await _run(
-        db_session, "Compare Mikal Bridges' scoring before and after the All-Star break."
+        db_session,
+        "Compare Mikal Bridges' scoring before and after the All-Star break, including playoffs.",
     )
     scope = tools.scope
     assert scope is not None and scope.comparison is not None
@@ -208,8 +207,6 @@ async def test_all_star_comparison_uses_the_archive_break_and_its_coverage(db_se
     assert [group.key for group in scope.comparison.groups] == ["before_all_star", "after_all_star"]
     assert scope.comparison.break_before == date(2026, 2, 10)
     assert scope.comparison.break_after == date(2026, 2, 20)
-    # The released population is the default coverage, so the playoff game after the
-    # break stays inside the after group.
     assert scope.comparison.coverage == "release"
 
     claims = _by_group(_claims(result)["points:average"])
@@ -229,14 +226,12 @@ async def test_bench_comparison_divides_by_team_games(db_session):
     assert scope is not None and scope.comparison is not None
     assert scope.comparison.measure == "bench_points"
 
-    # One scalar fact per group: 45 bench points over five home games, not over four
-    # bench appearances, with no hidden zero-minute count.
     claims = _claims(result)
     assert set(claims) == {"bench_points_per_team_game"}
     grouped = _by_group(claims["bench_points_per_team_game"])
     home, away = grouped["home"], grouped["away"]
-    assert home["value"] == pytest.approx(45 / 5)
-    assert (home["denominator"], home["sample_size"]) == (5, 4)
+    assert home["value"] == pytest.approx(round(45 / 4, 1))
+    assert (home["denominator"], home["sample_size"]) == (4, 4)
     assert away["value"] == pytest.approx(42 / 3)
     assert (away["denominator"], away["sample_size"]) == (3, 3)
     assert home["unit"] == "points per game"
@@ -257,11 +252,11 @@ async def test_conference_comparison_uses_the_team_domain_mapping(db_session):
     wins = _by_group(claims["wins"])
     losses = _by_group(claims["losses"])
     margin = _by_group(claims["margin_per_game"])
-    assert (wins["East"]["value"], losses["East"]["value"]) == (5, 1)
+    assert (wins["East"]["value"], losses["East"]["value"]) == (4, 1)
     assert (wins["West"]["value"], losses["West"]["value"]) == (1, 1)
-    assert margin["East"]["value"] == pytest.approx(round(61 / 6, 1))
+    assert margin["East"]["value"] == pytest.approx(round(51 / 5, 1))
     assert margin["West"]["value"] == pytest.approx(-0.5)
-    assert margin["East"]["eligibility"]["considered_games"] == 6
+    assert margin["East"]["eligibility"]["considered_games"] == 5
     assert margin["West"]["eligibility"]["considered_games"] == 2
 
 

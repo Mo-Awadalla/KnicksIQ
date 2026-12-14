@@ -142,17 +142,18 @@ def _select_window(
 ) -> tuple[list[Game], list[dict[str, Any]]]:
     timeframe = plan.timeframe
     period_comparison = plan.operations[0] == AnalyticsOperation.PERIOD_COMPARISON
-    scoped_games = games
+    scope = plan.filters.get("season_scope")
     if timeframe.kind == "regular_season":
-        scoped_games = [game for game in games if game.season_type == "regular"]
+        scope = "regular"
     elif timeframe.kind == "playoffs":
-        scoped_games = [game for game in games if game.season_type in {"play_in", "playoffs"}]
-    elif timeframe.kind == "last_n":
-        scope = plan.filters.get("season_scope")
-        if scope == "regular":
-            scoped_games = [game for game in games if game.season_type == "regular"]
-        elif scope == "playoffs":
-            scoped_games = [game for game in games if game.season_type in {"play_in", "playoffs"}]
+        scope = "playoffs"
+    if scope == "combined":
+        scoped_games = [game for game in games if game.season_type in {"regular", "playoffs"}]
+    elif scope:
+        scoped_games = [game for game in games if game.season_type == scope]
+    else:
+        scoped_games = games
+    if timeframe.kind == "last_n":
         if timeframe.unit == "archive_games" and not period_comparison:
             scoped_games = scoped_games[-int(timeframe.last_n or 1) :]
     elif timeframe.kind in {"date_range", "month"}:
@@ -160,7 +161,7 @@ def _select_window(
         end_date = date.fromisoformat(timeframe.end_date) if timeframe.end_date else None
         scoped_games = [
             game
-            for game in games
+            for game in scoped_games
             if (start_date is None or game.game_date >= start_date)
             and (end_date is None or game.game_date <= end_date)
         ]

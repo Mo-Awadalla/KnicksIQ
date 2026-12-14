@@ -19,8 +19,14 @@ CITATION_TITLES = {
     "games": "Game record",
     "box_scores": "Box score",
 }
+PLAY_EXAMPLE = re.compile(
+    r"\b(?:(?:an?|one) (?:actual |real |specific |example )?|(?:actual|real|specific) )"
+    r"play\b(?![- ]by[- ]play)",
+    re.I,
+)
 _REQUESTS = (
     ("possessions", re.compile(r"\bplay[- ]?by[- ]?play\b|\bpossessions?\b", re.IGNORECASE)),
+    ("possessions", PLAY_EXAMPLE),
     ("reports", re.compile(r"\b(?:game |written )?reports?\b|\brecaps?\b", re.IGNORECASE)),
 )
 

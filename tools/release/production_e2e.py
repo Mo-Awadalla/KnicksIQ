@@ -480,9 +480,8 @@ def run_scenario(
                 "exec",
                 "playwright",
                 "test",
-                "e2e/production-live.spec.ts",
-                "--workers=1",
-                "--reporter=json",
+                "--config",
+                "playwright.production.config.ts",
                 "--output",
                 str(output / "browser-artifacts"),
             ],
@@ -511,7 +510,7 @@ def main() -> int:
     web_url = f"http://127.0.0.1:{ports['web']}"
     verdict = {
         "scope": (
-            "Local isolated unsampled-shadow API and built browser. "
+            "Isolated provider-disabled chat API and built browser. "
             "No provider quality or launch approval."
         ),
         "passed": False,

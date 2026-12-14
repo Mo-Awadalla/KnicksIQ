@@ -13,14 +13,26 @@ Preparation, preflight and candidate startup must see the same candidate; source
 a fresh operator approval. The approval and run summary report the commit, digest and dirty flag,
 not source contents or local source paths. Git and a valid commit are required.
 The current verified profile permits at most $2 and 720 upstream attempts.
-It disables reasoning and enforces provider price ceilings.
+The approved DeepSeek V4.1 Flash route is `wafer/us` on OpenRouter. The limits
+are $0.05 per million input tokens and $0.48 per million output tokens, with
+no request fee, reasoning or provider fallback. The driver rechecks the live
+route and prices before startup. A change requires fresh price evidence.
 Before HTTP, the ledger reserves the published model input context plus the output ceiling.
 Only valid prompt and completion token counters release the unused reservation.
-Missing usage and failed calls keep their full reservation.
+Missing usage and failed calls keep their full reservation. The same ledger
+covers each streamed chat attempt, including lookups and repairs. A reservation
+is a conservative upper bound, not the amount OpenRouter billed.
+Checked answers can precede the first paid case. After each case the collector
+stops if any attempt lacks a receipt. The ledger keeps the full reservation.
+A run with outstanding charges or no metered calls cannot pass.
 An attempt ceiling alone is not a dollar bound.
 
 The funding check normalizes provider URLs and permits exemptions only for local fakes.
 An empty or unverifiable account stops before the candidate acquires its authority.
+
+Use `app.evaluation.provider_funding.live_spend_bound(limit_nano_usd).payload()`
+for the intent's `spend_bound` after the operator approves a dollar limit.
+The quote reads public endpoint metadata and makes no inference call.
 
 Prepare the content-bound artifact with `--profile service --prepare-approval "$INTENT"`
 and `--approval "$APPROVAL"`, using the same database, mapping and expectations arguments.

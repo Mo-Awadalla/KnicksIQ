@@ -31,6 +31,7 @@ async def test_extreme_margin_names_the_correct_game(
     assert claim["game_ids"] == [ids[day]]
     assert claim["release_id"] == version
     assert all(item in text(body) for item in (*score, str(value), day))
+    assert f"{-value if metric == 'loss_margin' else value:+d}" in text(body)
 
 
 async def test_longest_losing_streak_is_broken_by_wins(client, monkeypatch):

@@ -12,17 +12,12 @@ MAX_ATTEMPTS = 720
 MAX_TOTAL_NANO_USD = 2_000_000_000
 MODEL_CONTEXT_TOKENS = 1_048_576
 MAX_COMPLETION_TOKENS = 1_200
-PROMPT_NANO_USD_PER_TOKEN = 45
-COMPLETION_NANO_USD_PER_TOKEN = 500
+PROMPT_NANO_USD_PER_TOKEN = 50
+COMPLETION_NANO_USD_PER_TOKEN = 480
 
 PROVIDER_MODEL = "deepseek/deepseek-v4.1-flash"
 PROVIDER_BASE_URL = "https://openrouter.ai/api/v1"
-ELIGIBLE_PROVIDER_TAGS = (
-    "open-inference/fp4",
-    "morph/fp8",
-    "baidu/fp8",
-    "wafer/us",
-)
+ELIGIBLE_PROVIDER_TAGS = ("wafer/us",)
 
 
 class SpendError(ValueError):
@@ -125,6 +120,11 @@ class SpendBound:
     def prepare(self, body: dict[str, Any]) -> None:
         body["provider"] = self.provider_preferences()
         body["reasoning"] = {"effort": "none"}
+        if body.get("stream") is True:
+            body["usage"] = {"include": True}
+            # Wafer supports lookup tools but does not advertise the parallel scheduling flag.
+            if "tools" in body and body.get("parallel_tool_calls") is True:
+                del body["parallel_tool_calls"]
 
     def validate_request(self, raw: bytes, *, model: str) -> int:
         try:
@@ -146,7 +146,12 @@ class SpendBound:
             "provider",
             "reasoning",
         }
-        allowed = required | {"response_format"}
+        streaming = "stream" in body
+        if streaming:
+            required |= {"stream", "stream_options", "usage"}
+            allowed = required | {"tools", "tool_choice"}
+        else:
+            allowed = required | {"response_format"}
         if not required <= set(body) or set(body) - allowed:
             raise SpendError("request has missing or unapproved top-level parameters")
         if body["model"] != model:
@@ -157,21 +162,24 @@ class SpendBound:
             raise SpendError("completion limit exceeds the approved profile")
 
         temperature = body["temperature"]
-        if type(temperature) not in (int, float) or temperature != 0:
+        if type(temperature) not in (int, float) or temperature != (0.7 if streaming else 0):
             raise SpendError("request temperature differs from the approved profile")
 
-        messages = body["messages"]
-        if not isinstance(messages, list) or len(messages) != 2:
-            raise SpendError("request must contain the two text messages")
-        for message, role in zip(messages, ("system", "user"), strict=True):
-            if (
-                not isinstance(message, dict)
-                or set(message) != {"role", "content"}
-                or message["role"] != role
-                or not isinstance(message["content"], str)
-                or not message["content"]
-            ):
-                raise SpendError("request contains an unapproved message or modality")
+        if streaming:
+            self._validate_stream(body)
+        else:
+            messages = body["messages"]
+            if not isinstance(messages, list) or len(messages) != 2:
+                raise SpendError("request must contain the two text messages")
+            for message, role in zip(messages, ("system", "user"), strict=True):
+                if (
+                    not isinstance(message, dict)
+                    or set(message) != {"role", "content"}
+                    or message["role"] != role
+                    or not isinstance(message["content"], str)
+                    or not message["content"]
+                ):
+                    raise SpendError("request contains an unapproved message or modality")
 
         if body["reasoning"] != {"effort": "none"}:
             raise SpendError("reasoning must be explicitly disabled")
@@ -197,8 +205,116 @@ class SpendBound:
             raise SpendError("response format is outside the approved profile")
         return maximum
 
+    def _validate_stream(self, body: dict[str, Any]) -> None:
+        from app.conversation.persona import LOOKUP_TOOL
+
+        if (
+            body["stream"] is not True
+            or type(body["stream_options"]) is not dict
+            or set(body["stream_options"]) != {"include_usage"}
+            or body["stream_options"]["include_usage"] is not True
+            or type(body["usage"]) is not dict
+            or set(body["usage"]) != {"include"}
+            or body["usage"]["include"] is not True
+        ):
+            raise SpendError("stream must include terminal usage")
+        tool_fields = {"tools", "tool_choice"}
+        if tool_fields & set(body):
+            if (
+                not tool_fields <= set(body)
+                or json.dumps(body["tools"], sort_keys=True)
+                != json.dumps([LOOKUP_TOOL], sort_keys=True)
+                or body["tool_choice"] != "auto"
+            ):
+                raise SpendError("only the product lookup tool is approved")
+        if (
+            not isinstance(body["provider"], dict)
+            or body["provider"].get("allow_fallbacks") is not False
+        ):
+            raise SpendError("stream fallback routing is forbidden")
+        messages = body["messages"]
+        if not isinstance(messages, list) or not messages:
+            raise SpendError("stream must contain text messages")
+        pending: set[str] = set()
+        seen: set[str] = set()
+        for message in messages:
+            if not isinstance(message, dict):
+                raise SpendError("stream contains an unapproved message")
+            role = message.get("role")
+            content = message.get("content")
+            if not isinstance(role, str):
+                raise SpendError("stream contains an unapproved role")
+            if role == "tool":
+                call_id = message.get("tool_call_id")
+                if (
+                    set(message) != {"role", "content", "tool_call_id"}
+                    or not isinstance(call_id, str)
+                    or call_id not in pending
+                    or not isinstance(content, str)
+                    or not content
+                ):
+                    raise SpendError("stream contains an unbound lookup result")
+                pending.remove(call_id)
+                continue
+            if pending:
+                raise SpendError("stream contains unanswered lookup calls")
+            if role == "assistant" and "tool_calls" in message:
+                calls = message["tool_calls"]
+                if (
+                    set(message) != {"role", "content", "tool_calls"}
+                    or (content is not None and not isinstance(content, str))
+                    or not isinstance(calls, list)
+                    or not 1 <= len(calls) <= 16
+                ):
+                    raise SpendError("stream contains an unapproved lookup continuation")
+                for call in calls:
+                    if not isinstance(call, dict) or set(call) != {"id", "type", "function"}:
+                        raise SpendError("stream contains an unapproved lookup call")
+                    call_id = call["id"]
+                    function = call["function"]
+                    if (
+                        not isinstance(call_id, str)
+                        or not call_id
+                        or call_id in seen
+                        or call["type"] != "function"
+                        or not isinstance(function, dict)
+                        or set(function) != {"name", "arguments"}
+                        or function["name"] != "lookup"
+                        or not isinstance(function["arguments"], str)
+                        or len(function["arguments"]) > 4096
+                    ):
+                        raise SpendError("stream contains an unapproved lookup call")
+                    pending.add(call_id)
+                    seen.add(call_id)
+            elif (
+                set(message) != {"role", "content"}
+                or role not in {"system", "user", "assistant"}
+                or not isinstance(content, str)
+                or not content
+            ):
+                raise SpendError("stream contains an unapproved message or modality")
+        if pending:
+            raise SpendError("stream contains unanswered lookup calls")
+
     def usage(self, value: Any, *, output_limit: int) -> ReportedUsage | None:
-        if not isinstance(value, Mapping):
+        allowed = {
+            "prompt_tokens",
+            "completion_tokens",
+            "total_tokens",
+            "cost",
+            "cost_details",
+            "prompt_tokens_details",
+            "completion_tokens_details",
+            "server_tool_use_details",
+            "is_byok",
+        }
+        if (
+            not isinstance(value, Mapping)
+            or set(value) - allowed
+            or type(output_limit) is not int
+            or not 1 <= output_limit <= self.max_completion_tokens
+            or ("is_byok" in value and value["is_byok"] is not False)
+        ):
             return None
         prompt = value.get("prompt_tokens")
         completion = value.get("completion_tokens")
@@ -213,15 +329,83 @@ class SpendBound:
             total = value["total_tokens"]
             if type(total) is not int or total != prompt + completion:
                 return None
-        details = value.get("completion_tokens_details")
-        if details is not None:
-            if not isinstance(details, Mapping):
+        for name, supported in (
+            (
+                "prompt_tokens_details",
+                {
+                    "cached_tokens",
+                    "cache_write_tokens",
+                    "audio_tokens",
+                    "video_tokens",
+                    "image_tokens",
+                },
+            ),
+            (
+                "server_tool_use_details",
+                {"tool_calls_executed", "tool_calls_requested", "web_search_requests"},
+            ),
+            (
+                "completion_tokens_details",
+                {
+                    "reasoning_tokens",
+                    "audio_tokens",
+                    "image_tokens",
+                    "accepted_prediction_tokens",
+                    "rejected_prediction_tokens",
+                },
+            ),
+        ):
+            details = value.get(name)
+            if details is None:
+                continue
+            if not isinstance(details, Mapping) or set(details) - supported:
                 return None
-            if "reasoning_tokens" in details:
-                reasoning = details["reasoning_tokens"]
-                if type(reasoning) is not int or reasoning != 0:
+            for key, count in details.items():
+                if count is None:
+                    continue
+                if type(count) is not int or count < 0:
                     return None
-        return ReportedUsage(prompt, completion)
+                if key in {"cached_tokens", "cache_write_tokens"}:
+                    if count > prompt:
+                        return None
+                elif count != 0:
+                    return None
+        usage = ReportedUsage(prompt, completion)
+        ceiling = self.charge(usage)
+        if "cost" in value and not self._priced_cost(value["cost"], ceiling):
+            return None
+        costs = value.get("cost_details")
+        if costs is not None:
+            if not isinstance(costs, Mapping):
+                return None
+            breakdown = 0.0
+            for field, amount in costs.items():
+                if field in {"upstream_inference_request_cost", "server_tool_cost"}:
+                    if amount is not None and (type(amount) not in (int, float) or amount != 0):
+                        return None
+                elif field == "upstream_inference_cost":
+                    if amount is not None and not self._priced_cost(amount, ceiling):
+                        return None
+                elif field in {
+                    "upstream_inference_prompt_cost",
+                    "upstream_inference_completions_cost",
+                }:
+                    if not self._priced_cost(amount, ceiling):
+                        return None
+                    breakdown += amount
+                else:
+                    return None
+            if not self._priced_cost(breakdown, ceiling):
+                return None
+        return usage
+
+    @staticmethod
+    def _priced_cost(value: Any, ceiling: int) -> bool:
+        # The provider adds binary floats. Only the adjacent float is rounding noise.
+        # Ledger charges and admission limits remain exact integer nano-dollars.
+        return type(value) in (int, float) and 0 <= value <= math.nextafter(
+            ceiling / 1_000_000_000, math.inf
+        )
 
     def charge(self, usage: ReportedUsage) -> int:
         return (

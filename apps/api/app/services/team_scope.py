@@ -8,6 +8,8 @@ from datetime import date
 from typing import Any
 
 from app.services.query_comparisons import all_star_break
+from app.services.query_operations import CLOSEST_GAME
+from app.services.season_scope import admits_phase, season_filter
 from app.services.team_aliases import team_ids_in_text
 
 _MONTHS = {name.lower(): index for index, name in enumerate(calendar.month_name) if name}
@@ -39,7 +41,7 @@ def scores(game: Any) -> tuple[int, int]:
 
 
 def closest_games(question: str, games: list[Any]) -> list[Any] | None:
-    if not re.search(r"\bclosest\s+game\b", question) or not games:
+    if not CLOSEST_GAME.search(question) or not games:
         return None
     smallest_margin = min(abs(game.home_score - game.away_score) for game in games)
     return [game for game in games if abs(game.home_score - game.away_score) == smallest_margin]
@@ -62,10 +64,6 @@ def scope_games(question: str, games: list[Any], *, window: bool = True) -> list
     opponents = team_ids_in_text(question) - {"NYK"}
     if opponents:
         selected = [g for g in selected if opponents & {g.home_team_id, g.away_team_id}]
-    if "regular season" in q:
-        selected = [g for g in selected if g.season_type == "regular"]
-    elif "playoff" in q or "postseason" in q:
-        selected = [g for g in selected if g.season_type in {"play_in", "playoffs"}]
     home, away = bool(re.search(r"\bhome\b", q)), bool(re.search(r"\b(?:road|away)\b", q))
     if home != away:
         selected = [g for g in selected if (g.home_team_id == "NYK") == home]
@@ -73,6 +71,9 @@ def scope_games(question: str, games: list[Any], *, window: bool = True) -> list
         date.fromisoformat(value) for value in re.findall(r"\b20\d{2}-\d{2}-\d{2}\b", question)
     ]
     named = list(re.finditer(r"\b(" + "|".join(_MONTHS) + r")\b(?:\s+(\d{1,2}))?", q))
+    phase = season_filter(q, calendar=bool(dates or named))
+    if phase:
+        selected = [g for g in selected if admits_phase(phase, g.season_type)]
     if dates:
         if len(dates) > 1:
             selected = [g for g in selected if dates[0] <= g.game_date <= dates[-1]]

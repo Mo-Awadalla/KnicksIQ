@@ -54,7 +54,9 @@ async def test_one_observed_appearance_does_not_make_the_considered_scope_one_ga
         await engine.dispose()
     await plan(runtime, [text_call("Towns had 16 points in that one. [[f1]]"), text_call("[[f1]]")])
     headers = token()
-    question = "What was Karl-Anthony Towns's average points against Boston in January 2026?"
+    question = (
+        "What do you think of Karl-Anthony Towns's average points against Boston in January 2026?"
+    )
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
     ) as client:
