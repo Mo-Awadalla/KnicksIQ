@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 from app.conversation import persona, tactics
-from app.conversation.basketball import quiz_turn, quiz_verdict
+from app.conversation.basketball import fan_request, quiz_turn, quiz_verdict
 from app.conversation.facts import FactDesk
 from app.conversation.gate import Violation
 from app.conversation.insights import explains_comparison, wants_facts
@@ -211,7 +211,12 @@ class Turn:
             return "complete", ""
         quiz = quiz_turn(self.attempt.history, message)
         prior = self.attempt.history[-1].reply.id if self.attempt.history else ""
-        kind = persona.discussion_kind(message, self.attempt.history)
+        request = fan_request(message)
+        kind = (
+            "opinion"
+            if request.premise
+            else persona.discussion_kind(request.question, self.attempt.history)
+        )
         state = self.attempt.facts_state
         names: list[str] = []
         previous = (
@@ -219,12 +224,8 @@ class Turn:
             if self.attempt.history and (self.attempt.history[-1].reply.status == "complete")
             else None
         )
-        measure = _measure_request(normalized, state) and kind not in {
-            "lesson",
-            "interpret",
-            "strategy",
-        }
-        factual = measure or (not kind and wants_facts(message, state))
+        measure = not kind and _measure_request(normalized, state)
+        factual = measure or (not kind and wants_facts(request.question, state))
         tactical = (
             not measure
             and kind not in {"interpret", "opinion"}
@@ -238,7 +239,7 @@ class Turn:
         ):
             self.quality.prefetch = True
             self.emit("checking", {"request_id": self.attempt.request_id})
-            found = await self.desk.lookup(quiz[0] if quiz else message)
+            found = await self.desk.lookup(quiz[0] if quiz else request.question)
             if found["status"] == "unsupported" and found.get("message") == UNSUPPORTED_LIVE:
                 await self._publish(
                     f"I can only check the Knicks' {self.desk.season} archive. "
@@ -274,6 +275,13 @@ class Turn:
                     kind = kind or "strategy"
                 if kind or persona.talking_hoops(message) or state.get("scope"):
                     context, names = await self.desk.season_context(message)
+                if request.premise:
+                    context += (
+                        " The fan supplied a premise, not a request to retrieve it. Treat it as "
+                        "conditional, not verified. Don't repeat figures or assert events. "
+                        "Give your decision on the question that follows it and explain the "
+                        "tradeoff on the court. Don't ask for a game date."
+                    )
                 discussion = persona.discussion(
                     self.attempt.history, message, context, kind, tactical=tactical
                 )

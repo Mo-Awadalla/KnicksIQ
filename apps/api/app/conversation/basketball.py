@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from dataclasses import dataclass
 from typing import Any
 
 from app.conversation.domain import Exchange
@@ -19,6 +20,67 @@ _FAN_NAMES = {
     "kat": "Karl-Anthony Towns",
     "mitch": "Mitchell Robinson",
 }
+
+
+@dataclass(frozen=True)
+class FanRequest:
+    question: str
+    premise: str = ""
+
+
+_BOUNDARY = re.compile(
+    r"(?<!\b[A-Z])[.!;]\s+|[—–]\s+|,\s+(?:but |so )?(?="
+    r"should|would|could|why|what if|is that|does that|do you|was that|can we)"
+    r"|\s+(?:but|so)\s+(?=should|would|could|why|what if|does that|do you)",
+    re.I,
+)
+_PERFORMANCE = re.compile(
+    r"\b(?:scored|averaged|recorded|posted|finished|hit|missed|won|lost|shot|"
+    r"committed|dropped|grabbed|started|went|pulled down)\b|"
+    r"\b(?:had|made|put up|with|down)\b.{0,25}\d|\d+\s*(?:%|points?|rebounds?|assists?)",
+    re.I,
+)
+_DECISION = re.compile(
+    r"\b(?:should(?:n t)?|would(?:n t)?|why not|do you|what if|how would|"
+    r"does (?:that|this|a |it )|was(?:n t)? (?:that|keeping|trusting|playing|sitting|starting)|"
+    r"do .{1,48} (?:overrate|underrate|matter)|worth|smart|good call|mistake|"
+    r"pure noise|too much|better fit|a bad fit|a good fit|right call)\b"
+)
+_EVIDENCE_ASK = re.compile(
+    r"\b(?:how many|how often|how much|who (?:scored|led|won|had)|"
+    r"what (?:was|were|did)|(?:show|find|give) me|verify|check|confirm|"
+    r"what percentage|which game|when did|did .{0,50} actually|"
+    r"(?:with|using|give me|back .{1,10} with) (?:the )?(?:numbers|stats|evidence))\b"
+)
+
+
+def fan_request(message: str) -> FanRequest:
+    """Separate supplied context from a decision. Never drop an earlier question."""
+    parts = _BOUNDARY.split(message)
+    if len(parts) < 2 or "?" in "".join(parts[:-1]):
+        return FanRequest(message)
+    ask = parts[-1].strip()
+    premise = " ".join(parts[:-1])
+    q = normalize_text(ask)
+    if _EVIDENCE_ASK.search(q):
+        if (
+            re.match(r"^(?:i think|i feel|my take|i believe)\b", normalize_text(premise))
+            and not re.search(
+                r"\d|\b(?:season|against|playoffs?|last|first|home|away)\b", premise, re.I
+            )
+            and re.search(r"\b(?:season|playoffs?)\b", q)
+            and not re.search(r"\b(?:he|him|his|they|those|their|that|it)\b", q)
+        ):
+            return FanRequest(ask)
+        return FanRequest(message)
+    if (
+        _PERFORMANCE.search(premise)
+        and _DECISION.search(q)
+        and not _EVIDENCE_ASK.search(normalize_text(premise))
+        and not re.match(r"^(?:if|suppose|imagine|what if|say)\b", premise, re.I)
+    ):
+        return FanRequest(ask, premise)
+    return FanRequest(message)
 
 
 def illustrative_example(message: str) -> bool:
