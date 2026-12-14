@@ -22,6 +22,7 @@ from app.conversation.publication import PublishedClaim
 from app.conversation.season_compare import compare_seasons
 from app.conversation.season_request import (
     coverage_answer,
+    lookup_seasons,
     published,
     resolve_seasons,
     season_context_prefix,
@@ -192,13 +193,13 @@ class FactDesk:
             session, releases = await self._open()
             if not releases:
                 return UNAVAILABLE
-            plan = resolve_seasons(releases, question, self.state)
+            plan = await lookup_seasons(session, releases, question, self.state)
             if not plan.releases:
                 self.clarification = plan.message
                 return {"status": "ambiguous", "message": plan.message}
             if len(plan.releases) == 2:
                 result = await compare_seasons(
-                    session, plan.releases, question, self.state, self.request_id
+                    session, plan.releases, plan.question, plan.state, self.request_id
                 )
                 if result is not None:
                     return self._direct(*result)

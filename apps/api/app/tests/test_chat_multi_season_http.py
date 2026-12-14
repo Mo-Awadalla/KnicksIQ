@@ -6,7 +6,7 @@ from app.models.dataset_release import DatasetRelease
 from app.models.game import Game
 from app.models.player import Player
 from app.tests.support.chat_client import runtime, token
-from app.tests.test_chat_fan_journeys import exchange
+from app.tests.test_chat_fan_journeys import exchange, seed
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -72,6 +72,10 @@ async def test_published_season_selects_the_scope_not_just_a_label(runtime):
     await add_current_year(runtime.url)
     conversations = [
         [
+            ("How has our offense changed since the championship?", ("can't verify", "title")),
+        ],
+        [
+            ("What are the latest Knicks results?", ("2026-11-03", "BOS", "101", "97")),
             ("When was the last Knicks game?", ("2026-11-03", "BOS", "101", "97")),
             ("What happened on the last play of that game?", ("play-by-play", "2026-11-03")),
         ],
@@ -120,3 +124,13 @@ async def test_published_season_selects_the_scope_not_just_a_label(runtime):
                 season in text and "35.0" not in text and "34.0" not in text and "25.0" not in text
             ), text
         assert not failures, failures
+
+
+async def test_recent_form_explains_change_using_adjacent_regular_windows(runtime):
+    await seed(runtime)
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
+    ) as client:
+        result, _ = await exchange(client, token(), "What’s going wrong with the Knicks lately?", 0)
+        assert all(s in result for s in ("2026-02-24", "120.0", "95.0", "5 losses")), result
+        assert "2026-02-27" not in result

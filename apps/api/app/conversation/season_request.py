@@ -53,6 +53,20 @@ _COVERAGE = re.compile(
 _LATEST = re.compile(
     r"\b(?:latest|last|most recent) (?:completed |regular season )?(?:knicks )?game\b"
 )
+_TITLE_CHANGE = re.compile(
+    r"(?:how (?:has|did) |what changed (?:in|about) )"
+    r"(?:our|the knicks|the knicks['’]?) (offense|scoring|defense|record)"
+    r"(?: change[ds]?)? since (?:the|our) (?:last )?(?:title|championship)(?: season)?"
+)
+_RESULTS = re.compile(
+    r"(?:show(?: me)? |give me |what (?:are|were) )?(?:the )?(?:knicks )?"
+    r"(?:most recent|latest|recent) (?:knicks )?(?:results|scores|games)"
+)
+_FORM = re.compile(
+    r"(?:(?:what(?: s| is|['’]s) going (?:wrong|right) with|how (?:are|have)) "
+    r"(?:the knicks|we|they)(?: been)?(?: doing| playing)? (?:lately|recently)|"
+    r"(?:the )?knicks recent form)"
+)
 _GAME_DETAIL = re.compile(
     r"\b(?:play by play|(?:last|final|first|opening) (?:play|possession)|"
     r"quarter|halftime|[1-4]q|q[1-4])\b"
@@ -67,6 +81,9 @@ def asks_season(question: str, state: dict[str, Any]) -> bool:
         _LABEL.search(question)
         or _COVERAGE.search(q)
         or _LATEST.search(q)
+        or _TITLE_CHANGE.fullmatch(q)
+        or _RESULTS.fullmatch(q)
+        or _FORM.fullmatch(q)
         or _LAST.search(q)
         or _THIS.search(q)
         or "year over year" in q
@@ -121,6 +138,38 @@ async def published(db: AsyncSession) -> tuple[DatasetRelease, ...]:
         if release.season <= rows[0].season:
             by_year.setdefault(release.season, release)
     return tuple(by_year.values())
+
+
+async def lookup_seasons(
+    db: AsyncSession, releases: tuple[DatasetRelease, ...], question: str, state: dict[str, Any]
+) -> SeasonRequest:
+    change = _TITLE_CHANGE.fullmatch(normalize_text(question))
+    if not change:
+        return resolve_seasons(releases, question, state)
+    champions = await db.scalars(
+        select(Game.release_id)
+        .where(
+            Game.release_id.in_([r.id for r in releases[1:]]),
+            Game.season_type == "playoffs",
+            Game.status == "final",
+            ((Game.home_team_id == "NYK") & (Game.home_score > Game.away_score))
+            | ((Game.away_team_id == "NYK") & (Game.away_score > Game.home_score)),
+        )
+        .group_by(Game.release_id)
+        .having(func.count() == 16)
+    )
+    winners = set(champions)
+    title = max((r for r in releases if r.id in winners), key=lambda r: r.season, default=None)
+    if not title:
+        return SeasonRequest((), question, {}, "I can't verify a prior Knicks title season here.")
+    metric = {
+        "offense": "points per game and field goal percentage",
+        "scoring": "points per game",
+        "defense": "points allowed per game",
+        "record": "record and win percentage",
+    }[change[1]]
+    prompt = f"Compare Knicks {metric} in {releases[0].season} vs {title.season}."
+    return SeasonRequest((releases[0], title), prompt, {})
 
 
 def resolve_seasons(
@@ -228,6 +277,55 @@ def resolve_seasons(
     return SeasonRequest(chosen, cleaned.strip() or "regular season", state)
 
 
+def _recent_scores(
+    tools: AnalystTools, games: list[Game], results: bool
+) -> tuple[PublishedClaim, dict[str, Any]]:
+    games.sort(key=lambda g: (g.game_date, g.id), reverse=True)
+    recent = games[:5]
+    previous = games[5:10]
+    scores = [tools.score(g) for g in recent]
+    wins = sum(a > b for a, b in scores)
+    losses = len(scores) - wins
+    record = f"{wins} {'win' if wins == 1 else 'wins'} and {losses} "
+    record += "loss" if losses == 1 else "losses"
+    text = f"Through {recent[0].game_date}, the Knicks had {record} in their last {len(recent)}."
+    used = recent
+    if results or len(previous) < 5:
+        text += (
+            " "
+            + "; ".join(
+                f"{g.game_date}: {g.away_team_id} {g.away_score}, {g.home_team_id} {g.home_score}"
+                for g in recent
+            )
+            + "."
+        )
+    else:
+        before = [tools.score(g) for g in previous]
+        used = recent + previous
+        points, allowed = (sum(col) / 5 for col in zip(*scores, strict=True))
+        old_points, old_allowed = (sum(col) / 5 for col in zip(*before, strict=True))
+        change = (points - allowed) - (old_points - old_allowed)
+        direction = "improved" if change > 0 else "fell" if change < 0 else "held steady"
+        text += (
+            f" Their average margin {direction} compared with the previous five. "
+            f"They scored {points:.1f} per game instead of {old_points:.1f} "
+            f"and allowed {allowed:.1f} instead of {old_allowed:.1f}."
+        )
+    version = tools.release.version
+    scope = tools.scope
+    assert scope is not None
+    pinned = scope.model_copy(update={"game_ids": [g.id for g in recent]})
+    return PublishedClaim(
+        f"{version}:form:{recent[0].id}:{used[-1].id}",
+        text,
+        game_ids=frozenset(g.id for g in used),
+    ), {
+        "release": version,
+        "scope_origin": "user",
+        "scope": pinned.model_dump(mode="json", exclude_defaults=True),
+    }
+
+
 async def coverage_answer(
     tools: AnalystTools, releases: tuple[DatasetRelease, ...], state: dict[str, Any]
 ) -> tuple[PublishedClaim, dict[str, Any]] | None:
@@ -249,6 +347,11 @@ async def coverage_answer(
             f"I default to {releases[0].season}. Completed Knicks games: {details}. No live scores."
         )
         return PublishedClaim(f"coverage:{version}", text), state
+    results = bool(_RESULTS.fullmatch(q))
+    if results or _FORM.fullmatch(q):
+        games = [g for g in tools.selected_games(scope) if g.status == "final"]
+        if games:
+            return _recent_scores(tools, games, results)
     latest = _LATEST.search(q)
     detail = _GAME_DETAIL.search(q)
     if not latest and not detail:
