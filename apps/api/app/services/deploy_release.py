@@ -98,8 +98,9 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def fetch(url: str) -> tuple[int, str, bytes]:
     """Return the first response as served; redirects and errors are statuses, not hops."""
+    request = urllib.request.Request(url, headers={"User-Agent": "KnicksIQ-Release-Check/1.0"})
     try:
-        with urllib.request.build_opener(_NoRedirect).open(url, timeout=60) as response:
+        with urllib.request.build_opener(_NoRedirect).open(request, timeout=60) as response:
             return response.status, response.headers.get("Content-Type", ""), response.read()
     except urllib.error.HTTPError as error:
         return error.code, error.headers.get("Content-Type", ""), error.read()
