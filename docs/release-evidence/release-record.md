@@ -8,10 +8,8 @@ Generated from release-record.json; this view is not approval evidence.
 
 - missing evaluation hash
 - evaluation: missing passing evidence for tested commit
-- rollback_snapshot: missing passing evidence for tested commit
 - evaluation_labels: missing owner approval bound to content
 - launch: missing owner approval bound to content
-- missing coordinated rollback targets
 
 Agents verify every report against canonical evidence. The owner
 approves the template, exceptions, and final content-hash-bound audit

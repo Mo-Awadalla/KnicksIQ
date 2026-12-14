@@ -3,3 +3,5 @@
 # precise fingerprints so all other findings continue to fail CI.
 449c2d8fdd08f94025562f05d0b55268e9339a30:.env.example:generic-api-key:42
 449c2d8fdd08f94025562f05d0b55268e9339a30:docs/architecture.md:generic-api-key:260
+# Render's public deployment ID, verified against the live API rollback target.
+0ae4a0d5472f8766aad053ba619da0cd596016b4:docs/release-evidence/release-record.json:generic-api-key:186

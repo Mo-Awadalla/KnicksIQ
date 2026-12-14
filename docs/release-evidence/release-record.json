@@ -9,7 +9,7 @@
     "bundle_path": "release-artifacts/2025-26/reliability-approved-20260928.json.gz",
     "bundle_sha256": "549af2edd0d195eff60bb318bdc58a8c8e217ea0359c0684d492d5292dcb595b",
     "approved_report_content_sha256": "c5c3c49a4233a306aed908c2740bc496a50e59315280d4d2e0f2a21f2aef98c0",
-    "staged": null,
+    "staged": false,
     "aliases_verified": false,
     "source_sha256": "8c8780b2a6fb977fc9a701ec524b4b902b33bbd66dba3e9804e322d02f929dad"
   },
@@ -141,11 +141,11 @@
       "scope": "Missing approved labels and passing service-enabled scorer report."
     },
     "rollback_snapshot": {
-      "status": "blocked",
+      "status": "passed",
       "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
       "path": "docs/release-evidence/candidate-d3747df0/production-observation.json",
-      "sha256": "bbf12086a9d5a0498d3db9d1adc2eb31c976ef355348fddff166372c1fcc3816",
-      "scope": "The live API and configured database disagree on the active release. Cloud alias mapping not verified."
+      "sha256": "81311b66b45787835b200eac3bee8258c936a8e605143b77e26f2bad230264f9",
+      "scope": "Verified both Render deployment IDs, the active release and schema on the Render database, and all four live Qdrant alias targets. Recheck before promotion."
     }
   },
   "approvals": {
@@ -186,7 +186,12 @@
     "api_deployment": "dep-dc7jcb2jnfac73fl4q2g",
     "web_deployment": "dep-dc7eins0916s73feq6r0",
     "data_version": "2025-26.20260714.1",
-    "qdrant_aliases": {}
+    "qdrant_aliases": {
+      "knicks_box_scores": "knicks_box_scores__2025_26_20260714_1",
+      "knicks_games": "knicks_games__2025_26_20260714_1",
+      "knicks_possessions": "knicks_possessions__2025_26_20260714_1",
+      "knicks_reports": "knicks_reports__2025_26_20260714_1"
+    }
   },
   "review_policy": "Agents audit every report. Owner approves template, exceptions, final hash-bound audit summary and evaluation labels in batches. Unresolved checks block release.",
   "observations": {
@@ -200,7 +205,7 @@
     },
     "production": {
       "path": "docs/release-evidence/candidate-d3747df0/production-observation.json",
-      "sha256": "bbf12086a9d5a0498d3db9d1adc2eb31c976ef355348fddff166372c1fcc3816"
+      "sha256": "81311b66b45787835b200eac3bee8258c936a8e605143b77e26f2bad230264f9"
     },
     "evaluation": {
       "path": "docs/release-evidence/candidate-d3747df0/evaluation-status.json",
@@ -213,7 +218,7 @@
     "note": "Code and evidence are separate commits. Retain the tested PR head, not the later evidence commit. No hosted changes made."
   },
   "remaining_external_checks": [
-    "Reconcile the hosted July archive with the September release in the configured Neon database. Verify runtime read-only grants, edge behavior and Qdrant Cloud collections. Capture current rollback aliases before promotion.",
+    "The September bundle is not staged on the Render database. Check read-only runtime grants, hosted edge behavior and the September cloud index bindings before any data promotion.",
     "Obtain owner label, rubric and semantic target review. Freeze the reviewed evaluation inputs. Verify the provider-side limit and obtain the candidate-specific evaluation budget approval before running the enabled scorer.",
     "Attach the passing scorer report and content digest. Recheck conversation quality on fresh prompts across all audiences. Local outage recovery and retrieval checks cannot substitute for these results.",
     "Confirm hosting credentials, staged bundle and index identity. Refresh rollback targets and obtain final launch approval before deployment."
