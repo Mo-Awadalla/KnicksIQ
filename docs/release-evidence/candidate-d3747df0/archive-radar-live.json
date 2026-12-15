@@ -1,0 +1,227 @@
+{
+  "scope": "Manual archive and radar deployment on the existing production code. This operational verification is not a passing provider evaluation or general release certification.",
+  "commit": "d1345cfc15c444d19597344cbf45243c332a38de",
+  "observed_at": "2026-12-14T17:52:46.827747+00:00",
+  "render_deployments": [
+    {
+      "service": "api",
+      "id": "dep-dcg2n8ks728c73c0fk9g",
+      "commit": "d1345cfc15c444d19597344cbf45243c332a38de",
+      "finished": "2026-12-14T17:48:15.498458Z"
+    },
+    {
+      "service": "web",
+      "id": "dep-dcg2fmbncjis73ekvv90",
+      "commit": "d1345cfc15c444d19597344cbf45243c332a38de",
+      "finished": "2026-12-14T17:32:03.509164Z"
+    }
+  ],
+  "active_release": {
+    "version": "2025-26.20260928.1",
+    "status": "active",
+    "validation_passed": true,
+    "manifest_sha256": "549af2edd0d195eff60bb318bdc58a8c8e217ea0359c0684d492d5292dcb595b",
+    "first_id": 102,
+    "last_id": 202,
+    "games": 101
+  },
+  "readiness": {
+    "status": "ready",
+    "data_version": "2025-26.20260928.1",
+    "required_failures": [],
+    "optional_dependencies": {
+      "qdrant": "ok",
+      "redis": "configured",
+      "openrouter": "configured"
+    }
+  },
+  "matched_rows": {
+    "games": {
+      "count": 101,
+      "sha256": "1438dd718f9a7266bbea53d8d077ba197cfd196bad2d378e9e5accc74e1a28a9"
+    },
+    "team_game_stats": {
+      "count": 202,
+      "sha256": "adbb68dd8c6f5a394d6b16e1e5e69bf1b034951cbbd1288c5bcb945ba2fd933e"
+    },
+    "player_game_stats": {
+      "count": 2748,
+      "sha256": "1a52a35146c4063e7ef9fb58c853b750b105e0293a13e769ce200723c40a74d7"
+    },
+    "period_scores": {
+      "count": 816,
+      "sha256": "4ccb556887a19676918520673eb8ef572d60582d745268f2329198fa1e825b0c"
+    },
+    "game_events": {
+      "count": 46500,
+      "sha256": "678e9f597d28f3408341a0c1bc19236a18a92aaec8fec04e6a20d29e1b60fe8d"
+    },
+    "reports": {
+      "count": 101,
+      "sha256": "bbbb1bcb03048fe6244d164facc28652c67486509c98417c64c3c8cf8ec700bf"
+    }
+  },
+  "active_aliases": {
+    "knicks_box_scores": "knicks_box_scores__2025_26_20260928_1__render_r2_20261214",
+    "knicks_games": "knicks_games__2025_26_20260928_1__render_r2_20261214",
+    "knicks_possessions": "knicks_possessions__2025_26_20260928_1__render_r2_20261214",
+    "knicks_reports": "knicks_reports__2025_26_20260928_1__render_r2_20261214"
+  },
+  "index_verification": {
+    "knicks_possessions__2025_26_20260928_1__render_r2_20261214": {
+      "points": 15864,
+      "all_payloads_verified": true,
+      "identity_sha256": "47924649ec7558a2d031da8d3eea22eb1ddc376bc06b000502c3e62aeda6149e"
+    },
+    "knicks_games__2025_26_20260928_1__render_r2_20261214": {
+      "points": 101,
+      "all_payloads_verified": true,
+      "identity_sha256": "6f8e862e18879f9966432fdb0dd644e8d719add601006bcfc9b1532a0f8a84c3"
+    },
+    "knicks_box_scores__2025_26_20260928_1__render_r2_20261214": {
+      "points": 2950,
+      "all_payloads_verified": true,
+      "identity_sha256": "a0f2f27948791aee8e918519432ba462cfd507e93fd153fb0a01def3d6c0cedb"
+    },
+    "knicks_reports__2025_26_20260928_1__render_r2_20261214": {
+      "points": 101,
+      "all_payloads_verified": true,
+      "identity_sha256": "b8f1b9c27f5b2770fc6b65e013dc397c0f823aa6413d83e47e2542d73203d0c0"
+    }
+  },
+  "filtered_search": {
+    "knicks_possessions": {
+      "top": 1.0000001,
+      "wrong_release": 0,
+      "game": 127
+    },
+    "knicks_games": {
+      "top": 1.0000001,
+      "wrong_release": 0,
+      "game": 133
+    },
+    "knicks_box_scores": {
+      "top": 1.0000001,
+      "wrong_release": 0,
+      "game": 132
+    },
+    "knicks_reports": {
+      "top": 1.0000002,
+      "wrong_release": 0,
+      "game": 130
+    }
+  },
+  "stat_profiles": {
+    "2023-24": {
+      "verified": 1973,
+      "dimensions": 24,
+      "max_coordinate_error": 9.172829553705242e-07,
+      "collection": "nba_stat_profiles_2023_24_a",
+      "generation": "f764078b45ab28e0f2a73fdb3c1ce79f389b71abf36b39b0f17285852cc74a6d"
+    },
+    "2024-25": {
+      "verified": 2070,
+      "dimensions": 16,
+      "max_coordinate_error": 8.278028769126422e-07,
+      "collection": "nba_stat_profiles_2024_16_a",
+      "generation": "02162bcdb5505f4a2cdc11f5df7fb16eb5bb667eb35279c9872f14fe1f362500"
+    },
+    "2025-26": {
+      "verified": 2081,
+      "dimensions": 24,
+      "max_coordinate_error": 7.784687579004412e-07,
+      "collection": "nba_stat_profiles_2025_24_a",
+      "generation": "4024e346cdffd317d96944b86c137869b9e468453a66c26c278f8fa92307b386"
+    }
+  },
+  "flag": {
+    "ANALYST_RADAR_ENABLED": true,
+    "previous": null
+  },
+  "stat_generation_bindings": [
+    {
+      "season": "2024-25",
+      "side": "player",
+      "archive_version": null,
+      "generation": "02162bcdb5505f4a2cdc11f5df7fb16eb5bb667eb35279c9872f14fe1f362500",
+      "collection": "nba_stat_profiles_2024_16_a"
+    },
+    {
+      "season": "2024-25",
+      "side": "offense",
+      "archive_version": null,
+      "generation": "02162bcdb5505f4a2cdc11f5df7fb16eb5bb667eb35279c9872f14fe1f362500",
+      "collection": "nba_stat_profiles_2024_16_a"
+    },
+    {
+      "season": "2024-25",
+      "side": "defense",
+      "archive_version": null,
+      "generation": "02162bcdb5505f4a2cdc11f5df7fb16eb5bb667eb35279c9872f14fe1f362500",
+      "collection": "nba_stat_profiles_2024_16_a"
+    },
+    {
+      "season": "2023-24",
+      "side": "player",
+      "archive_version": null,
+      "generation": "f764078b45ab28e0f2a73fdb3c1ce79f389b71abf36b39b0f17285852cc74a6d",
+      "collection": "nba_stat_profiles_2023_24_a"
+    },
+    {
+      "season": "2023-24",
+      "side": "offense",
+      "archive_version": null,
+      "generation": "f764078b45ab28e0f2a73fdb3c1ce79f389b71abf36b39b0f17285852cc74a6d",
+      "collection": "nba_stat_profiles_2023_24_a"
+    },
+    {
+      "season": "2023-24",
+      "side": "defense",
+      "archive_version": null,
+      "generation": "f764078b45ab28e0f2a73fdb3c1ce79f389b71abf36b39b0f17285852cc74a6d",
+      "collection": "nba_stat_profiles_2023_24_a"
+    },
+    {
+      "season": "2025-26",
+      "side": "player",
+      "archive_version": "2025-26.20260928.1",
+      "generation": "4024e346cdffd317d96944b86c137869b9e468453a66c26c278f8fa92307b386",
+      "collection": "nba_stat_profiles_2025_24_a"
+    },
+    {
+      "season": "2025-26",
+      "side": "offense",
+      "archive_version": "2025-26.20260928.1",
+      "generation": "4024e346cdffd317d96944b86c137869b9e468453a66c26c278f8fa92307b386",
+      "collection": "nba_stat_profiles_2025_24_a"
+    },
+    {
+      "season": "2025-26",
+      "side": "defense",
+      "archive_version": "2025-26.20260928.1",
+      "generation": "4024e346cdffd317d96944b86c137869b9e468453a66c26c278f8fa92307b386",
+      "collection": "nba_stat_profiles_2025_24_a"
+    }
+  ],
+  "verified_live_chat_after_refresh": [
+    "KnicksIQ",
+    "New chat",
+    "KnicksIQ conversation",
+    "You.Give me something interesting about the Knicks.",
+    "KnicksIQ.Mitchell Robinson took 27.54 free throws per 100 shots in his last 15 regular-season games. His 2025-26 regular-season rate was 50.00 across 60 games, including that stretch.",
+    "You.Compare Brunson’s matchup against Boston’s defense with similar defenses.",
+    "KnicksIQ.Jalen Brunson's three-point attempt share was 37.04% against BOS alone (4 appearances), compared with 35.80% across all 74 regular-season appearances in 2025-26. That's too small a sample to call a trend. Jalen Brunson's three-point attempt share was 33.74% against BOS plus six similar defenses, not BOS alone (17 appearances), compared with 35.80% across all 74 regular-season appearances in 2025-26. Opponents: BOS, SAS, DEN, OKC, CHA, HOU, LAC.",
+    "",
+    "A Knicks conversation, not a live news feed."
+  ],
+  "rollback": {
+    "previous_data_version": "2025-26.20260714.1",
+    "previous_aliases": {
+      "knicks_box_scores": "knicks_box_scores__2025_26_20260714_1",
+      "knicks_games": "knicks_games__2025_26_20260714_1",
+      "knicks_possessions": "knicks_possessions__2025_26_20260714_1",
+      "knicks_reports": "knicks_reports__2025_26_20260714_1"
+    },
+    "scope": "The original July release and its indexes were retained. Restore the prior radar setting alongside any rollback. A later promotion must take a new live snapshot."
+  }
+}

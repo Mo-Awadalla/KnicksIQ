@@ -1,0 +1,77 @@
+{
+  "scope": "Owner-authorized code-only deployment on the existing July archive. No data activation or index changes. Not a September release approval.",
+  "commit": "d1345cfc15c444d19597344cbf45243c332a38de",
+  "ci": {
+    "conclusion": "success",
+    "headSha": "d1345cfc15c444d19597344cbf45243c332a38de",
+    "url": "https://github.com/Mo-Awadalla/KnicksIQ/actions/runs/49334387781"
+  },
+  "pre_deploy": {
+    "api": {
+      "deployment": "dep-dc7jcb2jnfac73fl4q2g",
+      "commit": "a4d914f59b995e1725c7a3b7db5067aef2b92f7e",
+      "auto_deploy": false
+    },
+    "web": {
+      "deployment": "dep-dc7eins0916s73feq6r0",
+      "commit": "a21a3800190a97c9037f7a99b3314860eb0b61fd",
+      "auto_deploy": false
+    }
+  },
+  "initial_attempt": {
+    "api": "dep-dcg2e26k1f9s73ceiai0",
+    "web": "dep-dcg2emrncjis73ekskjg"
+  },
+  "incident": "The default urllib probe received 403. Web rollback completed and API rollback returned an HTTP error. The new API passed direct readiness and persisted chat checks. The owner chose forward recovery. The web service was deployed again at the same commit.",
+  "live": {
+    "api": {
+      "name": "knicksiq-api",
+      "id": "dep-dcg2e26k1f9s73ceiai0",
+      "commit": "d1345cfc15c444d19597344cbf45243c332a38de",
+      "status": "live",
+      "finishedAt": "2026-12-14T17:28:51.28076Z"
+    },
+    "web": {
+      "name": "knicksiq-web",
+      "id": "dep-dcg2fmbncjis73ekvv90",
+      "commit": "d1345cfc15c444d19597344cbf45243c332a38de",
+      "status": "live",
+      "finishedAt": "2026-12-14T17:32:03.509164Z"
+    }
+  },
+  "verified_at": "2026-12-14T17:33:18.929778+00:00",
+  "smoke": {
+    "https://api.knicksiq.win/health/live": 200,
+    "https://api.knicksiq.win/health/ready": 200,
+    "https://api.knicksiq.win/games": 404,
+    "https://api.knicksiq.win/players": 404,
+    "https://api.knicksiq.win/teams": 404,
+    "https://api.knicksiq.win/reports": 404,
+    "https://api.knicksiq.win/analysis": 404,
+    "https://api.knicksiq.win/api/games": 404,
+    "https://api.knicksiq.win/api/reports": 404,
+    "https://www.knicksiq.win/": 200
+  },
+  "readiness": {
+    "status": "ready",
+    "data_version": "2025-26.20260714.1",
+    "required_failures": [],
+    "optional_dependencies": {
+      "qdrant": "ok",
+      "redis": "configured",
+      "openrouter": "configured"
+    }
+  },
+  "browser_after_refresh": [
+    "KnicksIQ",
+    "New chat",
+    "KnicksIQ conversation",
+    "You.How many points and assists did Brunson average in the 2025-26 regular season?",
+    "KnicksIQ.Jalen Brunson, regular season (2025-26): 26.0 points per game; 6.8 assists per game (74 appearances).",
+    "You.What were those same averages in the playoffs, and how many games did he play in each?",
+    "KnicksIQ.Jalen Brunson, playoffs (2025-26): 28.4 points per game; 6.1 assists per game (19 appearances).",
+    "",
+    "A Knicks conversation, not a live news feed."
+  ],
+  "aliases_unchanged": true
+}

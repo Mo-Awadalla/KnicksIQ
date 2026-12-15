@@ -1,0 +1,143 @@
+{
+  "conclusion": "success",
+  "createdAt": "2026-12-14T15:35:58Z",
+  "headSha": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+  "jobs": [
+    {
+      "completedAt": "2026-12-14T15:38:22Z",
+      "conclusion": "success",
+      "name": "security",
+      "steps": [
+        "Set up job",
+        "Run actions/checkout@v4",
+        "Run gitleaks/gitleaks-action@v2",
+        "Run github/codeql-action/init@v3",
+        "Run github/codeql-action/analyze@v3",
+        "Post Run github/codeql-action/analyze@v3",
+        "Post Run github/codeql-action/init@v3",
+        "Post Run actions/checkout@v4",
+        "Complete job"
+      ],
+      "url": "https://github.com/Mo-Awadalla/KnicksIQ/actions/runs/49323740206/job/151773772427"
+    },
+    {
+      "completedAt": "2026-12-14T15:38:02Z",
+      "conclusion": "success",
+      "name": "containers",
+      "steps": [
+        "Set up job",
+        "Run actions/checkout@v4",
+        "Run docker/setup-buildx-action@v3",
+        "Run docker/build-push-action@v6",
+        "Run docker/build-push-action@v6",
+        "Scan API image for critical vulnerabilities",
+        "Scan web image for critical vulnerabilities",
+        "Post Scan web image for critical vulnerabilities",
+        "Post Scan API image for critical vulnerabilities",
+        "Post Run docker/build-push-action@v6",
+        "Post Run docker/build-push-action@v6",
+        "Post Run docker/setup-buildx-action@v3",
+        "Post Run actions/checkout@v4",
+        "Complete job"
+      ],
+      "url": "https://github.com/Mo-Awadalla/KnicksIQ/actions/runs/49323740206/job/151773773118"
+    },
+    {
+      "completedAt": "2026-12-14T16:24:25Z",
+      "conclusion": "success",
+      "name": "backend",
+      "steps": [
+        "Set up job",
+        "Initialize containers",
+        "Run actions/checkout@v4",
+        "Run astral-sh/setup-uv@v6",
+        "Run actions/setup-python@v5",
+        "Install real-HTTP fixture Redis",
+        "Run uv sync --all-packages --all-extras --dev",
+        "Run uv run ruff check apps packages migrations",
+        "Run uv run ruff format --check apps packages migrations",
+        "Run uv run pyright apps packages migrations",
+        "Prepare disposable conversation database",
+        "Backend behavior regressions",
+        "Provider-free evaluation CLI integrity",
+        "PostgreSQL conversation and release-row E2E",
+        "Persist conversation HTTP proof",
+        "Empty database migration and expand-only rollback",
+        "Postgres release-loader integration and idempotency",
+        "Upgrade populated pre-Alembic schema",
+        "Post Run actions/setup-python@v5",
+        "Post Run astral-sh/setup-uv@v6",
+        "Post Run actions/checkout@v4",
+        "Stop containers",
+        "Complete job"
+      ],
+      "url": "https://github.com/Mo-Awadalla/KnicksIQ/actions/runs/49323740206/job/151773773119"
+    },
+    {
+      "completedAt": "2026-12-14T15:38:31Z",
+      "conclusion": "success",
+      "name": "frontend",
+      "steps": [
+        "Set up job",
+        "Run actions/checkout@v4",
+        "Run pnpm/action-setup@v6.0.9",
+        "Run actions/setup-node@v4",
+        "Run astral-sh/setup-uv@v6",
+        "Run actions/setup-python@v5",
+        "Install real-stack browser dependencies",
+        "Run pnpm install --frozen-lockfile",
+        "Run pnpm exec playwright install --with-deps chromium",
+        "Run pnpm lint",
+        "Run pnpm format:check",
+        "Run pnpm build",
+        "Run pnpm test",
+        "Enabled browser telemetry redaction",
+        "Persist built-browser proof",
+        "Post Run actions/setup-python@v5",
+        "Post Run astral-sh/setup-uv@v6",
+        "Post Run actions/setup-node@v4",
+        "Post Run pnpm/action-setup@v6.0.9",
+        "Post Run actions/checkout@v4",
+        "Complete job"
+      ],
+      "url": "https://github.com/Mo-Awadalla/KnicksIQ/actions/runs/49323740206/job/151773773236"
+    }
+  ],
+  "updatedAt": "2026-12-14T16:24:26Z",
+  "url": "https://github.com/Mo-Awadalla/KnicksIQ/actions/runs/49323740206",
+  "pr": {
+    "mergeCommit": {
+      "oid": "d1345cfc15c444d19597344cbf45243c332a38de"
+    },
+    "mergedAt": "2026-12-14T16:24:46Z",
+    "state": "MERGED",
+    "url": "https://github.com/Mo-Awadalla/KnicksIQ/pull/62"
+  },
+  "comparison": {
+    "added_commits": 1,
+    "base": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+    "files_changed": 0
+  },
+  "merge_checks": [
+    [
+      "backend",
+      "SUCCESS"
+    ],
+    [
+      "frontend",
+      "SUCCESS"
+    ],
+    [
+      "containers",
+      "SUCCESS"
+    ],
+    [
+      "security",
+      "SUCCESS"
+    ],
+    [
+      "CodeQL",
+      "SUCCESS"
+    ]
+  ]
+}

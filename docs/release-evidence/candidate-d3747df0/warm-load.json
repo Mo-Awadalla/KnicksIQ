@@ -1,0 +1,26 @@
+{
+  "observed_at": "2026-12-14T16:13:08.754116+00:00",
+  "data_version": "2025-26.20260928.1",
+  "readiness": {
+    "status": "ready",
+    "data_version": "2025-26.20260928.1",
+    "required_failures": [],
+    "optional_dependencies": {
+      "qdrant": "ok",
+      "redis": "configured",
+      "openrouter": "disabled"
+    }
+  },
+  "scope": "Ten distinct chat questions with readiness readers",
+  "metrics": {
+    "concurrency": 10,
+    "archive_p95_ms": 341.12466700025834,
+    "analyst_p95_ms": 1045.1355839904863,
+    "error_rate": 0.0,
+    "requests": 194,
+    "analyst_requests": 10
+  },
+  "errors": [],
+  "passed": true,
+  "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9"
+}

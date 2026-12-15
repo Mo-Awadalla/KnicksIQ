@@ -1,0 +1,69 @@
+{
+  "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+  "observed_at": "2026-12-14T17:33:18.929778+00:00",
+  "ready": {
+    "status": "ready",
+    "data_version": "2025-26.20260714.1",
+    "required_failures": [],
+    "optional_dependencies": {
+      "qdrant": "ok",
+      "redis": "configured",
+      "openrouter": "configured"
+    }
+  },
+  "render": {
+    "api": {
+      "deployment": "dep-dcg2e26k1f9s73ceiai0",
+      "commit": "d1345cfc15c444d19597344cbf45243c332a38de",
+      "auto_deploy": false
+    },
+    "web": {
+      "deployment": "dep-dcg2fmbncjis73ekvv90",
+      "commit": "d1345cfc15c444d19597344cbf45243c332a38de",
+      "auto_deploy": false
+    }
+  },
+  "database": {
+    "version": "2025-26.20260714.1",
+    "manifest_sha256": "269b0db08fd07a1dbe53e6a388a313fe6afc04ace3cd3294dc9610c981c4b9fd",
+    "validation_passed": true,
+    "games": 101,
+    "reports": 101
+  },
+  "schema_revision": "0005_player_analytics_views",
+  "runtime_writable_tables": 21,
+  "candidate_staged": false,
+  "aliases": {
+    "knicks_box_scores": "knicks_box_scores__2025_26_20260714_1",
+    "knicks_games": "knicks_games__2025_26_20260714_1",
+    "knicks_possessions": "knicks_possessions__2025_26_20260714_1",
+    "knicks_reports": "knicks_reports__2025_26_20260714_1"
+  },
+  "collections": {
+    "knicks_box_scores__2025_26_20260714_1": {
+      "status": "green",
+      "points": 2950,
+      "total": 2950,
+      "matching_version": 2950
+    },
+    "knicks_games__2025_26_20260714_1": {
+      "status": "green",
+      "points": 101,
+      "total": 101,
+      "matching_version": 101
+    },
+    "knicks_possessions__2025_26_20260714_1": {
+      "status": "green",
+      "points": 15864,
+      "total": 15864,
+      "matching_version": 15864
+    },
+    "knicks_reports__2025_26_20260714_1": {
+      "status": "green",
+      "points": 101,
+      "total": 101,
+      "matching_version": 101
+    }
+  },
+  "scope": "Render runtime database and public API agree on July. Local development uses a different database. All live aliases were checked using exact version filters. The runtime database role still has write privileges."
+}

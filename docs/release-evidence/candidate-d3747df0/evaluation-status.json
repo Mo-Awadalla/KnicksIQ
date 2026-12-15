@@ -1,0 +1,49 @@
+{
+  "tested_commit": "d3747df00225e9184302dc31fd4dfc4c2f8deba9",
+  "source_sha256": "8c8780b2a6fb977fc9a701ec524b4b902b33bbd66dba3e9804e322d02f929dad",
+  "disabled_diagnostic": {
+    "count": 120,
+    "blocked": true,
+    "blockers": [
+      "labels_owner_unapproved",
+      "labels_not_frozen",
+      "labels_freeze_unverified",
+      "labels_approval_unverified",
+      "answer_quality_unreviewed",
+      "assertion_evidence_unresolved",
+      "gate_blocked:disposition_accuracy",
+      "gate_blocked:correct_abstention",
+      "gate_failed:canonical_numeric_correctness",
+      "gate_failed:canonical_entity_correctness",
+      "gate_failed:scope_window_denominator_correctness",
+      "gate_blocked:unsupported_additional_fact_rate",
+      "gate_blocked:internal_evidence_grounding",
+      "gate_blocked:legacy_semantic_behavior_accuracy",
+      "gate_blocked:narrative_recall_at_5",
+      "gate_blocked:paraphrase_quality"
+    ],
+    "report_sha256": "20247e181a712ffa8f3aadb6109d16dea6dbd5e00d5afe9ca294dbe83ec6b2e8"
+  },
+  "retrieval": {
+    "scope": "Local hybrid retrieval. Relevance labels are not owner-approved.",
+    "gate": {
+      "blocked_by": [
+        "narrative_labels_owner_unapproved"
+      ],
+      "status": "blocked",
+      "threshold": 0.95,
+      "value": 1.0
+    },
+    "recall_at_5": {
+      "blockers": [],
+      "denominator": 20,
+      "failing_cases": [],
+      "numerator": 20.0,
+      "status": "measured",
+      "value": 1.0
+    },
+    "report_sha256": "00e0917c1c7608a7d89a1e808fa4b31e2d210accf68fbc13612c92beb3f57eed"
+  },
+  "enabled_scorer_report": null,
+  "note": "No signed service-enabled evaluation or fresh passing fan panel for this candidate. This status summary is not a scorer report."
+}
