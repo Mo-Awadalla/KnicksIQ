@@ -119,8 +119,8 @@ not historical deployment claims. `Manual verified release` is workflow_dispatch
 The workflow currently has no GitHub environment reviewer or separate record-digest
 secret. The release record still requires evidence and content approvals, including
 evaluation labels and launch. Set the Render service IDs and URLs in `services.api`
-and `services.web`. Supply `RENDER_API_KEY`, `DB_URL`, `QDRANT_URL` and `QDRANT_API_KEY`
-as GitHub Actions secrets available to the repository.
+and `services.web`. Supply `RENDER_API_KEY` as a GitHub Actions secret available to the
+repository. The release job needs no database or Qdrant credentials.
 
 Keep code and evidence commits distinct: the workflow checks out the selected tested code
 commit under `tested/` and the workflow's evidence commit under `evidence/`. This avoids
@@ -130,9 +130,9 @@ The gate reads the deployment blueprint from the tested checkout. Changing only
 the evidence checkout's blueprint cannot authorize a different serving mode.
 
 The coordinator sends Render the exact tested `commitId`, records both returned deployment
-IDs, verifies the deployed commits, then optionally promotes a previously validated staged
-dataset and evaluated candidate aliases. Its preflight rejects stale rollback snapshots and
-automatic deploys. Failures trigger restoration of each attempted component and produce
+IDs and verifies the deployed commits. It never changes the active archive or search aliases;
+the nightly publisher owns season data. Its preflight rejects stale application rollback
+targets, automatic deploys and an API that is not ready. Failures trigger restoration of each attempted service and produce
 workflow failure annotations; configure owner notifications for failed workflow runs.
 Never continue after `restoration_failed` without owner incident handling.
 

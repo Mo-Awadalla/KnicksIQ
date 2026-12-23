@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from app.evaluation.conversation_panel import MIN_RUNS, SCHEMA
+
 from tools.release import fan_chat
 
 EVIDENCE = (
@@ -98,8 +100,8 @@ def completion(rows: list[Any]) -> tuple[dict[str, bool], int, int]:
 
 
 def report(directory: Path, expected_runs: int) -> dict[str, Any]:
-    if expected_runs < 3:
-        raise ValueError("At least three repetitions are required")
+    if expected_runs < MIN_RUNS:
+        raise ValueError(f"At least {MIN_RUNS} repetitions are required")
     cases = fan_chat.conversations()
     expected_turns = sum(len(case["questions"]) for case in cases.values())
     names = [f"run-{n:03}" for n in range(1, expected_runs + 1)]
@@ -221,8 +223,16 @@ def report(directory: Path, expected_runs: int) -> dict[str, Any]:
             "stable": len(set(verdicts)) == 1 and all(run["complete"][key] for run in runs),
         }
     totals = [sum(run["passed"].values()) for run in runs]
+    archive, collector, profile = (
+        json.loads(next(iter(identities))) if len(identities) == 1 else (None, None, None)
+    )
     return {
+        "schema": SCHEMA,
         "evidence": EVIDENCE,
+        "suite_sha256": source,
+        "archive": archive,
+        "collector": collector,
+        "profile": profile,
         "expected_runs": expected_runs,
         "expected_turns_per_run": expected_turns,
         "errors": errors,
@@ -238,7 +248,7 @@ def report(directory: Path, expected_runs: int) -> dict[str, Any]:
 
 
 async def collect(base_url: str, output: Path, runs: int, profile: str) -> dict[str, Any]:
-    if runs < 3 or not profile.strip():
+    if runs < MIN_RUNS or not profile.strip():
         raise ValueError("Require at least three repetitions and a declared provider/model profile")
     base_url = local_url(base_url)
     output.mkdir(parents=True, exist_ok=False)

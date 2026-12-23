@@ -98,8 +98,8 @@ database grants, hosted health and directory membership remain separate producti
 
 1. Stop promotion if readiness, the chat shell, the retired routes or the approved chat checks fail.
 2. Keep the previous Render image active. Migrations are expand-only, so the previous image remains compatible.
-3. If activation already occurred, mark the previous validated `dataset_releases` row active and the failed row staged. Switch Qdrant aliases back to the prior versioned collections.
-4. Verify the restored data version and totals against the approved bundle. With provider approval, ask for a specific play and the score of the same game. Refresh and confirm both replies remain visible.
+3. A code release never changes data. For a bad data publish, disable `RADAR_NIGHTLY_ENABLED`, then restore the matching SQL and profile snapshot together. For a bad 2025-26 text index, switch the Qdrant aliases back to the prior versioned collections.
+4. After a data restore, verify the restored data version and totals against the approved bundle. With provider approval, ask for a specific play and the score of the same game. Refresh and confirm both replies remain visible.
 
 ## Database restore and rebuild
 

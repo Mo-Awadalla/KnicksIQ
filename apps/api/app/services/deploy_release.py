@@ -1,12 +1,12 @@
 """Manual Render deployment of a gated commit with coordinated restoration.
 
 No network mutation occurs before the evidence gate and rollback snapshot match.
+Only the API and web services change. The nightly publisher owns live season data.
 """
 
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import os
 import subprocess
@@ -16,12 +16,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from app.core.db import AsyncSessionLocal
-from app.models.dataset_release import DatasetRelease
-from app.services.qdrant_client import get_qdrant_client, switch_aliases
 from app.services.release_evidence import validate_record
-from app.services.releases import activate_release
-from sqlalchemy import select
 
 
 def render_request(path: str, payload: dict | None = None) -> Any:
@@ -50,36 +45,6 @@ def wait_deploy(service: str, deployment: str) -> dict:
     raise TimeoutError(f"Deployment {deployment} did not become live")
 
 
-async def dataset_version() -> str:
-    async with AsyncSessionLocal() as db:
-        release = (
-            await db.execute(
-                select(DatasetRelease).where(
-                    DatasetRelease.status == "active",
-                    DatasetRelease.validation_passed.is_(True),
-                )
-            )
-        ).scalar_one()
-        return release.version
-
-
-async def activate(version: str) -> None:
-    async with AsyncSessionLocal() as db, db.begin():
-        release = (
-            await db.execute(
-                select(DatasetRelease).where(
-                    DatasetRelease.version == version,
-                    DatasetRelease.validation_passed.is_(True),
-                )
-            )
-        ).scalar_one()
-        await activate_release(db, release)
-
-
-def aliases() -> dict[str, str]:
-    return {a.alias_name: a.collection_name for a in get_qdrant_client().get_aliases().aliases}
-
-
 RETIRED_API_PATHS = (
     "/games",
     "/players",
@@ -106,14 +71,29 @@ def fetch(url: str) -> tuple[int, str, bytes]:
         return error.code, error.headers.get("Content-Type", ""), error.read()
 
 
-def smoke(api_url: str, web_url: str, expected_version: str, fetch=fetch) -> None:
-    """Both promoted services must serve: API ready on the release, chat shell, no archive."""
+def ready_version(api_url: str, fetch=fetch) -> str:
+    """The archive version a ready API reports serving."""
+    status, _, body = fetch(api_url.rstrip("/") + "/health/ready")
+    try:
+        version = json.loads(body).get("data_version") if status == 200 else None
+    except ValueError:
+        version = None
+    if not version:
+        raise RuntimeError("API is not ready on an active archive")
+    return version
+
+
+def smoke(api_url: str, web_url: str, version_before: str, fetch=fetch) -> None:
+    """Both promoted services must serve: API ready, chat shell, no archive routes.
+
+    A nightly publish can replace the archive during a deploy, so a new version is valid.
+    An earlier season is not: versions start with their season, such as `2026-27.`.
+    """
     api = api_url.rstrip("/")
     if fetch(api + "/health/live")[0] != 200:
         raise RuntimeError("Deployed API is not live")
-    status, _, body = fetch(api + "/health/ready")
-    if status != 200 or json.loads(body).get("data_version") != expected_version:
-        raise RuntimeError("Deployed API is not ready on the expected release")
+    if ready_version(api, fetch).split(".")[0] < version_before.split(".")[0]:
+        raise RuntimeError("Deployed API serves an earlier season than before the deploy")
     for path in RETIRED_API_PATHS:
         if fetch(api + path)[0] not in {404, 405, 410}:
             raise RuntimeError(f"Retired API route {path} is still served")
@@ -122,12 +102,20 @@ def smoke(api_url: str, web_url: str, expected_version: str, fetch=fetch) -> Non
         raise RuntimeError("Deployed web app does not serve the chat page")
 
 
-def deploy(record: dict, save, request=render_request, wait=wait_deploy, smoke_check=smoke) -> None:
+def deploy(
+    record: dict,
+    save,
+    version_before: str,
+    request=render_request,
+    wait=wait_deploy,
+    smoke_check=smoke,
+) -> None:
     services = record["services"]
     rollback = record["rollback"]
     changed: list[str] = []
     record["rollout"] = {
         "status": "starting",
+        "data_version_before": version_before,
         "attempted_components": changed,
         "restoration_failures": [],
     }
@@ -143,23 +131,7 @@ def deploy(record: dict, save, request=render_request, wait=wait_deploy, smoke_c
             deployed = wait(services[name]["id"], value["id"])
             if deployed.get("commit", {}).get("id") != record["tested_commit"]:
                 raise RuntimeError("Render deployed a different commit")
-        candidate = record.get("candidate", {})
-        if candidate.get("data_version") and candidate["data_version"] != rollback["data_version"]:
-            changed.append("data")
-            save(record)
-            asyncio.run(activate(candidate["data_version"]))
-        if candidate.get("aliases") and candidate["aliases"] != rollback["qdrant_aliases"]:
-            changed.append("aliases")
-            save(record)
-            # No new alias names are allowed: the captured mapping must restore every alias.
-            if set(candidate["aliases"]) != set(rollback["qdrant_aliases"]):
-                raise RuntimeError("Candidate aliases differ from rollback alias set")
-            switch_aliases(candidate["aliases"])
-        smoke_check(
-            services["api"]["url"],
-            services["web"]["url"],
-            candidate.get("data_version") or rollback["data_version"],
-        )
+        smoke_check(services["api"]["url"], services["web"]["url"], version_before)
         record["rollout"]["status"] = "live"
         save(record)
     except Exception as exc:
@@ -168,49 +140,40 @@ def deploy(record: dict, save, request=render_request, wait=wait_deploy, smoke_c
         save(record)
         for component in reversed(changed):
             try:
-                if component == "aliases":
-                    switch_aliases(rollback["qdrant_aliases"])
-                    if aliases() != rollback["qdrant_aliases"]:
-                        raise RuntimeError("Alias restoration mismatch")
-                elif component == "data":
-                    asyncio.run(activate(rollback["data_version"]))
-                    if asyncio.run(dataset_version()) != rollback["data_version"]:
-                        raise RuntimeError("Dataset restoration mismatch")
-                else:
-                    # A timed-out create request may still be building remotely. Cancel
-                    # all in-flight attempts for this tested commit before restoration.
-                    try:
-                        attempts = request(
-                            f"services/{services[component]['id']}/deploys?limit=20", None
-                        )
-                        for attempt in attempts:
-                            deployment = attempt["deploy"]
-                            if deployment.get("commit", {}).get("id") == record[
-                                "tested_commit"
-                            ] and deployment["status"] in {
-                                "created",
-                                "build_in_progress",
-                                "pre_deploy_in_progress",
-                                "update_in_progress",
-                                "queued",
-                            }:
-                                request(
-                                    f"services/{services[component]['id']}/deploys/{deployment['id']}/cancel",
-                                    {},
-                                )
-                    except Exception as cancellation:
-                        record["rollout"]["restoration_failures"].append(
-                            {
-                                "component": component,
-                                "stage": "cancel_pending",
-                                "error_type": type(cancellation).__name__,
-                            }
-                        )
-                    result = request(
-                        f"services/{services[component]['id']}/rollback",
-                        {"deployId": rollback[component + "_deployment"]},
+                # A timed-out create request may still be building remotely. Cancel
+                # all in-flight attempts for this tested commit before restoration.
+                try:
+                    attempts = request(
+                        f"services/{services[component]['id']}/deploys?limit=20", None
                     )
-                    wait(services[component]["id"], result["id"])
+                    for attempt in attempts:
+                        deployment = attempt["deploy"]
+                        if deployment.get("commit", {}).get("id") == record[
+                            "tested_commit"
+                        ] and deployment["status"] in {
+                            "created",
+                            "build_in_progress",
+                            "pre_deploy_in_progress",
+                            "update_in_progress",
+                            "queued",
+                        }:
+                            request(
+                                f"services/{services[component]['id']}/deploys/{deployment['id']}/cancel",
+                                {},
+                            )
+                except Exception as cancellation:
+                    record["rollout"]["restoration_failures"].append(
+                        {
+                            "component": component,
+                            "stage": "cancel_pending",
+                            "error_type": type(cancellation).__name__,
+                        }
+                    )
+                result = request(
+                    f"services/{services[component]['id']}/rollback",
+                    {"deployId": rollback[component + "_deployment"]},
+                )
+                wait(services[component]["id"], result["id"])
             except Exception as restoration:
                 record["rollout"]["restoration_failures"].append(
                     {
@@ -252,11 +215,12 @@ def main() -> None:
         live = [item["deploy"]["id"] for item in deployed if item["deploy"]["status"] == "live"]
         if live != [record["rollback"][name + "_deployment"]]:
             raise SystemExit("Application rollback snapshot is stale")
-    if asyncio.run(dataset_version()) != record["rollback"]["data_version"]:
-        raise SystemExit("Dataset rollback snapshot is stale")
-    if aliases() != record["rollback"]["qdrant_aliases"]:
-        raise SystemExit("Alias rollback snapshot is stale")
-    deploy(record, lambda value: args.record.write_text(json.dumps(value, indent=2) + "\n"))
+    version_before = ready_version(record["services"]["api"]["url"])
+    deploy(
+        record,
+        lambda value: args.record.write_text(json.dumps(value, indent=2) + "\n"),
+        version_before,
+    )
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ from threading import Thread
 from typing import Any
 
 import pytest
+from app.evaluation.conversation_panel import panel_failures
 
 from tools.release import fan_chat
 
@@ -158,6 +159,27 @@ def test_three_complete_stable_repetitions_pass(
 ) -> None:
     result = cli(report_dir, *arguments)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("bad_run", [False, True])
+def test_the_release_gate_accepts_only_a_passing_cli_report(
+    report_dir: Path, bad_run: bool
+) -> None:
+    if bad_run:
+        path = report_dir / "run-002/reviews.json"
+        reviews = json.loads(path.read_text())
+        reviews["judgment-01"]["verdict"] = reviews["judgment-02"]["verdict"] = "fail"
+        save_json(path, reviews)
+    cli(report_dir)
+    failures = panel_failures(
+        report_dir.parent / "variance-cli.stdout.json",
+        fan_chat.CASES,
+        commit="b" * 40,
+        source_sha256="a" * 64,
+        data_version="public-basketball-fixture-v1",
+        model="provider/fixture",
+    )
+    assert bool(failures) is bad_run, failures
 
 
 def test_each_repetition_can_use_the_existing_one_failure_allowance(report_dir: Path) -> None:
