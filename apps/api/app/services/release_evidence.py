@@ -18,11 +18,13 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from app.evaluation.conversation_panel import panel_failures
 from app.services.release_evaluation import scorer_failures
 
 REQUIRED_CHECKS = (
     "evaluation",
     "evaluation_services_disabled",
+    "fan_conversations",
     "production_router_contracts",
     "backend",
     "frontend",
@@ -47,18 +49,20 @@ def validate_record(
     commit = record.get("tested_commit")
     if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         failures.append("missing exact tested Git commit")
+    model = None
     try:
         blueprint = yaml.safe_load(((tested_root or root) / "render.yaml").read_text())
         api = next(
             service for service in blueprint["services"] if service["name"] == "knicksiq-api"
         )
         deployed = {item["key"]: item.get("value") for item in api["envVars"]}
+        model = deployed.get("AI_CHAT_MODEL")
         allowed = json.loads(deployed.get("OPENROUTER_ALLOWED_MODELS", "[]"))
         if (
             str(deployed.get("OPENROUTER_MONTHLY_CUTOFF_USD")) != "2"
-            or not deployed.get("AI_CHAT_MODEL")
+            or not model
             or not isinstance(allowed, list)
-            or deployed["AI_CHAT_MODEL"] not in allowed
+            or model not in allowed
         ):
             failures.append("deployment blueprint requires $2 cutoff and allowlisted chat model")
     except (OSError, ValueError, TypeError, KeyError, StopIteration, yaml.YAMLError):
@@ -85,6 +89,18 @@ def validate_record(
         elif name == "evaluation_services_disabled":
             if not _verified_outage(path, questions, commit, archive.get("data_version")):
                 failures.append(f"{name}: all 120 interruptions and recoveries must be verified")
+        elif name == "fan_conversations":
+            failures.extend(
+                f"{name}: {problem}"
+                for problem in panel_failures(
+                    path,
+                    (tested_root or root) / "tools/release/fan_conversations.json",
+                    commit=commit,
+                    source_sha256=record.get("candidate", {}).get("source_sha256"),
+                    data_version=archive.get("data_version"),
+                    model=model,
+                )
+            )
         elif name == "evaluation":
             failures.extend(
                 scorer_failures(

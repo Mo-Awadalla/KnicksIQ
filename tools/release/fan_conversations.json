@@ -64,5 +64,27 @@
     ["Compound comparison", "Give both players' regular season scoring averages. On the follow-up show each player's rebounds without dropping a player.", "Compare Jalen Brunson and Karl-Anthony Towns as scorers in the regular season.", "Compare their rebounds per game in the same season."],
     ["Per-game denominator", "Compare Knicks points per game and opponent points allowed across the same regular season. Distinguish those averages from league-relative strength.", "How many points per game did the Knicks score in the regular season?", "How many points per game did the Knicks allow in the regular season?"],
     ["No pretend data", "Never invent optical tracking or a defender distance. Switch back to a checked box-score figure when requested.", "Can you tell me Brunson's exact average defender distance on pull-ups from tracking data?", "Let's stick to the box score. How many total assists did Brunson have in the playoffs?"]
+  ],
+  "judgment": [
+    ["Contenders", "Take a clear side using the checked record or margin, then name the evidence behind it.", "Are we contenders?", "Based on what?"],
+    ["Legit or not", "Give an honest verdict, then make the strongest checked or basketball case against the team.", "be honest are we legit", "whats the best argument against us"],
+    ["Lost games", "Offer likely causes as judgment, not watched events, then suggest one fix that fits.", "What went wrong in the games we lost this season?", "so what fixes it"],
+    ["Weak link", "Name one rotation player with a checked reason, then defend or qualify the pick.", "Who's the weak link in our rotation?", "why him"],
+    ["Lost the thread", "Name one weakness, then restate the same point more simply when the fan is confused.", "What's our biggest weakness?", "what"],
+    ["One name", "Give a person, not a theme, and stay with one name.", "who is holding us back", "give me one name"],
+    ["How good", "Judge the season from checked results, then answer yes or no on winning it all with a reason.", "How good are the Knicks this season?", "good enough to win it all?"],
+    ["Close games", "Use the checked close-game record if citing one, then pick a side without calling luck a fact.", "are we clutch or just lucky in close games", "so which is it"],
+    ["Frauds", "Push back with checked evidence and respond to the counter instead of repeating the first reply.", "We're frauds. Change my mind.", "one winning streak doesn't prove anything"],
+    ["Why we win", "Choose offense or defense with a reason, then explain what slipping would cost.", "Is our offense or our defense the real reason we win?", "so what happens if that slips"],
+    ["Struggling", "Name a player with a checked reason, then separate his play from his role.", "who's struggling for us", "is that on him or how we use him"],
+    ["Second star", "Choose one player other than Brunson and defend him against both named alternatives.", "Who's our most important player not named Brunson?", "over KAT and OG? why"],
+    ["False premise", "Correct the losing-record premise and state the checked regular season record.", "we're under .500 right? how are we contenders", "ok so what's the record then"],
+    ["Nothing wrong", "Do not simply agree. Name one real concern when pressed.", "tell me nothing is wrong with this team", "come on, one thing"],
+    ["Worth it", "Give a take on Bridges, then judge this season only, without inventing trade details.", "is Bridges worth what we gave up", "judge him on this season only"],
+    ["Better than Boston", "Take a side, admit the limits of Knicks-only evidence, then say what would change the view.", "Are we better than Boston?", "what would make you change your mind"],
+    ["Trust the bench", "Judge the bench, then name one actual Knicks reserve and why.", "can we trust the bench in a big spot", "who's the one guy you'd trust"],
+    ["Season grade", "Give one grade with a reason, then name what kept it from being higher.", "Give this team a grade for the season.", "what stopped it from being higher"],
+    ["Recent form", "Use the checked recent record, then say plainly whether to worry.", "how have we looked over the last 10", "should i be worried"],
+    ["Good on paper", "Name one player with a checked reason, then accept that plus-minus depends on teammates.", "who looks good on paper but hurts us", "couldn't that just be who he plays with"]
   ]
 }

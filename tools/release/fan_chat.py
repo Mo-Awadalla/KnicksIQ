@@ -22,16 +22,17 @@ from app.evaluation.candidate_identity import candidate_identity
 from app.evaluation.candidate_proof import canonical_digest
 from app.evaluation.chat_stream import stream_turn
 from app.evaluation.collection_transport import validate_base_url
+from app.evaluation.conversation_panel import AUDIENCES, CASES_PER_AUDIENCE, MIN_PASS
 
 CASES = Path(__file__).with_name("fan_conversations.json")
-AUDIENCES = ("casual", "passionate", "statistical")
-MIN_PASS = 19
 
 
 def conversations() -> dict[str, dict[str, Any]]:
     data = json.loads(CASES.read_text())
-    if set(data) != set(AUDIENCES) or any(len(group) != 20 for group in data.values()):
-        raise ValueError("Expected 20 conversations for each audience")
+    if set(data) != set(AUDIENCES) or any(
+        len(group) != CASES_PER_AUDIENCE for group in data.values()
+    ):
+        raise ValueError(f"Expected {CASES_PER_AUDIENCE} conversations for each audience")
     cases = {}
     for group, items in data.items():
         for n, (title, criterion, *questions) in enumerate(items, 1):

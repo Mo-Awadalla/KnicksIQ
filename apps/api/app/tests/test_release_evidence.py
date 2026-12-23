@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from app.evaluation import labels
+from app.evaluation.conversation_panel import AUDIENCES
 from app.evaluation.scoring_metrics import GATE_THRESHOLDS
 from app.services.release_evidence import validate_record
 
@@ -400,9 +401,33 @@ def _complete_record(root):
         "data_version": VERSION,
         "cases": {row["id"]: {"interrupted": True, "recovered": True} for row in rows},
     }
+    suite = root / "tools/release/fan_conversations.json"
+    suite.parent.mkdir(parents=True)
+    suite.write_text(json.dumps({group: [["t", "c", "q", "q"]] * 20 for group in AUDIENCES}))
+    case_ids = [f"{group}-{n:02}" for group in AUDIENCES for n in range(1, 21)]
+    panel = {
+        "schema": "fan-conversation-report-v1",
+        "suite_sha256": hashlib.sha256(suite.read_bytes()).hexdigest(),
+        "archive": VERSION,
+        "collector": {"commit": COMMIT, "source_sha256": SOURCE, "dirty": False},
+        "profile": "local/approved",
+        "expected_runs": 3,
+        "errors": [],
+        "runs": [
+            {
+                "run_id": f"run-{n:03}",
+                "errors": [],
+                "complete": dict.fromkeys(case_ids, True),
+                "verdicts": dict.fromkeys(case_ids, "pass"),
+            }
+            for n in range(1, 4)
+        ],
+        "meets_fan_bar": True,
+    }
     for name, payload in (
         ("evaluation", _report(rows, digest)),
         ("evaluation_services_disabled", outage),
+        ("fan_conversations", panel),
     ):
         checks[name] = {"status": "passed", "tested_commit": COMMIT, **artifact(name, payload)}
     return {
@@ -443,6 +468,23 @@ def test_launch_approval_must_name_the_released_commit(tmp_path, approval):
     record["approvals"]["launch"]["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
     assert validate_record(record, tmp_path) == [
         "launch: owner approval must name the tested commit"
+    ]
+
+
+def test_a_code_release_needs_the_reviewed_fan_conversations(tmp_path):
+    record = _complete_record(tmp_path)
+    del record["checks"]["fan_conversations"]
+    assert validate_record(record, tmp_path) == [
+        "fan_conversations: missing passing evidence for tested commit"
+    ]
+
+
+def test_the_conversation_panel_must_use_the_deployed_model(tmp_path):
+    record = _complete_record(tmp_path)
+    blueprint = tmp_path / "render.yaml"
+    blueprint.write_text(blueprint.read_text().replace("approved", "other"))
+    assert validate_record(record, tmp_path) == [
+        "fan_conversations: panel must use the deployed chat model"
     ]
 
 

@@ -36,6 +36,9 @@ for both `checks.evaluation.sha256` and `hashes.evaluation`. A label file or a c
 score summary cannot replace the report. The deploy command checks the clean checkout,
 question IDs, scored denominators, provider proofs and separate narrative results.
 
+Point `checks.fan_conversations.path` to the reviewed conversation report. See
+[fan conversations](evaluation.md#fan-conversations) for collection and the pass mark.
+
 On a clean candidate, run the provider outage check against a disposable local archive
 restore and a dedicated loopback Redis instance. Run the separate retry rehearsal too.
 

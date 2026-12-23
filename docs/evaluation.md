@@ -213,6 +213,32 @@ Each case records checks, failures, citation results, review state, integrity an
 `release_blocked` remains true when a required measurement is unavailable.
 
 
+## Fan conversations
+
+Most of the 120 questions are answered without calling the chat model. The
+`fan_conversations` release check covers the model itself with 80 fixed conversations,
+20 for each audience: casual, passionate, statistical and team judgment.
+
+Release requires at least three complete runs on the clean tested commit, the evaluation
+archive and the deployed model. Every run must pass 19 of 20 conversations for every
+audience and contain no invented fact. The gate recomputes this from each verdict.
+A better run never makes up for a worse one.
+
+```bash
+uv run --frozen --all-packages python -m tools.release.fan_variance \
+  --base-url "$LOCAL_API" --output "$OUT/fan" --runs 3 \
+  --profile provider/deepseek-v4.1-flash --authorized
+```
+
+Collection calls the provider for real, so it needs authorization first. Then write one
+`reviews.json` beside each transcript, judging every conversation against its criterion
+as `pass`, `fail` or `fabrication`. Save the report as the `fan_conversations` evidence:
+
+```bash
+uv run --frozen --all-packages python -m tools.release.fan_variance \
+  --report "$OUT/fan" --expected-runs 3 > "$OUT/fan-conversations.json"
+```
+
 ## Failures and blockers
 
 Each case records stable failure codes with the affected fact, reference or token.

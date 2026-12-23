@@ -10,6 +10,7 @@ Generated from release-record.json; this view is not approval evidence.
 - missing evaluation hash
 - evaluation: missing passing evidence for tested commit
 - evaluation_services_disabled: missing passing evidence for tested commit
+- fan_conversations: missing passing evidence for tested commit
 - production_router_contracts: missing passing evidence for tested commit
 - backend: missing passing evidence for tested commit
 - frontend: missing passing evidence for tested commit
