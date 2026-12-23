@@ -11,6 +11,7 @@ MAX_REJECTED_CHARS = 448
 
 REFERENCE = re.compile(r"\[\[(f\d{1,3})\]\](?=([.!?])?)")
 _END = re.compile(r"[.!?\u2026]+[\"'\u201d\u2019)\]]*(?=\s|$)|\n")
+_DECIMAL_START = re.compile(r"(?<![\w.!?\u2026])\.$")
 _LIST_MARKER_ONLY = re.compile(r"\s*\d{1,2}[.)]")
 _LIST_MARKER = re.compile(r"^[ \t]*(?:\d{1,2}[.)]|[-*\u2022])[ \t]+", re.MULTILINE)
 _SEASON = re.compile(r"\b(?:2025[-\u2013/](?:20)?26|2026[-\u2013/](?:20)?27)\b")
@@ -72,7 +73,9 @@ _CONCEPT = re.compile(
     r"three-point(?:ers?| shooting| line)?|catch[- ]and[- ]shoot(?=\s+three\b)|"
     r"zero-sum|one-off|at one point|"
     r"(?:2[-–]3|3[-–]2|1[-–]3[-–]1|two-three|three-two|one-three-one) (?:matchup )?zone|"
-    r"per (?:100|one hundred) possessions)\b",
+    r"per (?:100|one hundred) possessions)\b|"
+    r"(?:\b(?:above|over|under|below)\s+|\bsub-)\.500\b(?!\s+(?:from|shooting|points?)\b)|"
+    r"(?<![\w.])\.500 (?:teams?|ball|clubs?)\b",
     re.IGNORECASE,
 )
 _TACTIC = re.compile(r"\b(?:two-for-one|fifty-fifty)\b", re.IGNORECASE)
