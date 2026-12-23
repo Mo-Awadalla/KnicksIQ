@@ -39,9 +39,6 @@ jobs:
         working-directory: evidence
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
-          DB_URL: ${{ secrets.DB_URL }}
-          QDRANT_URL: ${{ secrets.QDRANT_URL }}
-          QDRANT_API_KEY: ${{ secrets.QDRANT_API_KEY }}
         run: uv run --project ../tested --package knicksiq-api python -m app.services.deploy_release "$RELEASE_RECORD_PATH" --tested-root ../tested
       - name: Preserve resulting deployment IDs and restoration evidence
         if: always()

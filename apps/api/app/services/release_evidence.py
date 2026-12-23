@@ -1,4 +1,8 @@
-"""Fail-closed release evidence gate and generated owner review view.
+"""Fail-closed code release evidence gate and generated owner review view.
+
+The gate certifies one application commit. The nightly publisher validates and activates
+season data on its own, so a record never selects, approves or restores a live archive.
+`evaluation_archive` names only the frozen archive the answers were scored against.
 
 Run: python -m app.services.release_evidence PATH [--render]
 This command never deploys, approves evidence, or promotes retrieval aliases.
@@ -17,10 +21,6 @@ import yaml
 from app.services.release_evaluation import scorer_failures
 
 REQUIRED_CHECKS = (
-    "active_archive_identity",
-    "report_audit",
-    "retrieval_targets",
-    "retrieval_filters",
     "evaluation",
     "evaluation_services_disabled",
     "production_router_contracts",
@@ -64,12 +64,12 @@ def validate_record(
     except (OSError, ValueError, TypeError, KeyError, StopIteration, yaml.YAMLError):
         failures.append("deployment blueprint missing or invalid")
     hashes = record.get("hashes", {})
-    candidate = record.get("candidate", {})
-    for name in ("data", "bundle", "evaluation"):
+    archive = record.get("evaluation_archive", {})
+    for name in ("bundle", "evaluation"):
         if not re.fullmatch(r"[0-9a-f]{64}", str(hashes.get(name, ""))):
             failures.append(f"missing {name} hash")
-    if hashes.get("bundle") != candidate.get("bundle_sha256"):
-        failures.append("candidate: bundle hash must match the candidate archive bundle")
+    if hashes.get("bundle") != archive.get("bundle_sha256"):
+        failures.append("evaluation_archive: bundle hash must match the scored archive bundle")
     evidence = record.get("checks", {})
     if hashes.get("evaluation") != evidence.get("evaluation", {}).get("sha256"):
         failures.append("evaluation: evaluation hash must be the scorer report content hash")
@@ -83,8 +83,7 @@ def validate_record(
         if not path.is_file() or sha256(path) != item.get("sha256"):
             failures.append(f"{name}: evidence content hash mismatch or missing file")
         elif name == "evaluation_services_disabled":
-            version = candidate.get("data_version")
-            if not _verified_outage(path, questions, commit, version):
+            if not _verified_outage(path, questions, commit, archive.get("data_version")):
                 failures.append(f"{name}: all 120 interruptions and recoveries must be verified")
         elif name == "evaluation":
             failures.extend(
@@ -92,8 +91,8 @@ def validate_record(
                     path,
                     questions,
                     commit=commit,
-                    data_version=candidate.get("data_version"),
-                    source_sha256=candidate.get("source_sha256"),
+                    data_version=archive.get("data_version"),
+                    source_sha256=record.get("candidate", {}).get("source_sha256"),
                     tested_identity=_tested_identity(tested_root),
                 )
             )
@@ -108,7 +107,7 @@ def validate_record(
     accessibility = evidence.get("accessibility", {}).get("metrics", {})
     if accessibility.get("serious") != 0 or accessibility.get("critical") != 0:
         failures.append("accessibility: zero serious/critical findings required")
-    for name in ("template", "exceptions", "report_audit", "evaluation_labels", "launch"):
+    for name in ("evaluation_labels", "launch"):
         approval = record.get("approvals", {}).get(name, {})
         path = root / str(approval.get("path", ""))
         if (
@@ -118,13 +117,26 @@ def validate_record(
             or sha256(path) != approval.get("sha256")
         ):
             failures.append(f"{name}: missing owner approval bound to content")
+        elif name == "launch" and not _launch_names_commit(path, commit):
+            failures.append("launch: owner approval must name the tested commit")
     rollback = record.get("rollback", {})
-    if not all(
-        rollback.get(key)
-        for key in ("api_deployment", "web_deployment", "data_version", "qdrant_aliases")
-    ):
+    if not all(rollback.get(key) for key in ("api_deployment", "web_deployment")):
         failures.append("missing coordinated rollback targets")
     return failures
+
+
+def _launch_names_commit(path: Path, commit: str | None) -> bool:
+    """A launch approval covers one commit, so an earlier approval cannot be reused."""
+    try:
+        approval = json.loads(path.read_bytes())
+    except ValueError:
+        return False
+    return (
+        isinstance(approval, dict)
+        and approval.get("approved") is True
+        and bool(commit)
+        and approval.get("tested_commit") == commit
+    )
 
 
 def _tested_identity(tested_root: Path | None) -> dict[str, Any] | None:
@@ -175,13 +187,13 @@ def render(record: dict[str, Any], failures: list[str]) -> str:
             "",
             *[f"- {failure}" for failure in failures],
             "",
-            "Agents verify every report against canonical evidence. The owner",
-            "approves the template, exceptions, and final content-hash-bound audit",
-            "summary. Reviewed flags do not establish approval; unresolved checks block release.",
+            "This record certifies application code only. The nightly publisher validates and",
+            "activates season data separately. The evaluation archive is a frozen scoring input,",
+            "not the live archive. Unresolved checks block release.",
             "",
             "Render rebuilds the tested commit. Artifacts are not claimed identical to CI builds.",
-            "Rollback coordinates restoration of services, dataset activation and alias mappings;",
-            "not atomically. Stop promotion and alert the owner on any restoration failure.",
+            "Rollback restores the API and web deployments, not atomically. It never changes data.",
+            "Stop promotion and alert the owner on any restoration failure.",
             "",
         ]
     )

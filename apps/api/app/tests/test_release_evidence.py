@@ -70,7 +70,7 @@ def test_disabled_provider_gate_requires_interruption_and_recovery(tmp_path, rec
     failures = validate_record(
         {
             "tested_commit": "a" * 40,
-            "candidate": {"data_version": "archive-v1"},
+            "evaluation_archive": {"data_version": "archive-v1"},
             "checks": {
                 "evaluation_services_disabled": {
                     "status": "passed",
@@ -197,8 +197,9 @@ def _evaluation_failures(tmp_path, mutate=None, record_mutate=None, tested_root=
     artifact_sha = hashlib.sha256(artifact.read_bytes()).hexdigest()
     record = {
         "tested_commit": COMMIT,
-        "hashes": {"evaluation": artifact_sha, "bundle": "b" * 64, "data": "d" * 64},
-        "candidate": {"data_version": VERSION, "source_sha256": SOURCE, "bundle_sha256": "b" * 64},
+        "hashes": {"evaluation": artifact_sha, "bundle": "b" * 64},
+        "candidate": {"source_sha256": SOURCE},
+        "evaluation_archive": {"data_version": VERSION, "bundle_sha256": "b" * 64},
         "checks": {
             "evaluation": {
                 "status": "passed",
@@ -211,7 +212,7 @@ def _evaluation_failures(tmp_path, mutate=None, record_mutate=None, tested_root=
     if record_mutate:
         record_mutate(record)
     failures = validate_record(record, tmp_path, tested_root=tested_root)
-    return [item for item in failures if item.startswith(("evaluation:", "candidate:"))]
+    return [item for item in failures if item.startswith(("evaluation:", "evaluation_archive:"))]
 
 
 def test_pinned_passing_scorer_report_is_accepted(tmp_path):
@@ -287,7 +288,7 @@ def test_scorer_report_contract_violations_block_release(tmp_path, mutate):
     [
         _set(("hashes", "evaluation"), "0" * 64),
         _set(("hashes", "bundle"), "1" * 64),
-        _set(("candidate", "data_version"), "2025-26.20260901.1"),
+        _set(("evaluation_archive", "data_version"), "2025-26.20260901.1"),
         _set(("candidate", "source_sha256"), "2" * 64),
     ],
 )
@@ -349,3 +350,104 @@ def test_deploy_root_must_be_the_exact_scored_source(tmp_path, edited):
     (tested / "apps/api/app/evaluation/questions.jsonl").write_bytes(source.read_bytes())
     failures = _evaluation_failures(evidence, bind, bind_record, tested_root=tested)
     assert bool(failures) is edited
+
+
+def _complete_record(root):
+    """Every code check, both approvals and app rollback targets, with nothing about live data."""
+    source = Path(labels.__file__).with_name("questions.jsonl")
+    rows, digest = labels.load_questions(source)
+    questions = root / "apps/api/app/evaluation/questions.jsonl"
+    questions.parent.mkdir(parents=True, exist_ok=True)
+    questions.write_bytes(source.read_bytes())
+    (root / "render.yaml").write_text(
+        "services:\n  - name: knicksiq-api\n    envVars:\n"
+        "      - key: OPENROUTER_MONTHLY_CUTOFF_USD\n        value: '2'\n"
+        "      - key: AI_CHAT_MODEL\n        value: approved\n"
+        "      - key: OPENROUTER_ALLOWED_MODELS\n        value: '[\"approved\"]'\n"
+    )
+
+    def artifact(name, payload):
+        path = root / f"{name}.json"
+        path.write_text(json.dumps(payload))
+        return {"path": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+    checks = {
+        name: {"status": "passed", "tested_commit": COMMIT, **artifact(name, {"check": name})}
+        for name in (
+            "production_router_contracts",
+            "backend",
+            "frontend",
+            "migrations_loader",
+            "security",
+            "desktop_mobile_keyboard",
+            "accessibility",
+            "warm_load",
+            "conversation_protocol",
+            "rollback_snapshot",
+        )
+    }
+    checks["accessibility"]["metrics"] = {"serious": 0, "critical": 0}
+    checks["warm_load"]["metrics"] = {
+        "concurrency": 10,
+        "archive_p95_ms": 300,
+        "analyst_p95_ms": 1000,
+        "error_rate": 0,
+    }
+    outage = {
+        "schema": "provider-outage-v1",
+        "tested_commit": COMMIT,
+        "questions_sha256": digest,
+        "data_version": VERSION,
+        "cases": {row["id"]: {"interrupted": True, "recovered": True} for row in rows},
+    }
+    for name, payload in (
+        ("evaluation", _report(rows, digest)),
+        ("evaluation_services_disabled", outage),
+    ):
+        checks[name] = {"status": "passed", "tested_commit": COMMIT, **artifact(name, payload)}
+    return {
+        "tested_commit": COMMIT,
+        "hashes": {"evaluation": checks["evaluation"]["sha256"], "bundle": "b" * 64},
+        "candidate": {"source_sha256": SOURCE},
+        "evaluation_archive": {"data_version": VERSION, "bundle_sha256": "b" * 64},
+        "checks": checks,
+        "approvals": {
+            name: {
+                "owner": "owner",
+                "approved_at": "2026-12-23T00:00:00Z",
+                **artifact(f"{name}-approval", {"approved": True, "tested_commit": COMMIT}),
+            }
+            for name in ("evaluation_labels", "launch")
+        },
+        "rollback": {"api_deployment": "dep-api", "web_deployment": "dep-web"},
+    }
+
+
+def test_a_code_release_needs_no_live_data_identity(tmp_path):
+    assert validate_record(_complete_record(tmp_path), tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "approval",
+    [
+        {"approved": True, "tested_commit": "f" * 40},
+        {"approved": True},
+        {"approved": False, "tested_commit": COMMIT},
+        ["approved"],
+    ],
+)
+def test_launch_approval_must_name_the_released_commit(tmp_path, approval):
+    record = _complete_record(tmp_path)
+    path = tmp_path / record["approvals"]["launch"]["path"]
+    path.write_text(json.dumps(approval))
+    record["approvals"]["launch"]["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert validate_record(record, tmp_path) == [
+        "launch: owner approval must name the tested commit"
+    ]
+
+
+@pytest.mark.parametrize("target", ["api_deployment", "web_deployment"])
+def test_each_application_rollback_target_is_required(tmp_path, target):
+    record = _complete_record(tmp_path)
+    del record["rollback"][target]
+    assert validate_record(record, tmp_path) == ["missing coordinated rollback targets"]

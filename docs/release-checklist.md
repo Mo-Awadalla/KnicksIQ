@@ -19,9 +19,17 @@ is inside `OPENROUTER_ALLOWED_MODELS` in `render.yaml`, not just the record. The
 from `--tested-root` while resolving evidence artifacts from the evidence checkout.
 A missing or invalid blueprint blocks promotion.
 
+The record certifies application code, not season data. The nightly publisher validates and
+activates data separately, so a new game never makes a code release stale. A release never
+changes the active season or search aliases.
+
 Keep the tested checkout clean. Set `tested_commit` and `candidate.source_sha256`
-from that checkout's `candidate_identity()`. Set `candidate.data_version` to the tested
-archive version. Both `candidate.bundle_sha256` and `hashes.bundle` must identify its bundle.
+from that checkout's `candidate_identity()`. Set `evaluation_archive.data_version` to the
+frozen archive used for scoring. Both `evaluation_archive.bundle_sha256` and `hashes.bundle`
+must identify its bundle. This archive does not need to match the live one.
+
+The launch approval is a JSON file with `"approved": true` and the exact `tested_commit`.
+An approval for another commit is rejected.
 
 Point `checks.evaluation.path` to the full provider scorer report. Use that file's SHA-256
 for both `checks.evaluation.sha256` and `hashes.evaluation`. A label file or a copied
@@ -91,14 +99,14 @@ Verify these checks against the deployment and save the results with the release
 
 See `docs/production-runbook.md` for the exact commands and procedures.
 
-Agents verify all reports against canonical evidence. The owner approves the corrected template,
-exceptions and final hash-bound audit summary rather than each write-up. A reviewed flag alone
-is insufficient. Evaluation labels require owner approval in batches. Do not fill approvals on
-the owner's behalf. The tested commit, audit/evaluation/data/bundle hashes, environment checks,
-deployment IDs and rollback snapshot belong in the record.
+Evaluation labels require owner approval in batches. Do not fill approvals on the owner's
+behalf. The tested commit, evaluation and bundle hashes, environment checks, deployment IDs
+and application rollback targets belong in the record. Report approvals belong to the archive
+bundle: `knicksiq-build-release` rejects unreviewed reports.
 
 Application deployment rebuilds the exact tested Git commit on existing Render services;
 these rebuilt artifacts are not asserted identical to CI artifacts. Capture both existing
-application deployments, active data version and alias mapping before promotion. Smoke-test
-both resulting services. Restore every changed component on failure; coordinated restoration
-is not atomic. Stop promotion and alert the owner if any restoration fails.
+application deployments before promotion. The live API must be ready before a release starts.
+Smoke-test both resulting services. The check accepts newly published data but rejects an
+earlier season. Restore both changed services on failure; restoration is not atomic and
+never changes data. Stop promotion and alert the owner if any restoration fails.
