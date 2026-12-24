@@ -110,7 +110,11 @@ class Turn:
             settings.analyst_evidence_tokens,
             attempt.request_id,
         )
-        self.publication = Publication(self.desk.facts, self.desk.lexicon)
+        self.publication = Publication(
+            self.desk.facts,
+            self.desk.lexicon,
+            [*(past.message for past in attempt.history), attempt.message],
+        )
         self.text = ""
         self.quality = Quality()
 
