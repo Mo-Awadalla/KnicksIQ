@@ -415,3 +415,25 @@ async def season_context_prefix(db: AsyncSession, release: DatasetRelease, lates
         f"The newest published season is {latest}. This discussion uses {release.season}, "
         f"through {last}. No live game or injury feed. "
     )
+
+
+def measure_request(question: str, state: dict[str, Any]) -> bool:
+    if re.search(r"\b(?:should|would|could|opinion|take on|what if)\b", question):
+        return False
+    return bool(
+        re.search(
+            r"\b(?:per game leader|games played|points per game|minutes per game|"
+            r"percentages?|records?|field goals?|free throws?|makes and attempts|"
+            r"(?:who|which team) did .{1,35} (?:play|face)|"
+            r"(?:shoot|shot|shooting|percentage|better) from (?:three|deep|the line|the field))\b",
+            question,
+        )
+        or (
+            state.get("measure_set")
+            and re.search(
+                r"\b(?:those|these|same|each|those numbers|both|totals?|"
+                r"those averages|per game|in the playoffs|full season)\b",
+                question,
+            )
+        )
+    )
