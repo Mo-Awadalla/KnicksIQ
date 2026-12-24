@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 from collections.abc import Callable
 from contextlib import aclosing
 from dataclasses import dataclass, field
@@ -24,9 +23,10 @@ from app.conversation.provider import (
     stream_completion,
 )
 from app.conversation.publication import Publication
+from app.conversation.punctuation import without_em_dashes
 from app.conversation.scenario import rule_answer
 from app.conversation.season_brief import JUDGMENT_NOTE, brief_facts, judgment
-from app.conversation.season_request import asks_season
+from app.conversation.season_request import asks_season, measure_request
 from app.conversation.store import Attempt, ConversationStore, Fenced, StoreUnavailable
 from app.core.config import Settings
 from app.core.logging import get_logger
@@ -43,28 +43,6 @@ GENERATION_MARGIN_SECONDS = 3.0
 
 Emit = Callable[[str, dict[str, Any]], None]
 logger = get_logger("knicksiq.conversation")
-
-
-def _measure_request(question: str, state: dict[str, Any]) -> bool:
-    if re.search(r"\b(?:should|would|could|opinion|take on|what if)\b", question):
-        return False
-    return bool(
-        re.search(
-            r"\b(?:per game leader|games played|points per game|minutes per game|"
-            r"percentages?|records?|field goals?|free throws?|makes and attempts|"
-            r"(?:who|which team) did .{1,35} (?:play|face)|"
-            r"(?:shoot|shot|shooting|percentage|better) from (?:three|deep|the line|the field))\b",
-            question,
-        )
-        or (
-            state.get("measure_set")
-            and re.search(
-                r"\b(?:those|these|same|each|those numbers|both|totals?|"
-                r"those averages|per game|in the playoffs|full season)\b",
-                question,
-            )
-        )
-    )
 
 
 def lease_seconds(settings: Settings) -> float:
@@ -186,11 +164,16 @@ class Turn:
         )
 
     async def _publish(self, sentence: str) -> None:
+        sentence = without_em_dashes(sentence)
         if self.quality.continuations and sentence.strip() and sentence.strip() in self.text:
             return
         chunk = sentence if self.text else sentence.lstrip()
         if self.text and not self.text[-1].isspace() and not chunk[:1].isspace():
             chunk = " " + chunk
+        whole = without_em_dashes(self.text + chunk)
+        chunk = whole[len(self.text) :] if whole.startswith(self.text) else without_em_dashes(chunk)
+        if not chunk:
+            return
         if len(self.text) + len(chunk) > MAX_REPLY_CHARS:
             self.quality.truncated = True
             raise _Stop("incomplete")
@@ -241,7 +224,7 @@ class Turn:
         measure = (
             not kind
             and not brief
-            and (_measure_request(normalized, state) or asks_season(request.question, state))
+            and (measure_request(normalized, state) or asks_season(request.question, state))
         )
         factual = measure or (not kind and wants_facts(request.question, state))
         tactical = (
