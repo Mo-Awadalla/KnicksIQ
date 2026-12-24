@@ -28,7 +28,7 @@ async def test_season_labels_stream_without_releasing_unchecked_scores(runtime):
         headers={"X-Forwarded-Proto": "https"},
         timeout=20,
     ) as client:
-        updates = await turn(client, token(), message("Give me your take"))
+        updates = await turn(client, token(), message("What exactly is a fast break?"))
     visible = "".join(data["text"] for kind, data in updates if kind == "delta")
     saved = settled(updates)["exchanges"][0]["reply"]["text"]
     assert comparison in visible and comparison in saved
@@ -44,7 +44,7 @@ async def test_unclosed_oversized_quote_never_reaches_public_text(runtime):
         headers={"X-Forwarded-Proto": "https"},
         timeout=20,
     ) as client:
-        updates = await turn(client, token(), message("Give me your take"))
+        updates = await turn(client, token(), message("What exactly is a fast break?"))
     visible = "".join(data["text"] for kind, data in updates if kind == "delta")
     assert "Unverified" not in visible
     assert "Unverified" not in settled(updates)["exchanges"][0]["reply"]["text"]

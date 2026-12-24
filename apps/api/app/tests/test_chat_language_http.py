@@ -68,7 +68,7 @@ async def test_language_prose_streams_unchanged(runtime, prose):
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
     ) as client:
-        updates = await turn(client, headers, message("Give me a Knicks take."))
+        updates = await turn(client, headers, message("What exactly is a fast break?"))
         persisted = await current(client, headers)
     public_only(updates)
     assert "".join(data["text"] for kind, data in updates if kind == "delta") == prose
@@ -138,7 +138,7 @@ async def test_asserted_stats_years_and_quotes_stay_withheld(runtime, unsupporte
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
     ) as client:
-        updates = await turn(client, headers, message("Give me a Knicks take."))
+        updates = await turn(client, headers, message("What exactly is a fast break?"))
         persisted = await current(client, headers)
     public_only(updates)
     assert "".join(data["text"] for kind, data in updates if kind == "delta") == REPLACEMENT
@@ -165,7 +165,7 @@ async def test_fragmented_elisions_release_individual_sentences(runtime):
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
     ) as client:
-        updates = await turn(client, token(), message("Give me a Knicks take."))
+        updates = await turn(client, token(), message("What exactly is a fast break?"))
     deltas = [data["text"] for kind, data in updates if kind == "delta"]
     assert deltas == ["Let 'em cook.", " The bench is fun.", " Hart is a menace."]
     assert settled(updates)["exchanges"][0]["reply"]["status"] == "complete"

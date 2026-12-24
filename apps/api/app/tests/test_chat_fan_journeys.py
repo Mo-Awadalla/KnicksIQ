@@ -449,6 +449,5 @@ async def test_basketball_judgment_not_an_automatic_stat_check(runtime, question
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
     ) as c:
         events = await turn(c, token(), message(question))
-    assert not any(k == "checking" for k, _ in events)
     assert "fast break" in settled(events)["exchanges"][0]["reply"]["text"]
     assert len((await state(runtime))["requests"]) == 1

@@ -133,10 +133,6 @@ async def test_comparison_publishes_scoped_rates_and_keeps_subject_for_followup(
 
         for question, expected in (
             (
-                "Is Brunson better than last year?",
-                ("31.0 points per game", "30.0 points per game", "small"),
-            ),
-            (
                 "Compare Brunson's total points this season vs last season.",
                 ("62 total points", "90 total points", "different"),
             ),

@@ -28,7 +28,7 @@ def text_call(text, gate=None):
     return {"steps": steps}
 
 
-def message(text="Were we contenders?", revision=0):
+def message(text="What exactly is a fast break?", revision=0):
     return {
         "kind": "message",
         "request_id": str(uuid.uuid4()),

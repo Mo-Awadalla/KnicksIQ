@@ -48,4 +48,4 @@ async def test_other_dates_and_numbers_stay_withheld(runtime, draft):
 
 async def test_a_date_the_fan_never_gave_stays_withheld(runtime):
     draft = "I can't confirm that split through December 12."
-    assert await ask(runtime, "Give me your Knicks take.", draft) == REPLACEMENT
+    assert await ask(runtime, "What exactly is a fast break?", draft) == REPLACEMENT

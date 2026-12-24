@@ -1,0 +1,161 @@
+"""Opinions about this team are specific, checked before a fan sees anything, and never cut off."""
+
+import json
+
+import httpx
+import pytest
+from app.tests.support.chat_client import packet, plan, runtime, state, text_call, token
+from app.tests.support.two_seasons import two_seasons
+from app.tests.test_chat_fan_journeys import exchange
+
+__all__ = ["runtime"]
+
+QUESTION = "what do you make of bridges this year"
+OPINION = "Bridges has been a letdown, and I'd say it to his face."
+REWRITE = "Bridges is at 10.0 points a game, down from 14.0 last season."
+
+
+def ranking(quote, who):
+    claim = {
+        "quote": quote,
+        "who": who,
+        "stat": "points",
+        "season": "change",
+        "relation": "lowest",
+        "than": "everyone",
+        "except": [],
+    }
+    return text_call(json.dumps({"claims": [claim]}))
+
+
+async def talk(runtime, calls, *questions):
+    """Every reply, and what the model was sent. `exchange` checks the stream against the save."""
+    await two_seasons(runtime.url)
+    await plan(runtime, calls)
+    replies, revision = [], 0
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
+    ) as client:
+        headers = token()
+        for question in questions or (QUESTION,):
+            reply, revision = await exchange(client, headers, question, revision)
+            replies.append(reply)
+    return replies, (await state(runtime))["requests"]
+
+
+async def test_the_chat_is_told_both_seasons_and_every_kind_of_record(runtime):
+    [reply], [request] = await talk(runtime, [text_call(REWRITE)])
+    assert reply == REWRITE
+    briefing = request["messages"][0]["content"]
+    for fact in (
+        "This season (2026-27) the Knicks are 9-11. 1-7 in games decided by five or fewer",
+        "Last season they finished 15-5. 6-2 in games decided by five or fewer",
+        "9-11 at home, 0-0 on the road",
+        "Mikal Bridges: this season 25.0% from three on 4.0 threes a game",
+        "last season 40.0% from three on 5.0 threes a game",
+        "in 20 games, bench, with 5 starts",
+    ):
+        assert fact in briefing, briefing
+
+
+@pytest.mark.parametrize(
+    "false",
+    [
+        "Bridges is shooting 44.0% from three.",
+        "Hart is at 25.0% from three.",
+        "This season they're 6-2 in games decided by five or fewer.",
+        "They're 8-4 in games decided by five or fewer.",
+        "Bridges is at 10.0 points a game, up from 14.0 last season.",
+        "Bridges scored forty against Boston.",
+        "Towns grabbed one rebound.",
+        "Hart's minutes are getting squeezed.",
+        "Shamet is giving them 12.0 points off the bench.",
+        "Bridges is the one guy who fell off.",
+        "The drop is specific to those two.",
+        'Bridges said, "trade me".',
+        "They win 45.0% of their games.",
+    ],
+)
+async def test_a_false_sentence_is_rewritten_before_anything_is_shown(runtime, false):
+    [reply], requests = await talk(runtime, [text_call(f"{OPINION} {false}"), text_call(REWRITE)])
+    assert reply == REWRITE
+    assert len(requests) == 2
+
+
+async def test_a_wrong_ranking_is_corrected_with_the_real_numbers(runtime):
+    draft = "Bridges has dropped the hardest in scoring."
+    [reply], requests = await talk(
+        runtime, [text_call(draft), ranking(draft, "Mikal Bridges"), text_call(REWRITE)]
+    )
+    assert reply == REWRITE
+    note = requests[2]["messages"][-1]["content"]
+    assert "Josh Hart is lower than Mikal Bridges" in note and "-5 against -4" in note
+
+
+async def test_a_true_ranking_is_shown(runtime):
+    draft = "Hart has dropped the hardest in scoring."
+    [reply], _ = await talk(runtime, [text_call(draft), ranking(draft, "Josh Hart")])
+    assert reply == draft
+
+
+async def test_a_reply_that_never_comes_right_loses_only_its_bad_sentence(runtime):
+    draft = text_call(f"{OPINION} Bridges is shooting 44.0% from three.")
+    [reply], requests = await talk(runtime, [draft] * 3)
+    assert reply == OPINION
+    assert len(requests) == 3
+
+
+async def test_a_failed_rewrite_still_shows_the_checked_part(runtime):
+    [reply], _ = await talk(
+        runtime, [text_call(f"{OPINION} Bridges is shooting 44.0% from three.")]
+    )
+    assert reply == OPINION
+
+
+async def test_a_draft_the_model_did_not_finish_is_not_shown(runtime):
+    unfinished = {
+        "steps": [
+            {"data": packet(f"{OPINION} What worries me is")},
+            {"data": packet(finish="length")},
+            {"data": "[DONE]"},
+        ]
+    }
+    [reply], _ = await talk(runtime, [unfinished, text_call(REWRITE)])
+    assert reply == REWRITE
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "are we contenders this season",
+        "is this team better than last year's",
+        "is brunson playing too many minutes",
+        "who looks washed",
+        "i'm losing faith man",
+        "og or bridges",
+        "convince me not to give up",
+    ],
+)
+async def test_fan_opinions_get_this_teams_numbers(runtime, question):
+    [reply], [request] = await talk(runtime, [text_call(OPINION)], question)
+    assert reply == OPINION
+    assert "the Knicks are 9-11" in request["messages"][0]["content"]
+
+
+async def test_mentioning_last_year_does_not_swap_the_season(runtime):
+    replies, requests = await talk(
+        runtime,
+        [text_call(REWRITE), text_call(OPINION)],
+        QUESTION,
+        "he was better last year right",
+    )
+    assert replies == [REWRITE, OPINION]
+    assert "This season (2026-27) the Knicks are 9-11" in requests[1]["messages"][0]["content"]
+
+
+async def test_a_stat_question_after_an_opinion_is_about_the_same_player(runtime):
+    replies, requests = await talk(
+        runtime, [text_call(OPINION)], QUESTION, "how many total points did he score this season?"
+    )
+    assert "Bridges" in replies[1] and "200" in replies[1]
+    assert len(requests) == 1

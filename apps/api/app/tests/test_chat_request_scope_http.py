@@ -58,5 +58,4 @@ async def test_nonstatistical_shooting_question_still_gets_an_opinion(runtime):
     await plan(runtime, [text_call(take)])
     async with connect(runtime) as client:
         events = await turn(client, token(), message("Should Brunson shoot from three more often?"))
-        assert not any(k == "checking" for k, _ in events)
         assert settled(events)["exchanges"][0]["reply"]["text"] == take

@@ -33,7 +33,7 @@ def exhausted():
 
 
 async def test_checked_results_do_not_wait_for_a_formatter(runtime):
-    await plan(runtime, [exhausted()])
+    await plan(runtime, [exhausted()] * 3)
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
     ) as client:
@@ -50,7 +50,7 @@ async def test_checked_results_do_not_wait_for_a_formatter(runtime):
         reply = saved["exchanges"][-1]["reply"]
         assert reply["status"] == "interrupted" and reply["reason"] == "incomplete"
         assert reply["text"] == ""
-    assert len((await state(runtime))["requests"]) == 1
+    assert len((await state(runtime))["requests"]) == 3
 
 
 @pytest.mark.parametrize("event", ["collapse", "collpase", "scoring run"])
@@ -94,7 +94,7 @@ async def test_parallel_chat_runtimes_do_not_share_a_provider_or_conversation(tm
             async with httpx.AsyncClient(
                 base_url=service.base_url, headers={"X-Forwarded-Proto": "https"}
             ) as client:
-                answer, _ = await exchange(client, headers, "Give me a Knicks take.", 0)
+                answer, _ = await exchange(client, headers, "What exactly is a fast break?", 0)
                 return answer
         finally:
             await service.stop()
