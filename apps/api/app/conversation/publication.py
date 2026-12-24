@@ -95,17 +95,40 @@ _INFERRED = {
 _PARTIAL_REF = re.compile(r"(?:\[|\[\[(?:f(?:\d{0,3}(?:\]?)?)?)?)$")
 _SCALAR = re.compile(r"(?:[+\-\u2212]\d+(?:\.\d+)?|(?<![\w.])\d+(?:\.\d+)?)(?!\w)")
 _NAME_PUNCTUATION = re.compile(r"(?<=[^\W\d_])[-'\u2019\u2010-\u2014](?=[^\W\d_])")
+_END_DATE = re.compile(
+    r"\b(?:through|thru)[\s-]+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
+    r"[\s-]+(\d{1,2})(?:st|nd|rd|th)?(?!\w|[-\u2013/.:]\d)",
+    re.I,
+)
+
+
+def _end_date(match: re.Match[str]) -> tuple[str, int]:
+    return match[1].lower(), int(match[2])
 
 
 class Publication:
-    def __init__(self, facts: Mapping[str, PublishedClaim], lexicon: EntityNames) -> None:
+    def __init__(
+        self,
+        facts: Mapping[str, PublishedClaim],
+        lexicon: EntityNames,
+        fan_messages: Iterable[str] = (),
+    ) -> None:
         self.facts = facts
         self.lexicon = lexicon
+        self.fan_dates = {
+            _end_date(match) for message in fan_messages for match in _END_DATE.finditer(message)
+        }
         self.shown: set[str] = set()
         self.buffer = ""
         self.pending = ""
         self.trailing = ""
         self.previous_sentence = ""
+
+    def _without_labels(self, plain: str) -> str:
+        text = _ERA.sub(" ", _SEASON.sub(" ", _LIST_MARKER.sub(" ", plain)))
+        return _END_DATE.sub(
+            lambda match: " " if _end_date(match) in self.fan_dates else match[0], text
+        )
 
     def _violation(
         self,
@@ -204,7 +227,7 @@ class Publication:
         previous = self.previous_sentence
         if plain.strip():
             self.previous_sentence = plain.strip()[-MAX_SENTENCE_CHARS:]
-        checked = _ERA.sub(" ", _SEASON.sub(" ", _LIST_MARKER.sub(" ", plain)))
+        checked = self._without_labels(plain)
         if _unsupported_quote(checked, previous):
             return self._violation("unsupported_quote", "none", draft)
         if unverified_move(checked):
@@ -329,7 +352,7 @@ class Publication:
                     cut = space if space > 0 else MAX_SENTENCE_CHARS
             piece, self.buffer = self.buffer[:cut], self.buffer[cut:]
             plain = REFERENCE.sub(" ", piece)
-            checked = _ERA.sub(" ", _SEASON.sub(" ", _LIST_MARKER.sub(" ", plain)))
+            checked = self._without_labels(plain)
             if _unbound_number(checked):
                 if overflow:
                     output.append(
