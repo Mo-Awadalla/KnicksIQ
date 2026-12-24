@@ -43,7 +43,17 @@ async def test_a_forecast_for_a_game_is_still_declined(runtime):
     assert "can't verify live updates" in answer
 
 
-@pytest.mark.parametrize("population", ["in wins", "when we win", "when they win"])
+@pytest.mark.parametrize(
+    "population",
+    [
+        "in wins",
+        "when we win",
+        "when they win",
+        "when we manage to win",
+        "when the Knicks go on to win",
+        "in games we find a way to win",
+    ],
+)
 async def test_naming_the_games_they_won_still_filters_to_wins(runtime, population):
     await seed(runtime)
     await plan(runtime, [])
@@ -56,3 +66,13 @@ async def test_naming_the_games_they_won_still_filters_to_wins(runtime, populati
         )
     assert "25.0 points per game" in answer and "7 appearances" in answer, answer
     assert "in wins" in answer, answer
+
+
+async def test_a_forecast_word_does_not_hide_the_games_they_won(runtime):
+    await seed(runtime)
+    await plan(runtime, [])
+    async with connect(runtime) as client:
+        answer, _ = await exchange(
+            client, token(), "How many points will Brunson score when we win?", 0
+        )
+    assert "175" in answer and "in wins" in answer, answer
