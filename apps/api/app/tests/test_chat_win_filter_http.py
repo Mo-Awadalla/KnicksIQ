@@ -52,6 +52,10 @@ async def test_a_forecast_for_a_game_is_still_declined(runtime):
         "when we manage to win",
         "when the Knicks go on to win",
         "in games we find a way to win",
+        "if we manage to win",
+        "every time we manage to win",
+        "when our team manages to win",
+        "when he helps us to win",
     ],
 )
 async def test_naming_the_games_they_won_still_filters_to_wins(runtime, population):
@@ -68,11 +72,12 @@ async def test_naming_the_games_they_won_still_filters_to_wins(runtime, populati
     assert "in wins" in answer, answer
 
 
-async def test_a_forecast_word_does_not_hide_the_games_they_won(runtime):
+@pytest.mark.parametrize("condition", ["when", "if"])
+async def test_a_forecast_word_does_not_hide_the_games_they_won(runtime, condition):
     await seed(runtime)
     await plan(runtime, [])
     async with connect(runtime) as client:
         answer, _ = await exchange(
-            client, token(), "How many points will Brunson score when we win?", 0
+            client, token(), f"How many points will Brunson score {condition} we win?", 0
         )
     assert "175" in answer and "in wins" in answer, answer
