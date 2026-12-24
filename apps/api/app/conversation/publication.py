@@ -21,6 +21,7 @@ from app.conversation.gate import (
     _quotes,
     _unbound_number,
     _unsupported_quote,
+    unsupported_benchmark,
     unverified_game,
     unverified_move,
 )
@@ -235,6 +236,8 @@ class Publication:
         claims = [self.facts[ref] for ref in dict.fromkeys(refs)]
         if not claims and unverified_game(checked):
             return self._violation("unsupported_game", "none", draft)
+        if unsupported_benchmark(checked, (claim.text for claim in self.facts.values())):
+            return self._violation("unbound_number", "value", draft)
         if _unbound_number(checked):
             detail = self._bind(plain, claims)
             if detail is not None:

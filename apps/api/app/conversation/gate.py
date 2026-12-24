@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -79,6 +80,10 @@ _CONCEPT = re.compile(
 _BENCHMARK = re.compile(
     r"(?:\b(?:above|over|under|below)\s+|\bsub-)\.500\b|(?<![\w.])\.500 (?:teams?|ball|clubs?)\b",
     re.IGNORECASE,
+)
+_NEGATED = re.compile(r"(?:n['’]t|\bnot|\bnever)\b[^,;:.!?\u2014]*$", re.IGNORECASE)
+_TEAM_RECORD = re.compile(
+    r"\b(\d+)(?: wins? and (\d+) loss(?:es)?\b|-(\d+), (?:above|below|at) \.500)"
 )
 _SHOOTING = re.compile(
     r"\b(?:shot|shots|shoot\w*|hit|hits|hitting|percent\w*|rates?|efficien\w*|field|"
@@ -208,6 +213,33 @@ def unverified_game(text: str) -> bool:
     if not match or _COUNTERFACTUAL.search(text[: match.start()]):
         return False
     return bool(team_ids_in_text(text[match.end() :]) - {"NYK"})
+
+
+def unsupported_benchmark(text: str, facts: Iterable[str]) -> bool:
+    """A side of .500 is a claim about the record, so a checked Knicks record must agree."""
+    claims = [m for m in _BENCHMARK.finditer(text) if not text[m.end() :].lstrip().startswith("?")]
+    if not claims:
+        return False
+    if team_ids_in_text(text) - {"NYK"}:
+        return True
+    margins = [
+        int(m[1]) - int(m[2] or m[3])
+        for fact in facts
+        if "Knicks" in fact
+        for m in _TEAM_RECORD.finditer(fact)
+    ]
+    for claim in claims:
+        word = claim[0].lower()
+        negated = bool(_NEGATED.search(text[: claim.start()]))
+        if word.startswith(("above", "over")):
+            agrees = any((margin > 0) != negated for margin in margins)
+        elif word.startswith(("under", "below", "sub")):
+            agrees = any((margin < 0) != negated for margin in margins)
+        else:
+            agrees = any((abs(margin) <= 1) != negated for margin in margins)
+        if not agrees:
+            return True
+    return False
 
 
 def unverified_move(text: str) -> bool:

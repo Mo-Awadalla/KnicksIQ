@@ -21,7 +21,7 @@ from app.tests.support.chat_client import (
     token,
     turn,
 )
-from app.tests.test_chat_fan_journeys import exchange
+from app.tests.test_chat_fan_journeys import exchange, seed
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -296,28 +296,76 @@ def fragments(*parts):
     }
 
 
+RECORD_LOOKUP = {
+    "steps": [
+        {
+            "data": packet(
+                tool_calls=[
+                    {
+                        "index": 0,
+                        "id": "record",
+                        "type": "function",
+                        "function": {
+                            "name": "lookup",
+                            "arguments": json.dumps(
+                                {"question": "What is the Knicks' record in the regular season?"}
+                            ),
+                        },
+                    }
+                ]
+            )
+        },
+        {"data": packet(finish="tool_calls")},
+        {"data": "[DONE]"},
+    ]
+}
+
+
 @pytest.mark.parametrize(
     "parts",
     [
         ["No, the Knicks are well above ", ".", "500 this year. That is a winning record."],
         ["No, the Knicks are well above .", "5", "00 this year."],
         list("Under .500? We're a winning team, not a .500 team."),
-        ["We grew up (", ".", "500 ball is behind us)."],
-        ["Boston is a sub-", ".", "500 team."],
+        ["We look good (above ", ".", "500 is no accident)."],
+        ["This isn't a sub-", ".", "500 team."],
         ["We're above .", "500", ".", " Trust it."],
         ["I trust this group ", ".", " Defense travels ", "."],
     ],
 )
 async def test_benchmark_reply_is_whole_however_it_is_fragmented(runtime, parts):
-    await plan(runtime, [fragments(*parts)])
+    await seed(runtime)
+    await plan(runtime, [RECORD_LOOKUP, fragments(*parts)])
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
     ) as client:
-        answer, _ = await exchange(
-            client, token(), "we're under .500 right? how are we contenders", 0
-        )
+        answer, _ = await exchange(client, token(), "so we're below .500 yeah?", 0)
     assert answer == "".join(parts)
-    assert len((await state(runtime))["requests"]) == 1
+    assert len((await state(runtime))["requests"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("looked_up", "claim"),
+    [
+        (True, "Yeah, the Knicks are under .500 right now."),
+        (True, "They aren't above .500."),
+        (True, "They're a .500 team."),
+        (True, "Boston is above .500."),
+        (False, "We're above .500."),
+        (False, "Yeah, the Knicks are under .500 right now."),
+    ],
+)
+async def test_a_benchmark_the_checked_record_does_not_support_is_withheld(
+    runtime, looked_up, claim
+):
+    await seed(runtime)
+    lookup = [RECORD_LOOKUP] if looked_up else []
+    await plan(runtime, [*lookup, text_call(claim), text_call(REPLACEMENT)])
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
+    ) as client:
+        answer, _ = await exchange(client, token(), "so we're below .500 yeah?", 0)
+    assert answer == REPLACEMENT
 
 
 @pytest.mark.parametrize(
