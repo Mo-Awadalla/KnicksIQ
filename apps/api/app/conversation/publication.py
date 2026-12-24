@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 from app.conversation.gate import (
+    _DECIMAL_START,
     _END,
     _ERA,
     _LIST_MARKER,
@@ -309,6 +310,7 @@ class Publication:
                     not piece.strip()
                     or _LIST_MARKER_ONLY.fullmatch(piece.rsplit("\n", 1)[-1])
                     or _quotes(piece).open
+                    or (not final and piece == self.buffer and _DECIMAL_START.search(piece))
                 ):
                     continue
                 cut = match.end()

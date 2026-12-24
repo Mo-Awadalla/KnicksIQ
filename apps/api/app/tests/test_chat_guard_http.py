@@ -21,6 +21,7 @@ from app.tests.support.chat_client import (
     token,
     turn,
 )
+from app.tests.test_chat_fan_journeys import exchange
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -262,3 +263,74 @@ async def test_checked_reference_expands_to_unchanged_canonical_fact(runtime, ki
     assert settled(updates) == persisted
     reply = persisted["exchanges"][0]["reply"]
     assert reply["text"] == canonical and reply["status"] == "complete"
+
+
+def fragments(*parts):
+    return {
+        "steps": [
+            *({"data": packet(part)} for part in parts),
+            {"data": packet(finish="stop")},
+            {"data": "[DONE]"},
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        ["No, the Knicks are well above ", ".", "500 this year. That is a winning record."],
+        ["No, the Knicks are well above .", "5", "00 this year."],
+        list("Under .500? We're a winning team, not a .500 team."),
+        ["We grew up (", ".", "500 ball is behind us)."],
+        ["Boston is a sub-", ".", "500 team."],
+        ["We're above .", "500", ".", " Trust it."],
+        ["I trust this group ", ".", " Defense travels ", "."],
+    ],
+)
+async def test_benchmark_reply_is_whole_however_it_is_fragmented(runtime, parts):
+    await plan(runtime, [fragments(*parts)])
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
+    ) as client:
+        answer, _ = await exchange(
+            client, token(), "we're under .500 right? how are we contenders", 0
+        )
+    assert answer == "".join(parts)
+    assert len((await state(runtime))["requests"]) == 1
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        ["They shoot ", ".", "480 from the field."],
+        ["They shoot .", "480 from the field."],
+        list("They shoot .480 from the field."),
+        ["The Knicks are above ", ".", "537 this year."],
+        ["Brunson shot ", ".", "500."],
+        ["Brunson hit .500 from three."],
+        ["They shoot above .500 from the field."],
+        ["Brunson shot over .500 on the night."],
+        ["Brunson is shooting above .500 this year."],
+        ["They shoot above .500 this year."],
+        ["Brunson's field goal percentage is above .500."],
+        ["Their shooting percentage is below .500."],
+        ["The Knicks are over .500 from deep."],
+        ["The Knicks allow 0.500 points per game."],
+        ["The Knicks allow over .500 points per game."],
+        ["The Knicks are five over .500."],
+        ["The Knicks are ten games over .500."],
+        ["The Knicks are above .500 and Brunson scored forty."],
+    ],
+)
+async def test_unchecked_decimal_is_withheld_whole_and_repaired(runtime, parts):
+    await plan(runtime, [fragments(*parts), text_call(REPLACEMENT)])
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
+    ) as client:
+        answer, _ = await exchange(client, token(), "Give me a Knicks take.", 0)
+    assert answer == REPLACEMENT
+    requests = (await state(runtime))["requests"]
+    assert len(requests) == 2
+    repair = json.loads(requests[1]["messages"][-1]["content"].splitlines()[-1])
+    assert "".join(parts).startswith(repair["unpublished_draft"])
+    assert "." in repair["unpublished_draft"]

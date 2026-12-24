@@ -11,6 +11,7 @@ MAX_REJECTED_CHARS = 448
 
 REFERENCE = re.compile(r"\[\[(f\d{1,3})\]\](?=([.!?])?)")
 _END = re.compile(r"[.!?\u2026]+[\"'\u201d\u2019)\]]*(?=\s|$)|\n")
+_DECIMAL_START = re.compile(r"(?<![\w.!?\u2026])\.$")
 _LIST_MARKER_ONLY = re.compile(r"\s*\d{1,2}[.)]")
 _LIST_MARKER = re.compile(r"^[ \t]*(?:\d{1,2}[.)]|[-*\u2022])[ \t]+", re.MULTILINE)
 _SEASON = re.compile(r"\b(?:2025[-\u2013/](?:20)?26|2026[-\u2013/](?:20)?27)\b")
@@ -73,6 +74,15 @@ _CONCEPT = re.compile(
     r"zero-sum|one-off|at one point|"
     r"(?:2[-–]3|3[-–]2|1[-–]3[-–]1|two-three|three-two|one-three-one) (?:matchup )?zone|"
     r"per (?:100|one hundred) possessions)\b",
+    re.IGNORECASE,
+)
+_BENCHMARK = re.compile(
+    r"(?:\b(?:above|over|under|below)\s+|\bsub-)\.500\b|(?<![\w.])\.500 (?:teams?|ball|clubs?)\b",
+    re.IGNORECASE,
+)
+_SHOOTING = re.compile(
+    r"\b(?:shot|shots|shoot\w*|hit|hits|hitting|percent\w*|rates?|efficien\w*|field|"
+    r"threes?|free throws?|fg|ft|ts|efg|deep|arc|line|points?|average\w*|averaging)\b",
     re.IGNORECASE,
 )
 _TACTIC = re.compile(r"\b(?:two-for-one|fifty-fifty)\b", re.IGNORECASE)
@@ -266,6 +276,8 @@ def _unsupported_quote(text: str, previous: str = "") -> bool:
 
 
 def _unbound_number(text: str) -> bool:
+    if not _SHOOTING.search(text):
+        text = _BENCHMARK.sub(" ", text)
     text = _CONCEPT.sub(" ", text)
     text = _TACTIC.sub(
         lambda match: (
