@@ -34,6 +34,7 @@ from app.services.query_operations import (
     needs_game_scope,
     normalize_text,
     requested_aggregation,
+    without_win_opinions,
 )
 from app.services.query_resolution import ResolvedQuery
 from app.services.season_scope import phase_only
@@ -89,7 +90,7 @@ def wants_facts(message: str, state: dict[str, Any] | None = None) -> bool:
     q = normalize_text(message)
     reference = REFERENTIAL_ASK.search(q)
     return bool(
-        _FACT_ASK.search(message)
+        _FACT_ASK.search(without_win_opinions(message.lower()))
         or needs_game_scope(q)
         or (reference and reference[0] not in {"tell me more", "why was that"})
         or names_three_point_attempt_share(q)
