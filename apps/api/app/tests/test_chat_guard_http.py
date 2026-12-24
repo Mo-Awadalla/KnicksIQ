@@ -180,11 +180,32 @@ async def test_fragmented_quotation_never_releases_an_inner_sentence(runtime, qu
     assert len((await state(runtime))["requests"]) == 2
 
 
-async def test_second_violation_preserves_only_safe_prefix_and_stays_interrupted(runtime):
+async def test_a_second_repair_finishes_the_reply(runtime):
     prefix = "I love the spacing."
     await plan(
         runtime,
-        [text_call(prefix + " Brunson dropped forty."), text_call("Towns grabbed one rebound.")],
+        [
+            text_call(prefix + " Brunson dropped forty."),
+            text_call("Towns grabbed one rebound."),
+            text_call("Keep the ball moving."),
+        ],
+    )
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
+    ) as client:
+        answer, _ = await exchange(client, token(), "Give me a Knicks take.", 0)
+    assert answer == f"{prefix} Keep the ball moving."
+
+
+async def test_third_violation_preserves_only_safe_prefix_and_stays_interrupted(runtime):
+    prefix = "I love the spacing."
+    await plan(
+        runtime,
+        [
+            text_call(prefix + " Brunson dropped forty."),
+            text_call("Towns grabbed one rebound."),
+            text_call("Hart grabbed a dozen."),
+        ],
     )
     headers = token()
     async with httpx.AsyncClient(
@@ -197,7 +218,7 @@ async def test_second_violation_preserves_only_safe_prefix_and_stays_interrupted
     reply = persisted["exchanges"][0]["reply"]
     assert reply["text"] == prefix
     assert reply["status"] == "interrupted" and reply["reason"] == "incomplete"
-    assert len((await state(runtime))["requests"]) == 2
+    assert len((await state(runtime))["requests"]) == 3
 
 
 @pytest.mark.parametrize("kind", ["stat", "quote"])

@@ -35,6 +35,7 @@ from app.services.query_operation_decisions import UNSUPPORTED_LIVE
 from app.services.query_operations import normalize_text, tracking_limit
 
 MAX_REPLY_CHARS = 4_000
+MAX_REPAIRS = 2
 OUTPUT_TOKENS_PER_CALL = 600
 MAX_LOOKUPS_PER_ROUND = 3
 FINALIZE_SECONDS = 5.0
@@ -351,7 +352,7 @@ class Turn:
                 )
                 if violation is not None:
                     self.quality.violations.append(violation.reason)
-                    if self.quality.continuations:
+                    if self.quality.continuations >= MAX_REPAIRS:
                         return "interrupted", "incomplete"
                     self.quality.continuations += 1
                     if self.text:
