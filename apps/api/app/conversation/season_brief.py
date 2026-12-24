@@ -98,6 +98,8 @@ async def season_brief(db: AsyncSession, release: DatasetRelease) -> list[Publis
     ids = frozenset(g.id for g in games)
     key = f"{release.version}:brief"
     count = len(games)
+    balance = sum((m > 0) - (m < 0) for m in margins)
+    side = "above" if balance > 0 else "below" if balance < 0 else "at"
 
     def split(values: list[int]) -> str:
         return _record(sum(m > 0 for m in values), sum(m < 0 for m in values))
@@ -105,8 +107,8 @@ async def season_brief(db: AsyncSession, release: DatasetRelease) -> list[Publis
     claims = [
         PublishedClaim(
             f"{key}:record",
-            f"Through {games[-1].game_date}, the Knicks are {split(margins)} in the "
-            f"{release.season} regular season.",
+            f"Through {games[-1].game_date}, the Knicks are {split(margins)}, {side} .500, "
+            f"in the {release.season} regular season.",
             game_ids=ids,
         ),
         PublishedClaim(
