@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from app.conversation.basketball import team_context
+from app.conversation.date_wording import spell_out_dates
 from app.conversation.event_window import event_window
 from app.conversation.fact_projection import game_entities, project
 from app.conversation.fact_text import bounded, clarification_question, grouped_claim
@@ -185,7 +186,7 @@ class FactDesk:
         return {"status": "found", "facts": [{"ref": ref, "text": claim.text}]}
 
     async def lookup(self, question: str) -> dict[str, Any]:
-        question = " ".join(question.split())[:MAX_QUESTION_CHARS]
+        question = spell_out_dates(" ".join(question.split())[:MAX_QUESTION_CHARS])
         if not question:
             return {"status": "error", "error": "invalid arguments: a question is required"}
         self.lookups += 1
