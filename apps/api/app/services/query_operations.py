@@ -283,12 +283,22 @@ _OUTCOME_RATE = re.compile(
 )
 _WIN = re.compile(r"\bwins?\b")
 _LOSS = re.compile(r"\bloss(?:es)?\b")
-_WIN_OPINION = re.compile(
-    r"\bwin (?:it all|(?:(?:the|a|an|another|nba) )*"
-    r"(?:titles?|championships?|rings?|chip|cup|finals|east|conference))\b|"
-    r"\bto win\b|\breasons?(?: \w+){1,3} win\b"
+_TITLE = (
+    r"(?:it all|(?:(?:the|a|an|another|nba) )*"
+    r"(?:titles?|championships?|rings?|chip|cup|finals|east|conference))\b"
 )
-_WIN_FORECAST = re.compile(r"\b(?:can|could|will|would|should)(?: (?!in\b|a\b)\w+){0,4} win\b")
+_WON_GAMES = (
+    r"(?P<games>\b(?:when|whenever|games|nights) (?:that )?"
+    r"(?:we|they|(?:the )?(?:knicks|team)|new york|nyk)\b"
+    rf"(?: \w+){{0,5}}? win\b(?! {_TITLE}))"
+)
+_BEFORE_WIN = r"(?: (?!(?:in|a|for|when|whenever|games|nights)\b)\w+)"
+_WIN_OPINION = re.compile(
+    rf"{_WON_GAMES}|\bwin {_TITLE}|\bto win\b|\breasons?{_BEFORE_WIN}{{1,3}} win\b"
+)
+_WIN_FORECAST = re.compile(
+    rf"{_WON_GAMES}|\b(?:can|could|will|would|should){_BEFORE_WIN}{{0,4}} win\b"
+)
 _EXPLICIT_RESULT = re.compile(
     r"\b(?:in|only|during)\s+(?:(?:their|its|the|knicks|new york|nyk|s)\s+)*"
     r"(?:wins?|loss(?:es)?)\b"
@@ -308,8 +318,12 @@ def without_outcome_rates(normalized_question: str) -> str:
     return _OUTCOME_RATE.sub("", normalized_question)
 
 
+def _keep_won_games(match: re.Match[str]) -> str:
+    return match["games"] or ""
+
+
 def without_win_opinions(normalized_question: str) -> str:
-    return _WIN_OPINION.sub("", normalized_question)
+    return _WIN_OPINION.sub(_keep_won_games, normalized_question)
 
 
 def is_record_request(question: str) -> bool:
@@ -330,7 +344,7 @@ def _is_record_request(q: str) -> bool:
 def result_filter(normalized_question: str) -> Literal["W", "L"] | None:
     """A rate is a measure, not a result; a split needs both results."""
     population = _WIN_FORECAST.sub(
-        "", without_win_opinions(without_outcome_rates(normalized_question))
+        _keep_won_games, without_win_opinions(without_outcome_rates(normalized_question))
     )
     if _is_record_request(population):
         return None
