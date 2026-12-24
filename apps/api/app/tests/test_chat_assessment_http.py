@@ -54,7 +54,8 @@ async def expected(url):
 async def test_team_judgments_use_the_checked_season_and_name_players(runtime):
     await seed(runtime)
     (wins, losses, scored, allowed), leaders = await expected(runtime.url)
-    record = f"{wins}-{losses}"
+    assert wins > losses
+    record = f"{wins}-{losses}, above .500,"
     await plan(
         runtime,
         [
