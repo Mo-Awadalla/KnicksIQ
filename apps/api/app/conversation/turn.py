@@ -4,12 +4,12 @@ import asyncio
 import json
 from collections.abc import Callable
 from contextlib import aclosing
-from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
-from app.conversation import persona, tactics
+from app.conversation import persona, tactics, team_talk
 from app.conversation.basketball import fan_request, quiz_turn, quiz_verdict
+from app.conversation.compose import Quality, Stop, compose
 from app.conversation.facts import FactDesk
 from app.conversation.gate import Violation
 from app.conversation.insights import explains_comparison, wants_facts
@@ -19,6 +19,7 @@ from app.conversation.provider import (
     ProviderConfig,
     ProviderError,
     ToolCallDraft,
+    provider_config,
     request_body,
     stream_completion,
 )
@@ -27,6 +28,7 @@ from app.conversation.punctuation import without_em_dashes
 from app.conversation.scenario import rule_answer
 from app.conversation.season_brief import JUDGMENT_NOTE, brief_facts, judgment
 from app.conversation.season_request import asks_season, measure_request
+from app.conversation.season_sheet import latest_sheet
 from app.conversation.store import Attempt, ConversationStore, Fenced, StoreUnavailable
 from app.core.config import Settings
 from app.core.logging import get_logger
@@ -36,7 +38,6 @@ from app.services.query_operations import normalize_text, tracking_limit
 
 MAX_REPLY_CHARS = 4_000
 MAX_REPAIRS = 2
-OUTPUT_TOKENS_PER_CALL = 600
 MAX_LOOKUPS_PER_ROUND = 3
 FINALIZE_SECONDS = 5.0
 GENERATION_MARGIN_SECONDS = 3.0
@@ -47,37 +48,6 @@ logger = get_logger("knicksiq.conversation")
 
 def lease_seconds(settings: Settings) -> float:
     return settings.analyst_deadline_seconds + FINALIZE_SECONDS
-
-
-def provider_config(settings: Settings) -> ProviderConfig | None:
-    if settings.ai_provider.lower() in {"mock", "none", "disabled"} or not settings.ai_api_key:
-        return None
-    allowed = settings.openrouter_allowed_models
-    if allowed and settings.ai_chat_model not in allowed:
-        return None
-    return ProviderConfig(
-        base_url=settings.ai_base_url,
-        api_key=settings.ai_api_key,
-        model=settings.ai_chat_model,
-        reasoning_effort=settings.ai_reasoning_effort,
-        max_tokens=OUTPUT_TOKENS_PER_CALL,
-    )
-
-
-class _Stop(Exception):
-    def __init__(self, reason: str):
-        super().__init__(reason)
-        self.reason = reason
-
-
-@dataclass
-class Quality:
-    calls: int = 0
-    tool_rounds: int = 0
-    prefetch: bool = False
-    continuations: int = 0
-    truncated: bool = False
-    violations: list[str] = field(default_factory=list)
 
 
 class Turn:
@@ -105,7 +75,7 @@ class Turn:
                 status, reason = await self._generate()
         except Fenced:
             fenced = True
-        except _Stop as stop:
+        except Stop as stop:
             reason = stop.reason
         except TimeoutError:
             reason = "deadline"
@@ -176,7 +146,7 @@ class Turn:
             return
         if len(self.text) + len(chunk) > MAX_REPLY_CHARS:
             self.quality.truncated = True
-            raise _Stop("incomplete")
+            raise Stop("incomplete")
         await self.store.checkpoint(self.attempt, self.text + chunk)
         self.text += chunk
         self.emit("delta", {"request_id": self.attempt.request_id, "text": chunk})
@@ -227,8 +197,12 @@ class Turn:
             and (measure_request(normalized, state) or asks_season(request.question, state))
         )
         factual = measure or (not kind and wants_facts(request.question, state))
+        sheet = None if quiz or request.premise else await latest_sheet()
+        subject = team_talk.topic(message, self.attempt.history, sheet)
+        talk = subject == "team"
         tactical = (
-            not measure
+            not talk
+            and not measure
             and kind not in {"interpret", "opinion"}
             and tactics.tactical(message, bool(previous), factual)
         )
@@ -247,7 +221,9 @@ class Turn:
                     "I can't verify live updates or unpublished results."
                 )
                 return "complete", ""
-        refs = self.desk.answer_refs
+        if talk and found and found["status"] != "found":
+            found = None
+        refs = [] if talk else self.desk.answer_refs
         clarification = found if found and found["status"] == "ambiguous" and not quiz else None
         if clarification:
             if self.desk.clarification:
@@ -269,6 +245,16 @@ class Turn:
         elif refs:
             await self._publish(self.publication.checked(self.desk.facts[ref] for ref in refs))
             return "complete", ""
+        elif sheet and (
+            talk or (subject == "open" and not (tactical or found or brief) and kind != "lesson")
+        ):
+            if sheet.named(message):
+                await self.desk.season_context(message)  # a later "he" means this player
+            self.publication.sheet = sheet
+            self.publication.subjects = team_talk.last_subjects(
+                sheet, self.attempt.history, message
+            )
+            messages = team_talk.conversation(sheet, self.attempt.history, message, found)
         else:
             context = ""
             if not found:
@@ -301,6 +287,12 @@ class Turn:
         async with httpx.AsyncClient(
             timeout=timeout, trust_env=False, follow_redirects=False
         ) as client:
+            if self.publication.sheet:
+                self.emit("checking", {"request_id": self.attempt.request_id})
+                if not (reply := await compose(self, client, config, messages)):
+                    return "interrupted", "incomplete"
+                await self._publish(reply)
+                return "complete", ""
             if tactical and discussion:
                 topic = self.desk.persisted_state(set())
                 previous_play = (
@@ -311,10 +303,10 @@ class Turn:
 
                 async def private(messages: list[dict[str, Any]]) -> str:
                     if self.quality.calls >= settings.analyst_max_model_calls:
-                        raise _Stop("incomplete")
-                    result, raw, _ = await self._call(client, config, messages, False, private=True)
+                        raise Stop("incomplete")
+                    result, raw, _ = await self.call(client, config, messages, False, private=True)
                     if result.finish != "stop" or result.tool_calls:
-                        raise _Stop("incomplete")
+                        raise Stop("incomplete")
                     return raw
 
                 checked = await tactics.investigate(
@@ -334,9 +326,7 @@ class Turn:
                     and not discussion
                     and self.quality.tool_rounds < settings.analyst_max_tool_rounds
                 )
-                completion, said, violation = await self._call(
-                    client, config, messages, offer_tools
-                )
+                completion, said, violation = await self.call(client, config, messages, offer_tools)
                 if violation is not None:
                     self.quality.violations.append(violation.reason)
                     if self.quality.continuations >= MAX_REPAIRS:
@@ -351,10 +341,8 @@ class Turn:
                 if completion.tool_calls:
                     if clarification:
                         return "interrupted", "incomplete"
-                    self.quality.tool_rounds += 1
                     self.emit("checking", {"request_id": self.attempt.request_id})
-                    messages.append(self._assistant_tools(said, completion.tool_calls))
-                    messages.extend(await self._answer(completion.tool_calls))
+                    await self.use_tools(completion, said, messages)
                     continue
                 if completion.finish == "stop":
                     if not self.text or any(
@@ -365,7 +353,7 @@ class Turn:
                 self.quality.truncated = True
                 return "interrupted", "incomplete"
 
-    async def _call(
+    async def call(
         self,
         client: httpx.AsyncClient,
         config: ProviderConfig,
@@ -373,22 +361,25 @@ class Turn:
         offer_tools: bool,
         *,
         private: bool = False,
+        exact: bool = False,
     ) -> tuple[Completion, str, Violation | None]:
         reservation = await BudgetReservation.reserve(self.settings.analyst_call_reservation_usd)
         if reservation is None:
-            raise _Stop("budget")
+            raise Stop("budget")
         self.quality.calls += 1
         completion = Completion()
         said = ""
         violation: Violation | None = None
         body = request_body(config, messages, [persona.LOOKUP_TOOL] if offer_tools else None)
+        if exact:
+            body["temperature"] = 0
         try:
             async with aclosing(stream_completion(client, config, body, completion)) as stream:
                 async for text in stream:
                     said += text
                     if private:
                         if len(said) > MAX_REPLY_CHARS:
-                            raise _Stop("incomplete")
+                            raise Stop("incomplete")
                         continue
                     for compiled in self.publication.feed(text):
                         if isinstance(compiled, Violation):
@@ -406,6 +397,13 @@ class Turn:
         finally:
             await reservation.settle(completion.cost)
         return completion, said, violation
+
+    async def use_tools(
+        self, completion: Completion, said: str, messages: list[dict[str, Any]]
+    ) -> None:
+        self.quality.tool_rounds += 1
+        messages.append(self._assistant_tools(said, completion.tool_calls))
+        messages.extend(await self._answer(completion.tool_calls))
 
     @staticmethod
     def _assistant_tools(said: str, calls: list[ToolCallDraft]) -> dict[str, Any]:
