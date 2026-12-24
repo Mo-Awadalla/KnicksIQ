@@ -28,7 +28,7 @@ async def test_decimal_near_sentence_cap_does_not_stall_the_api(runtime, lead, s
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=10
     ) as client:
-        updates = await turn(client, headers, message("Were we contenders?"))
+        updates = await turn(client, headers, message("What exactly is a fast break?"))
         persisted = await current(client, headers)
         health = await client.get("/health/live")
     public_only(updates)

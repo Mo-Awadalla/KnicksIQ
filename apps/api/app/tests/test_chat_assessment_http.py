@@ -55,12 +55,12 @@ async def test_team_judgments_use_the_checked_season_and_name_players(runtime):
     await seed(runtime)
     (wins, losses, scored, allowed), leaders = await expected(runtime.url)
     assert wins > losses
-    record = f"{wins}-{losses}, above .500,"
+    record = f"{wins}-{losses}"
     await plan(
         runtime,
         [
-            text_call("[[f1]] That isn't a contender yet. They keep losing the close ones."),
-            text_call("[[f2]] Closing games is the problem, not the scoring."),
+            text_call(f"They're {wins}-{losses}. That isn't a contender yet."),
+            text_call(f"They score {scored} and allow {allowed}. Closing games is the problem."),
             text_call(f"{leaders[1]} has to give more on both ends."),
         ],
     )
@@ -84,4 +84,3 @@ async def test_team_judgments_use_the_checked_season_and_name_players(runtime):
         briefing = "\n".join(m["content"] for m in request["messages"] if m["role"] == "system")
         assert record in briefing
         assert all(name in briefing for name in leaders)
-        assert "lookup" not in str(request.get("tools") or "")

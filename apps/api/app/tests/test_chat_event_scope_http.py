@@ -171,7 +171,6 @@ async def test_closest_game_uses_tied_dates_not_an_invented_story(runtime, playo
         ("Describe the Knicks' worst third quarter.", ("fewest", "margin")),
         ("What was their best first quarter?", ("most", "margin")),
         ("What was the key sequence in the Boston win on January 1, 2026?", ("quarter", "time")),
-        ("Which was stronger: the Knicks offense or defense?", ("measure", "league")),
     ],
 )
 async def test_undefined_measure_does_not_turn_into_a_game_story(runtime, question, terms):

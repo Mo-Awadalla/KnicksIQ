@@ -25,6 +25,7 @@ from app.conversation.gate import (
     unverified_game,
     unverified_move,
 )
+from app.conversation.stat_sheet import Sheet
 from app.services.query_operations import normalize_text
 
 
@@ -116,9 +117,14 @@ class Publication:
     ) -> None:
         self.facts = facts
         self.lexicon = lexicon
+        self.fan_messages = list(fan_messages)
         self.fan_dates = {
-            _end_date(match) for message in fan_messages for match in _END_DATE.finditer(message)
+            _end_date(match)
+            for message in self.fan_messages
+            for match in _END_DATE.finditer(message)
         }
+        self.sheet: Sheet | None = None
+        self.subjects: tuple[str, ...] = ()
         self.shown: set[str] = set()
         self.buffer = ""
         self.pending = ""
@@ -236,9 +242,14 @@ class Publication:
         claims = [self.facts[ref] for ref in dict.fromkeys(refs)]
         if not claims and unverified_game(checked):
             return self._violation("unsupported_game", "none", draft)
-        if unsupported_benchmark(checked, (claim.text for claim in self.facts.values())):
+        known = [claim.text for claim in self.facts.values()]
+        if unsupported_benchmark(checked, [*known, self.sheet.text] if self.sheet else known):
             return self._violation("unbound_number", "value", draft)
-        if _unbound_number(checked):
+        if self.sheet:
+            if not self.sheet.supports(checked, self.subjects, [*known, *self.fan_messages]):
+                return self._violation("unbound_number", "value", draft)
+            self.subjects = self.sheet.named(checked) or self.subjects
+        elif _unbound_number(checked):
             detail = self._bind(plain, claims)
             if detail is not None:
                 return self._violation("unbound_number", detail, draft)
@@ -253,6 +264,20 @@ class Publication:
             return text[:-1] if match.group(2) and text.endswith((".", "!", "?")) else text
 
         return REFERENCE.sub(expand, draft)
+
+    def review(self, draft: str) -> list[tuple[str, bool]]:
+        """Each sentence of a complete draft, and whether it can be published."""
+        subjects, pieces, start = self.subjects, [], 0
+        self.shown, self.previous_sentence = set(), ""
+        ends = [match.end() for match in _END.finditer(draft)]
+        for end in [*ends, len(draft)]:
+            piece, start = draft[start:end], max(start, end)
+            if not piece:
+                continue
+            result = self._compile(piece) if piece.strip() else piece
+            pieces.append((piece, False) if isinstance(result, Violation) else (result, True))
+        self.subjects = subjects
+        return pieces
 
     def _drain(self, final: bool) -> list[str | Violation]:
         output: list[str | Violation] = []

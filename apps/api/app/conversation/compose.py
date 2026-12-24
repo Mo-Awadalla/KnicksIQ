@@ -1,0 +1,113 @@
+"""Write a whole reply about the team in private, check it, and only then show it."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+import httpx
+from app.conversation import comparisons, team_talk
+from app.conversation.provider import ProviderConfig, ProviderError
+
+if TYPE_CHECKING:
+    from app.conversation.turn import Turn
+
+Pieces = list[tuple[str, bool]]
+MAX_DRAFTS = 3
+
+
+class Stop(Exception):
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass
+class Quality:
+    calls: int = 0
+    tool_rounds: int = 0
+    prefetch: bool = False
+    continuations: int = 0
+    truncated: bool = False
+    violations: list[str] = field(default_factory=list)
+
+
+async def compose(
+    turn: Turn, client: httpx.AsyncClient, config: ProviderConfig, messages: list[dict[str, Any]]
+) -> str:
+    """The best draft without its bad sentences. Empty when nothing can be shown."""
+    limits, quality = turn.settings, turn.quality
+    best, fewest, drafts = "", None, 0
+    while drafts < MAX_DRAFTS and quality.calls < limits.analyst_max_model_calls:
+        offer = quality.tool_rounds < limits.analyst_max_tool_rounds and not drafts
+        try:
+            completion, said, _ = await turn.call(client, config, messages, offer, private=True)
+        except (Stop, ProviderError):
+            if best:
+                break
+            raise
+        if completion.tool_calls:
+            await turn.use_tools(completion, said, messages)
+            continue
+        drafts += 1
+        style = team_talk.style_problems(said)
+        if comparisons.singles_out(said):
+            style.append(comparisons.ALONE_NOTE)
+        pieces = turn.publication.review(said)
+        if completion.finish != "stop":
+            style.append("It ran too long and got cut off. Keep it to four short sentences.")
+            pieces = [*pieces[:-1], *((text, False) for text, _ in pieces[-1:])]
+        unusable = [text for text, usable in pieces if not usable]
+        pieces = [(text, ok and not comparisons.singles_out(text)) for text, ok in pieces]
+        blocked = sum(not ok for _, ok in pieces)
+        corrections: list[str] = []
+        unchecked = drafts == 1 and bool(style or blocked)
+        if unchecked:
+            # It's being rewritten anyway. As a fallback, keep only what needs no check.
+            pieces = _plain(turn, pieces)
+        else:
+            try:
+                pieces, corrections = await _compared(turn, client, config, pieces)
+            except (Stop, ProviderError):
+                pieces = _plain(turn, pieces)
+            blocked = sum(not ok for _, ok in pieces)
+        reply = team_talk.finished(pieces)
+        score = 2 * blocked + len(style) + 100 * unchecked
+        if reply and (fewest is None or score < fewest):
+            best, fewest = reply, score
+        if reply and not blocked and (not style or drafts > 1):
+            break
+        quality.violations += ["blocked_sentence"] * blocked + ["style"] * len(style)
+        quality.continuations += 1
+        messages += [
+            {"role": "assistant", "content": said or "(empty)"},
+            team_talk.rewrite_note(unusable, style, corrections),
+        ]
+    return best
+
+
+def _to_check(turn: Turn, text: str) -> bool:
+    """Whether the model's own words rank anyone. A looked-up fact is already checked."""
+    for claim in turn.publication.facts.values():
+        text = text.replace(claim.text.rstrip(".!?"), " ")
+    return comparisons.needs_check(text)
+
+
+def _plain(turn: Turn, pieces: Pieces) -> Pieces:
+    return [(text, ok and not _to_check(turn, text)) for text, ok in pieces]
+
+
+async def _compared(
+    turn: Turn, client: httpx.AsyncClient, config: ProviderConfig, pieces: Pieces
+) -> tuple[Pieces, list[str]]:
+    """Check who the reply ranks above whom. With no call left, drop what can't be checked."""
+    reply, sheet = team_talk.finished(pieces), turn.publication.sheet
+    if not sheet or not _to_check(turn, reply):
+        return pieces, []
+    if turn.quality.calls >= turn.settings.analyst_max_model_calls:
+        return _plain(turn, pieces), []
+    past = turn.attempt.history[-1] if turn.attempt.history else None
+    earlier = (past.message, past.reply.text or "") if past else None
+    request = comparisons.request(reply, turn.attempt.message, earlier)
+    _, raw, _ = await turn.call(client, config, request, False, private=True, exact=True)
+    return comparisons.wrong_claims(sheet, comparisons.claims_in(raw), pieces)

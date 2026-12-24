@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import httpx
+from app.core.config import Settings
 from app.core.logging import get_logger
 from app.evaluation.attempt_ledger import LedgerError
 from app.evaluation.provider_approval import GuardError
@@ -25,6 +26,7 @@ _LINE_BREAK = re.compile(r"\r\n|\r|\n")
 ProviderFailure = Literal[
     "http_status", "protocol", "too_large", "truncated", "upstream_error", "transport", "guard"
 ]
+OUTPUT_TOKENS_PER_CALL = 600
 
 
 class ProviderError(Exception):
@@ -163,6 +165,21 @@ def _packet(completion: Completion, packet: Any) -> str:
     if content is not None and not isinstance(content, str):
         raise ProviderError("protocol")
     return content or ""
+
+
+def provider_config(settings: Settings) -> ProviderConfig | None:
+    if settings.ai_provider.lower() in {"mock", "none", "disabled"} or not settings.ai_api_key:
+        return None
+    allowed = settings.openrouter_allowed_models
+    if allowed and settings.ai_chat_model not in allowed:
+        return None
+    return ProviderConfig(
+        base_url=settings.ai_base_url,
+        api_key=settings.ai_api_key,
+        model=settings.ai_chat_model,
+        reasoning_effort=settings.ai_reasoning_effort,
+        max_tokens=OUTPUT_TOKENS_PER_CALL,
+    )
 
 
 def request_body(

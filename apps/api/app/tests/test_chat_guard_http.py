@@ -75,7 +75,7 @@ async def test_unsupported_assertion_is_withheld_and_continued(runtime, unsuppor
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
     ) as client:
-        updates = await turn(client, headers, message("Give me a Knicks take."))
+        updates = await turn(client, headers, message("What exactly is a fast break?"))
         persisted = await current(client, headers)
     public_only(updates)
     assert "".join(data["text"] for kind, data in updates if kind == "delta") == REPLACEMENT
@@ -102,7 +102,7 @@ async def test_repair_does_not_repeat_the_delivered_sentence(runtime):
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
     ) as client:
-        updates = await turn(client, headers, message("Give me a Knicks take."))
+        updates = await turn(client, headers, message("What exactly is a fast break?"))
         persisted = await current(client, headers)
     public_only(updates)
     reply = persisted["exchanges"][0]["reply"]
@@ -146,7 +146,7 @@ async def test_conversational_prose_keeps_its_original_stream_and_completion(run
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
     ) as client:
-        updates = await turn(client, headers, message("Give me a Knicks take."))
+        updates = await turn(client, headers, message("What exactly is a fast break?"))
         persisted = await current(client, headers)
     assert "".join(data["text"] for kind, data in updates if kind == "delta") == prose
     assert settled(updates) == persisted
@@ -174,7 +174,7 @@ async def test_fragmented_quotation_never_releases_an_inner_sentence(runtime, qu
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
     ) as client:
-        updates = await turn(client, token(), message("Give me a Knicks take."))
+        updates = await turn(client, token(), message("What exactly is a fast break?"))
     assert "".join(data["text"] for kind, data in updates if kind == "delta") == REPLACEMENT
     assert settled(updates)["exchanges"][0]["reply"]["text"] == REPLACEMENT
     assert len((await state(runtime))["requests"]) == 2
@@ -193,7 +193,7 @@ async def test_a_second_repair_finishes_the_reply(runtime):
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
     ) as client:
-        answer, _ = await exchange(client, token(), "Give me a Knicks take.", 0)
+        answer, _ = await exchange(client, token(), "What exactly is a fast break?", 0)
     assert answer == f"{prefix} Keep the ball moving."
 
 
@@ -211,7 +211,7 @@ async def test_third_violation_preserves_only_safe_prefix_and_stays_interrupted(
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
     ) as client:
-        updates = await turn(client, headers, message("Give me a Knicks take."))
+        updates = await turn(client, headers, message("What exactly is a fast break?"))
         persisted = await current(client, headers)
     assert "".join(data["text"] for kind, data in updates if kind == "delta") == prefix
     assert settled(updates) == persisted
@@ -396,7 +396,7 @@ async def test_unchecked_decimal_is_withheld_whole_and_repaired(runtime, parts):
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
     ) as client:
-        answer, _ = await exchange(client, token(), "Give me a Knicks take.", 0)
+        answer, _ = await exchange(client, token(), "What exactly is a fast break?", 0)
     assert answer == REPLACEMENT
     requests = (await state(runtime))["requests"]
     assert len(requests) == 2
