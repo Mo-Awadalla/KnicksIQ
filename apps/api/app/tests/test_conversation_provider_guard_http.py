@@ -408,7 +408,11 @@ async def test_ordinary_production_keeps_original_body_and_client(upstream):
     assert text == "Fixture answer"
     assert completion.terminal_received
     assert json.loads(requests[0]) == body
-    assert body["provider"] == {"allow_fallbacks": True, "sort": "latency"}
+    assert body["provider"] == {
+        "allow_fallbacks": True,
+        "sort": "latency",
+        "ignore": ["fireworks"],
+    }
     assert body["usage"] == {"include": True}
 
 

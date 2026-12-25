@@ -56,6 +56,7 @@ def test_openrouter_requests_allow_data_collection_and_fallbacks(monkeypatch, ef
     assert captured["provider"] == {
         "allow_fallbacks": True,
         "sort": "latency",
+        "ignore": ["fireworks"],
         "require_parameters": True,
     }
     if effort is None:
