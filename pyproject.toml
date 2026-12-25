@@ -23,6 +23,7 @@ knicksiq-basketball-core = { workspace = true }
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
+    "pytest-xdist>=3.5,<4",
     "ruff>=0.5.0",
     "pyright>=1.1.360",
 ]
