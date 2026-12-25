@@ -109,8 +109,6 @@ def _rule_topic(q: str) -> _Rule | None:
 
 def _previous_rule(history: tuple[Exchange, ...]) -> _Rule | None:
     for exchange in reversed(history[-3:]):
-        if exchange.reply.status != "complete":
-            break
         prior = normalize_text(exchange.message)
         if _ARCHIVE.search(prior) or _LEAGUE.search(prior):
             break

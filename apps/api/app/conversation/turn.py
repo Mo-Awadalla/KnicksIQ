@@ -7,7 +7,7 @@ from contextlib import aclosing
 from typing import Any
 
 import httpx
-from app.conversation import persona, tactics, team_talk
+from app.conversation import persona, tactics, team_talk, topics
 from app.conversation.basketball import fan_request, quiz_turn, quiz_verdict
 from app.conversation.clutch_sheet import clutch_sheet
 from app.conversation.compose import Quality, Stop, compose
@@ -198,7 +198,7 @@ class Turn:
             and (measure_request(normalized, state) or asks_season(request.question, state))
         )
         sheet = None if quiz or request.premise else await latest_sheet()
-        subject = team_talk.topic(message, self.attempt.history, sheet)
+        subject = topics.topic(message, self.attempt.history, sheet)
         if sheet and subject == "clutch":
             sheet, brief, kind = await clutch_sheet(sheet), [], "opinion"
         measure = measure and subject != "clutch"
