@@ -242,6 +242,18 @@ def repeats(text: str, earlier: str, message: str) -> list[str]:
     ]
 
 
+_GARBLED = re.compile(
+    r"^\s*(?:#|metadata\b)|</?\w+|[\u3400-\u9fff]|\bthe user(?:'s)?\b|"
+    r"\b(?:the|my) (?:draft|previous reply)\b",
+    re.I,
+)
+
+
+def garbled(text: str) -> bool:
+    """The model's private notes, a title or markup instead of a reply to the fan."""
+    return bool(_GARBLED.search(text.replace("\u2019", "'")))
+
+
 def style_problems(text: str) -> list[str]:
     problems = []
     if len(_FIGURE.findall(_SHOTS.sub("1", text))) > MAX_FIGURES:

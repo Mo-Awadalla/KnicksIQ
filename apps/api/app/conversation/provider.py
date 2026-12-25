@@ -182,6 +182,10 @@ def provider_config(settings: Settings) -> ProviderConfig | None:
     )
 
 
+# Fireworks returned leaked notes, titles or safety labels in 7 of 12 replies on 2026-12-25.
+IGNORED_HOSTS = ["fireworks"]
+
+
 def request_body(
     config: ProviderConfig, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None
 ) -> dict[str, Any]:
@@ -198,7 +202,11 @@ def request_body(
         body["tool_choice"] = "auto"
         body["parallel_tool_calls"] = True
     if "openrouter.ai" in config.base_url:
-        body["provider"] = {"allow_fallbacks": True, "sort": "latency"}
+        body["provider"] = {
+            "allow_fallbacks": True,
+            "sort": "latency",
+            "ignore": IGNORED_HOSTS,
+        }
         body["usage"] = {"include": True}
         if config.reasoning_effort is not None:
             body["reasoning"] = {"effort": config.reasoning_effort}
