@@ -395,7 +395,15 @@ def verified_play(
         raise ValueError("Use only the listed actions and coverages")
     if any(k in supplied and supplied[k] != value for k, value in fixed.items()):
         raise ValueError("Do not replace locked fields")
-    play = Play.model_validate({**fixed, **supplied})
+    play = Play.model_validate({"coverage": "other", **fixed, **supplied})
+    if play.action == "post" and play.wing and "wing" not in fixed:
+        asked = normalize_text(question)
+        if not play.handler or normalize_text(play.handler) not in asked:
+            # The man posting up has the ball.
+            coverage = "other" if play.coverage in {"help", "tag"} else play.coverage
+            play = play.model_copy(
+                update={"handler": play.wing, "wing": None, "coverage": coverage}
+            )
     roles = play.roles
     if len(set(roles.values())) != len(roles) or not set(roles.values()).issubset(names):
         raise ValueError("Assign distinct players by exact roster name")
