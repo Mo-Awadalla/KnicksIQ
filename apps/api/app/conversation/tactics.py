@@ -5,6 +5,7 @@ import re
 from collections.abc import Awaitable, Callable
 from typing import Any, get_args
 
+from app.conversation.basketball import with_roster_names
 from app.conversation.court_intent import (
     court_intent,
     requests_counter,
@@ -199,6 +200,7 @@ async def investigate(
     names: list[str],
     previous: Play | None,
 ) -> tuple[Play, str] | None:
+    question = with_roster_names(question, names)
     q = normalize_text(question)
     if bound := explicit_play(q, previous, names):
         answer = project(bound, question, previous)
@@ -208,7 +210,8 @@ async def investigate(
     intent = court_intent(q)
     context: dict[str, Any] = {"question": question, "roster": names}
     if history and history[-1].reply.status == "complete":
-        context["previous_turn"] = (history[-1].message, history[-1].reply.text)
+        asked = with_roster_names(history[-1].message, names)
+        context["previous_turn"] = (asked, history[-1].reply.text)
     # Blind extraction: the reviewer gets the conversation, never the answer key.
     evidence = context.copy()
     context["locked_fields"] = fixed

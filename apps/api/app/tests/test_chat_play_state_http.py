@@ -305,3 +305,42 @@ async def test_open_tactics_apply_publication_rules_before_any_prefix(runtime, s
     async with client_for(runtime) as client:
         answer, _ = await exchange(client, token(), "How would you change our offense?", 0)
         assert answer == good
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "draw up a play for kat",
+        "draw up a play for KAT's post game",
+        "draw up a play for karl-anthony towns",
+    ],
+)
+async def test_the_reviewer_is_told_who_a_nickname_is(runtime, question):
+    """Told only "kat" and a roster that says Towns, it rejected good plays and the fan got none."""
+    draft = "Get Towns the ball on the block and let him work, with Brunson clearing out."
+    await plan(
+        runtime,
+        [text_call(action("post", "man", handler="Towns")), text_call(draft), text_call(PASS)],
+    )
+    async with client_for(runtime) as client:
+        reply, _ = await exchange(client, token(), question, 0)
+    assert reply == draft
+    review = (await state(runtime))["requests"][-1]["messages"][-1]["content"].lower()
+    assert "for towns" in review and "kat" not in review and "karl" not in review
+
+
+@pytest.mark.parametrize(
+    "planned",
+    [
+        action("post", "stay", wing="Towns"),
+        action("post", "stay", handler="Brunson", wing="Towns"),
+        action("post", "help", wing="Towns"),
+        '{"action": "post", "handler": "Towns"}',
+    ],
+)
+async def test_the_man_posting_up_is_not_treated_as_an_off_ball_shooter(runtime, planned):
+    draft = "Get Towns the ball on the block and let him work, with Brunson clearing out."
+    await plan(runtime, [text_call(planned), text_call(draft), text_call(PASS)])
+    async with client_for(runtime) as client:
+        reply, _ = await exchange(client, token(), "draw up a play for kat", 0)
+    assert reply == draft

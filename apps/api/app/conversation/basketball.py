@@ -19,6 +19,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 _FAN_NAMES = {
     "kat": "Karl-Anthony Towns",
     "mitch": "Mitchell Robinson",
+    "deuce": "Miles McBride",
+    "jb": "Jalen Brunson",
+    "og": "OG Anunoby",
 }
 
 
@@ -111,6 +114,15 @@ def roster_aliases(names: list[str]) -> dict[str, str]:
         for alias, full_name in _FAN_NAMES.items()
         if (label := full_name if full_name in labels else full_name.rsplit(" ", 1)[-1]) in labels
     }
+
+
+def with_roster_names(text: str, names: list[str]) -> str:
+    """The same words with each nickname or full name as the roster writes it."""
+    labels = roster_aliases(names)
+    full = {_FAN_NAMES[alias]: label for alias, label in labels.items()}
+    for said, label in (full | labels).items():
+        text = re.sub(rf"\b{re.escape(said)}\b", label, text, flags=re.I)
+    return text
 
 
 _QUIZZES = tuple(
