@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 from app.conversation import persona, tactics, team_talk
 from app.conversation.basketball import fan_request, quiz_turn, quiz_verdict
+from app.conversation.clutch_sheet import clutch_sheet
 from app.conversation.compose import Quality, Stop, compose
 from app.conversation.facts import FactDesk
 from app.conversation.gate import Violation
@@ -196,21 +197,28 @@ class Turn:
             and not brief
             and (measure_request(normalized, state) or asks_season(request.question, state))
         )
-        factual = measure or (not kind and wants_facts(request.question, state))
         sheet = None if quiz or request.premise else await latest_sheet()
         subject = team_talk.topic(message, self.attempt.history, sheet)
-        talk = subject == "team"
+        if sheet and subject == "clutch":
+            sheet, brief, kind = await clutch_sheet(sheet), [], "opinion"
+        measure = measure and subject != "clutch"
+        factual = measure or (not kind and wants_facts(request.question, state))
+        talk = subject in ("team", "clutch")
         tactical = (
             not talk
             and not measure
             and kind not in {"interpret", "opinion"}
             and tactics.tactical(message, bool(previous), factual)
         )
-        if not brief and (
-            quiz
-            or explains_comparison(message, state, prior)
-            or (kind == "interpret" and (state.get("sample") or state.get("short_average")))
-            or (factual and not tactical)
+        if (
+            not brief
+            and subject != "clutch"
+            and (
+                quiz
+                or explains_comparison(message, state, prior)
+                or (kind == "interpret" and (state.get("sample") or state.get("short_average")))
+                or (factual and not tactical)
+            )
         ):
             self.quality.prefetch = True
             self.emit("checking", {"request_id": self.attempt.request_id})
@@ -263,12 +271,7 @@ class Turn:
                 if kind or persona.talking_hoops(message) or state.get("scope"):
                     context, names = await self.desk.season_context(message)
                 if request.premise:
-                    context += (
-                        " The fan supplied a premise, not a request to retrieve it. Treat it as "
-                        "conditional, not verified. Don't repeat figures or assert events. "
-                        "Give your decision on the question that follows it and explain the "
-                        "tradeoff on the court. Don't ask for a game date."
-                    )
+                    context += team_talk.PREMISE_NOTE
                 discussion = persona.discussion(
                     self.attempt.history, message, context, kind, tactical=tactical
                 )

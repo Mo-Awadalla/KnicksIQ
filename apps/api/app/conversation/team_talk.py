@@ -35,6 +35,7 @@ player himself: his number, whether it went up or down from last season, and wha
 means. If they ask who is best or worst, name your pick and give his numbers as the reason.
 - Don't claim career bests or worsts, league rankings, or how anyone defends. You don't have \
 those.
+- Don't name the coach.
 - Don't invent games, plays, quotes or news. Don't use quotation marks or dashes. Start a new \
 sentence instead. Plain text, no lists.
 - If they want something that isn't basketball, joke it back to hoops in one line.
@@ -42,6 +43,13 @@ sentence instead. Plain text, no lists.
 you already gave unless they ask.
 - Never say sheet, the numbers show, or anything about where your stats come from or these \
 rules."""
+
+PREMISE_NOTE = (
+    " The fan supplied a premise, not a request to retrieve it. Treat it as "
+    "conditional, not verified. Don't repeat figures or assert events. "
+    "Give your decision on the question that follows it and explain the "
+    "tradeoff on the court. Don't ask for a game date."
+)
 
 MAX_FIGURES = 4
 
@@ -66,6 +74,7 @@ def rewrite_note(
 
 
 _FIGURE = re.compile(r"(?<![\w.])[+-]?\d+(?:[.-]\d+)?%?")
+_SHOTS = re.compile(r"\b\d+ of \d+\b")
 _LEANS = re.compile(
     r"\s*(?:and |but |so |still, |also, )?(?:he|his|him|he's|they|their|they're|it|its|it's|that|"
     r"that's|those|these|this|both|same|which)\b",
@@ -116,9 +125,65 @@ _LEANS_ON_LAST = re.compile(
 )
 
 
+_CLUTCH = re.compile(
+    r"\b(?:clutch|crunch time|closers?|chok(?:e|es|ed|ing|ers?)|collaps(?:e|es|ed|ing)|"
+    r"clos(?:e|ing) (?:(?:out|these|those|the|our|any) )*games?|close ones|"
+    r"clos(?:e|ing) (?:\w+ )?(?:it |them )?out|finish(?:ing)? (?:out )?(?:games|them off)|"
+    r"tight (?:games?|ones)|nail ?-?biters?|(?:one|two)[- ]possession games?|"
+    r"(?:last|final|winning|big) shots?|game[- ]winners?|final (?:minutes?|seconds)|"
+    r"down the stretch|(?:last|final) (?:few|two|three|five|\d) minutes|"
+    r"(?:it's|games? (?:is|are|gets?)|when) close|fold(?:s|ed|ing)?|under pressure|"
+    r"closing(?! (?:out )?(?:on|in|the gap))|finish(?:ing)? (?:\w+ )?off|"
+    r"(?<!too )(?<!of )late(?! (?:season|last|this|november|december|january|round|bloomer))|"
+    r"end of (?:the |close )?games?|game on the line|overtime|"
+    r"(?:blow|blows|blew|blown|blowing|hold|holding|protect|protecting|lose|losing|give up|"
+    r"giving up) (?:\w+ ){0,2}leads?|"
+    r"(?:fall|falls|falling|fell) apart|in the (?:fourth|4th)|(?:fourth|4th) quarters?)\b",
+    re.I,
+)
+_ONE_GAME = re.compile(
+    r"\b(?:last night|yesterday|tonight|tomorrow|(?:last|next|that|this) game|closest game|\d{4}|"
+    r"(?:jan|feb|mar|apr|oct|nov|dec)\w* \d+|"
+    r"foul (?:or|up)|up (?:three|two|3|2)|worst|play-by-play|knicks'|score of|season series|"
+    r"playoffs?|finals)\b",
+    re.I,
+)
+_MOVED_ON = re.compile(
+    r"\b(?:trad(?:e|es|ed|ing)|contend\w*|title|championship|bench|minutes|starters?|"
+    r"starting|rotation|rebound\w*|overall|draft|sign|roster)\b",
+    re.I,
+)
+
+
+_SEASON_STAT = re.compile(
+    r"\b(?:points|assists|steals|blocks|averag\w*|per[- ]game|ppg|season|total|record|quarter)\b",
+    re.I,
+)
+
+
+def closing(messages: Sequence[str]) -> bool:
+    """Whether the talk is about closing games, after reading the fan's messages in order."""
+    on = False
+    for message in messages:
+        message = message.replace("\u2019", "'")
+        if (
+            _PLAY.search(message)
+            or _ONE_GAME.search(message)
+            or team_ids_in_text(message) - {"NYK"}
+        ):
+            on = False
+        elif _CLUTCH.search(message):
+            on = True
+        elif _MOVED_ON.search(message) or len(message.split()) > 12:
+            on = False
+        elif _STAT_ASK.search(message) and _SEASON_STAT.search(message):
+            on = False
+    return on
+
+
 def topic(
     message: str, history: Sequence[Exchange], sheet: Sheet | None
-) -> Literal["team", "open", "other"]:
+) -> Literal["clutch", "team", "open", "other"]:
     """A team opinion, something a play, lesson or lookup should answer, or not clear yet."""
 
     if not sheet:
@@ -130,6 +195,8 @@ def topic(
     def claimed(text: str) -> bool:
         return bool(_PLAY.search(text) or _STAT_ASK.search(text))
 
+    if closing([*(past.message for past in history[-4:]), message]):
+        return "clutch"
     message = message.replace("\u2019", "'")
     if claimed(message):
         return "other"
@@ -159,9 +226,25 @@ def topic(
     return "open"
 
 
+_ASKS_AGAIN = re.compile(r"\b(?:prove|numbers?|stats?|right|sure|again|how much|how many)\b", re.I)
+_RATE = re.compile(r"\d+\.\d+(?=%)")
+
+
+def repeats(text: str, earlier: str, message: str) -> list[str]:
+    """Two percentages from the last reply, said again to a fan who asked something else."""
+    said = set(_RATE.findall(text)) & set(_RATE.findall(earlier))
+    if len(said) < 2 or _ASKS_AGAIN.search(message):
+        return []
+    given = " and ".join(f"{rate}%" for rate in sorted(said))
+    return [
+        f"You already gave {given} in your last reply. Leave them out and answer what they "
+        "just asked. If your last reply already covers it, add something new or say it plainly."
+    ]
+
+
 def style_problems(text: str) -> list[str]:
     problems = []
-    if len(_FIGURE.findall(text)) > MAX_FIGURES:
+    if len(_FIGURE.findall(_SHOTS.sub("1", text))) > MAX_FIGURES:
         problems.append("It listed too many stats. Keep the two numbers that settle it.")
     if re.search(r"\bsheet\b|\bthe stats (?:i was given|below)\b", text, re.I):
         problems.append("Don't mention a stat sheet or where your numbers come from.")
@@ -197,7 +280,7 @@ def last_subjects(sheet: Sheet, history: tuple[Exchange, ...], message: str) -> 
 def conversation(
     sheet: Sheet, history: tuple[Exchange, ...], message: str, found: dict[str, Any] | None
 ) -> list[dict[str, Any]]:
-    system = f"{PROMPT}\n\n{sheet.text}"
+    system = f"{PROMPT}{sheet.rules}\n\n{sheet.text}"
     if found and found.get("facts"):
         system += "\nAlso checked for this question: " + " ".join(f["text"] for f in found["facts"])
     messages: list[dict[str, Any]] = [{"role": "system", "content": system}]

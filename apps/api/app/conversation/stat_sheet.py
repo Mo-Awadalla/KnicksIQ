@@ -58,6 +58,7 @@ _HEADCOUNT = re.compile(
     re.I,
 )
 _BENCH_ONLY = re.compile(r"\b(?:off the bench|as a reserve|bench minutes)\b", re.I)
+_FORMER = re.compile(r"\b(?:thibs|thibodeau)\b", re.I)  # models still think he coaches here
 _MAKES = re.compile(r"\bmak(?:es|ing) (?:\w+ )?(?:fewer|more|less)\b", re.I)
 _MOVED = re.compile(
     r"\b(?P<stat>minutes|scoring|rebounds|rebounding|boards|assists|passing|"
@@ -85,6 +86,11 @@ class Sheet:
     league: str
     players: dict[str, tuple[str, str]]
     listed: tuple[str, ...] = ()
+    rules: str = ""
+
+    def fallback(self) -> str:
+        """A plain true reply for when no draft can be shown."""
+        return ""
 
     @property
     def text(self) -> str:
@@ -110,7 +116,7 @@ class Sheet:
         named = self.named(sentence)
         if not named or re.match(r"\W*(?:\w+\W+){0,2}(?:he|his|him)\b", sentence, re.I):
             named = (*named, *subjects)
-        if _MAKES.search(sentence) or not self._moved(sentence, named):
+        if _FORMER.search(sentence) or _MAKES.search(sentence) or not self._moved(sentence, named):
             return False
         people = [self.players[name] for name in named]
         sources = [self.team, *people]

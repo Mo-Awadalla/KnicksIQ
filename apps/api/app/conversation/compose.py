@@ -35,7 +35,7 @@ class Quality:
 async def compose(
     turn: Turn, client: httpx.AsyncClient, config: ProviderConfig, messages: list[dict[str, Any]]
 ) -> str:
-    """The best draft without its bad sentences. Empty when nothing can be shown."""
+    """The best draft without its bad sentences, or the plain numbers. Empty if there are none."""
     limits, quality = turn.settings, turn.quality
     best, fewest, drafts = "", None, 0
     while drafts < MAX_DRAFTS and quality.calls < limits.analyst_max_model_calls:
@@ -51,6 +51,9 @@ async def compose(
             continue
         drafts += 1
         style = team_talk.style_problems(said)
+        if (sheet := turn.publication.sheet) and sheet.rules and turn.attempt.history:
+            earlier = turn.attempt.history[-1].reply.text or ""
+            style += team_talk.repeats(said, earlier, turn.attempt.message)
         if comparisons.singles_out(said):
             style.append(comparisons.ALONE_NOTE)
         pieces = turn.publication.review(said)
@@ -83,7 +86,8 @@ async def compose(
             {"role": "assistant", "content": said or "(empty)"},
             team_talk.rewrite_note(unusable, style, corrections),
         ]
-    return best
+    sheet = turn.publication.sheet
+    return best or (sheet.fallback() if sheet else "")
 
 
 def _to_check(turn: Turn, text: str) -> bool:
