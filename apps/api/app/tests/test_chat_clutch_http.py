@@ -169,6 +169,21 @@ async def test_a_short_how_many_is_about_the_clutch_shots_just_mentioned(runtime
     assert [CLUTCH in briefing(request) for request in requests] == [True, True]
 
 
+@pytest.mark.parametrize("echo", [GOOD, GOOD.upper(), GOOD + " Brunson is 3 of 50 late."])
+async def test_challenging_an_answer_gets_a_fresh_explanation(runtime, echo):
+    clearer = "The record is real, but it doesn't tell us who was at fault."
+    calls = [text_call(s) for s in (GOOD, echo, echo, clearer)]
+    replies, _ = await ask(runtime, calls, QUESTION, "you sure?")
+    assert replies == [GOOD, clearer]
+
+
+async def test_repeated_drafts_cannot_replay_the_fallback(runtime):
+    calls = [text_call("Brunson is 3 of 50 late.")] * 6
+    (first, second), _ = await ask(runtime, calls, QUESTION, "are you sure")
+    assert "18 of 32" in first
+    assert second != first and "clutch" in second and "8 games" in second
+
+
 async def test_the_same_percentages_are_not_repeated_in_the_next_reply(runtime):
     first = "Teams hit 100.0% against us late, up from 57.1% last season."
     second = "It's the defense, and I can't see who is getting beaten."
