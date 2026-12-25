@@ -182,7 +182,6 @@ def discussion_kind(message: str, history: tuple[Exchange, ...]) -> Discussion |
         )
         or (
             history
-            and history[-1].reply.status == "complete"
             and _LESSON.search(history[-1].message)
             and re.search(
                 r"\b(?:what|when|why|how) (?:could|would|should|can)\b.+\b(?:that|it)\b",
@@ -201,7 +200,6 @@ def discussion_kind(message: str, history: tuple[Exchange, ...]) -> Discussion |
         or _STRATEGY.search(message)
         or (
             history
-            and history[-1].reply.status == "complete"
             and (_OPINION.search(history[-1].message) or _STRATEGY.search(history[-1].message))
             and re.search(
                 r"^(?:but|so|instead|now we|how (?:would|could|do) you|what would)\b", message, re.I
@@ -228,7 +226,6 @@ def discussion(
     plain = _PLAIN.search(message)
     followup = bool(
         history
-        and history[-1].reply.status == "complete"
         and _TACTICAL_FOLLOWUP.search(message)
         and (_OPINION.search(history[-1].message) or _TACTICAL_FOLLOWUP.search(history[-1].message))
     )

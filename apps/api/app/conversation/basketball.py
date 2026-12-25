@@ -248,7 +248,7 @@ def _possession(current: str, previous: str) -> str:
 
 
 def court_context(message: str, history: tuple[Exchange, ...], *, strategy: bool) -> str:
-    prior = history[-1].message if history and history[-1].reply.status == "complete" else ""
+    prior = history[-1].message if history else ""
     current, previous = normalize_text(message), normalize_text(prior)
     topic = f"{current} {previous}"
     notes = [note for terms, note in _READS if re.search(rf"\b(?:{terms})\b", topic)]
