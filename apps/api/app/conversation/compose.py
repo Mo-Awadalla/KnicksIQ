@@ -50,6 +50,9 @@ async def compose(
             await turn.use_tools(completion, said, messages)
             continue
         drafts += 1
+        if team_talk.garbled(said):
+            quality.violations.append("garbled")
+            continue
         style = team_talk.style_problems(said)
         if (sheet := turn.publication.sheet) and sheet.rules and turn.attempt.history:
             earlier = turn.attempt.history[-1].reply.text or ""

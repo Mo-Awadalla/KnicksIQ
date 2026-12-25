@@ -17,6 +17,7 @@ import urllib.request
 from abc import ABC, abstractmethod
 from typing import Any
 
+from app.conversation.provider import IGNORED_HOSTS
 from app.core.config import get_settings
 
 
@@ -94,7 +95,11 @@ class OpenAICompatibleLLMAdapter(LLMAdapter):
             # The configured OpenRouter account is allowed to use providers that
             # collect data. Keep fallbacks enabled, while requiring parameter
             # support below whenever a structured response is requested.
-            payload_body["provider"] = {"allow_fallbacks": True, "sort": "latency"}
+            payload_body["provider"] = {
+                "allow_fallbacks": True,
+                "sort": "latency",
+                "ignore": IGNORED_HOSTS,
+            }
             if self.reasoning_effort is not None:
                 payload_body["reasoning"] = {"effort": self.reasoning_effort}
         elif self.reasoning_effort is not None and self.model.startswith("deepseek-"):

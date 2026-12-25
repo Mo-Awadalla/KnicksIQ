@@ -159,3 +159,19 @@ async def test_a_stat_question_after_an_opinion_is_about_the_same_player(runtime
     )
     assert "Bridges" in replies[1] and "200" in replies[1]
     assert len(requests) == 1
+
+
+@pytest.mark.parametrize(
+    "garbled",
+    [
+        "## KnicksIQ\n\nBridges has been a letdown.",
+        "The user wants me to rewrite my previous reply. Bridges has been a letdown.",
+        "<ds_safety>[\u5206\u7c7b]\u65e0</ds_safety>Safe",
+        "I'll keep the draft to two numbers. Bridges has been a letdown.",
+    ],
+)
+async def test_a_reply_a_model_host_garbled_is_never_shown(runtime, garbled):
+    [reply], requests = await talk(runtime, [text_call(garbled), text_call(REWRITE)])
+    assert reply == REWRITE
+    # Asked again from scratch, so the garbled text can't steer the next reply.
+    assert requests[1]["messages"] == requests[0]["messages"]
