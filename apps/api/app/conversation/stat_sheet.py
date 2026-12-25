@@ -88,6 +88,9 @@ class Sheet:
     listed: tuple[str, ...] = ()
     rules: str = ""
 
+    def qualification(self) -> str:
+        return "I wouldn't treat my last take as a fact. I can't back it up any further."
+
     def fallback(self) -> str:
         """A plain true reply for when no draft can be shown."""
         return ""

@@ -116,6 +116,23 @@ def roster_aliases(names: list[str]) -> dict[str, str]:
     }
 
 
+def missing_play_target(message: str, names: list[str], season: str) -> str | None:
+    """Only a named target, not an opponent or a hypothetical comparison."""
+    if not names:
+        return None
+    aliases = roster_aliases(names)
+    for alias, player in _FAN_NAMES.items():
+        if alias in aliases:
+            continue
+        target = rf"(?:{alias}|{re.escape(player)})"
+        if re.search(rf"\b(?:for|post up|get|run through) {target}\b", message, re.I):
+            return (
+                f"I don't see any regular-season minutes for {player} with the Knicks in {season}. "
+                f"Want a play for {names[0]} instead?"
+            )
+    return None
+
+
 def with_roster_names(text: str, names: list[str]) -> str:
     """The same words with each nickname or full name as the roster writes it."""
     labels = roster_aliases(names)

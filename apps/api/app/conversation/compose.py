@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 from app.conversation import comparisons, team_talk
 from app.conversation.provider import ProviderConfig, ProviderError
+from app.services.query_operations import normalize_text
 
 if TYPE_CHECKING:
     from app.conversation.turn import Turn
@@ -38,12 +39,16 @@ async def compose(
     """The best draft without its bad sentences, or the plain numbers. Empty if there are none."""
     limits, quality = turn.settings, turn.quality
     best, fewest, drafts = "", None, 0
+    sheet = turn.publication.sheet
+    history = turn.attempt.history
+    earlier = (history[-1].reply.text or "") if history else ""
+    previous = normalize_text(earlier) if team_talk.challenged(turn.attempt.message) else ""
     while drafts < MAX_DRAFTS and quality.calls < limits.analyst_max_model_calls:
         offer = quality.tool_rounds < limits.analyst_max_tool_rounds and not drafts
         try:
             completion, said, _ = await turn.call(client, config, messages, offer, private=True)
         except (Stop, ProviderError):
-            if best:
+            if best or (previous and drafts):
                 break
             raise
         if completion.tool_calls:
@@ -54,8 +59,7 @@ async def compose(
             quality.violations.append("garbled")
             continue
         style = team_talk.style_problems(said)
-        if (sheet := turn.publication.sheet) and sheet.rules and turn.attempt.history:
-            earlier = turn.attempt.history[-1].reply.text or ""
+        if sheet and sheet.rules and earlier:
             style += team_talk.repeats(said, earlier, turn.attempt.message)
         if comparisons.singles_out(said):
             style.append(comparisons.ALONE_NOTE)
@@ -78,6 +82,10 @@ async def compose(
                 pieces = _plain(turn, pieces)
             blocked = sum(not ok for _, ok in pieces)
         reply = team_talk.finished(pieces)
+        # Check what would actually be sent, after invalid sentences have been removed.
+        if previous and normalize_text(reply) == previous:
+            reply = ""
+            style.append(team_talk.RECHECK)
         score = 2 * blocked + len(style) + 100 * unchecked
         if reply and (fewest is None or score < fewest):
             best, fewest = reply, score
@@ -89,8 +97,15 @@ async def compose(
             {"role": "assistant", "content": said or "(empty)"},
             team_talk.rewrite_note(unusable, style, corrections),
         ]
-    sheet = turn.publication.sheet
-    return best or (sheet.fallback() if sheet else "")
+    if best or not sheet:
+        return best
+    fallback = sheet.fallback()
+    if previous and (not fallback or normalize_text(fallback) == previous):
+        limit = sheet.qualification()
+        if normalize_text(limit) == previous:
+            return "Which part should I double-check?"
+        return limit
+    return fallback
 
 
 def _to_check(turn: Turn, text: str) -> bool:
