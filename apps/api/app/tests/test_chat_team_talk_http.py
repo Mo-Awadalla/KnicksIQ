@@ -70,6 +70,9 @@ async def test_the_chat_is_told_both_seasons_and_every_kind_of_record(runtime):
         "This is a full season of it now.",
         "Bridges has played 82 games this season.",
         "Bridges averaged 10.0 points last season.",  # current figure
+        "Bridges averaged 10.0 points in 2024-25.",  # not a season on the sheet
+        "In 2024-25 the Knicks were below .500.",
+        "Compare 2026-29 with 2025-26.",  # not a season label
         "Last season the Knicks were below .500.",
         "The Knicks are above .500 on the road.",  # no away games
         "Hart is at 25.0% from three.",

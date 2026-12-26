@@ -155,7 +155,10 @@ class Publication:
             for i, season in enumerate(self.sheet.seasons):
                 if season.season == f"{match[1]}-{match[2]}":
                     return "last season" if i else "this season"
-            return match[0]
+            # A season can be mentioned without data, but it can't borrow another
+            # season's numbers. Leave an unknown qualifier visible to the checker.
+            if re.search(r"\d", _SEASON.sub(" ", match.string)):
+                return match[0]
         return " " if (int(match[1]) + 1) % 100 == int(match[2]) else match[0]
 
     def _without_labels(self, plain: str) -> str:
