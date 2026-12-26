@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 from app.conversation import persona, tactics, team_talk, topics
-from app.conversation.basketball import fan_request, quiz_turn, quiz_verdict
+from app.conversation.basketball import fan_request, missing_play_target, quiz_turn, quiz_verdict
 from app.conversation.clutch_sheet import clutch_sheet
 from app.conversation.compose import Quality, Stop, compose
 from app.conversation.facts import FactDesk
@@ -173,32 +173,29 @@ class Turn:
             await self._publish(limit)
             return "complete", ""
         quiz = quiz_turn(self.attempt.history, message)
-        prior = self.attempt.history[-1].reply.id if self.attempt.history else ""
+        history = self.attempt.history
+        prior = history[-1].reply.id if history else ""
         request = fan_request(message)
         brief = (
             await brief_facts(self.desk, request.question)
-            if not quiz and not request.premise and judgment(request.question, self.attempt.history)
+            if not quiz and not request.premise and judgment(request.question, history)
             else []
         )
         kind = (
             "opinion"
             if request.premise or brief
-            else persona.discussion_kind(request.question, self.attempt.history)
+            else persona.discussion_kind(request.question, history)
         )
         state = self.attempt.facts_state
         names: list[str] = []
-        previous = (
-            state.get("play")
-            if self.attempt.history and (self.attempt.history[-1].reply.status == "complete")
-            else None
-        )
+        previous = state.get("play") if history and history[-1].reply.status == "complete" else None
         measure = (
             not kind
             and not brief
             and (measure_request(normalized, state) or asks_season(request.question, state))
         )
         sheet = None if quiz or request.premise else await latest_sheet()
-        subject = topics.topic(message, self.attempt.history, sheet)
+        subject = topics.topic(message, history, sheet)
         if sheet and subject == "clutch":
             sheet, brief, kind = await clutch_sheet(sheet), [], "opinion"
         measure = measure and subject != "clutch"
@@ -237,7 +234,7 @@ class Turn:
             if self.desk.clarification:
                 await self._publish(self.desk.clarification)
                 return "complete", ""
-            messages = persona.clarification_request(self.attempt.history, message, clarification)
+            messages = persona.clarification_request(history, message, clarification)
         elif quiz:
             if not self.desk.leader or len(refs) != 1:
                 if not found or found["status"] == "unavailable":
@@ -259,10 +256,8 @@ class Turn:
             if sheet.named(message):
                 await self.desk.season_context(message)  # a later "he" means this player
             self.publication.sheet = sheet
-            self.publication.subjects = team_talk.last_subjects(
-                sheet, self.attempt.history, message
-            )
-            messages = team_talk.conversation(sheet, self.attempt.history, message, found)
+            self.publication.subjects = team_talk.last_subjects(sheet, history, message)
+            messages = team_talk.conversation(sheet, history, message, found)
         else:
             context = ""
             if not found:
@@ -270,13 +265,14 @@ class Turn:
                     kind = kind or "strategy"
                 if kind or persona.talking_hoops(message) or state.get("scope"):
                     context, names = await self.desk.season_context(message)
+                if tactical and (limit := missing_play_target(message, names, self.desk.season)):
+                    await self._publish(limit)
+                    return "complete", ""
                 if request.premise:
                     context += team_talk.PREMISE_NOTE
-                discussion = persona.discussion(
-                    self.attempt.history, message, context, kind, tactical=tactical
-                )
+                discussion = persona.discussion(history, message, context, kind, tactical=tactical)
             messages = discussion or persona.conversation(
-                self.attempt.history, message, settings.analyst_input_tokens
+                history, message, settings.analyst_input_tokens
             )
             if context and not discussion:
                 messages[0]["content"] += "\n" + context
@@ -313,7 +309,7 @@ class Turn:
                     return raw
 
                 checked = await tactics.investigate(
-                    private, discussion, self.attempt.history, message, names, previous_play
+                    private, discussion, history, message, names, previous_play
                 )
                 if not checked:
                     return "interrupted", "incomplete"

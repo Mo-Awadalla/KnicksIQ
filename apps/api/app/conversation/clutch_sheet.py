@@ -250,6 +250,16 @@ class ClutchSheet(Sheet):
     def _window(self, sentence: str, match: re.Match[str]) -> bool:
         return True
 
+    def qualification(self) -> str:
+        if not self.now:
+            return "I can check the final margin, but not what happened down the stretch."
+        games = self.now.games
+        sample = "one game" if games == 1 else f"{games} games"
+        return (
+            f"That's based on {sample} in the clutch. The results are real, "
+            "but they don't tell us who was at fault."
+        )
+
     def fallback(self) -> str:
         if not self.now:
             return super().fallback()

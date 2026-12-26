@@ -14,6 +14,7 @@ from app.tests.support.chat_client import (
     turn,
 )
 from app.tests.support.play_calls import FAIL, PASS, action
+from app.tests.support.two_seasons import two_seasons
 from app.tests.test_chat_fan_journeys import exchange
 
 __all__ = ["runtime"]
@@ -21,6 +22,17 @@ __all__ = ["runtime"]
 
 def client_for(runtime):
     return httpx.AsyncClient(base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"})
+
+
+@pytest.mark.parametrize("name", ["mitch", "Mitchell Robinson", "Deuce"])
+async def test_play_for_missing_player_offers_a_real_teammate(runtime, name):
+    await two_seasons(runtime.url)
+    await plan(runtime, [])
+    async with client_for(runtime) as client:
+        reply, _ = await exchange(client, token(), f"draw up a play for {name}", 0)
+    player = "Miles McBride" if name == "Deuce" else "Mitchell Robinson"
+    assert player in reply and "2026-27" in reply
+    assert "Brunson" in reply and "?" in reply
 
 
 POP = action("pop", "attach", handler="Brunson", screener="Towns")
