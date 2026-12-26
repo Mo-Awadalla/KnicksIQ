@@ -7,14 +7,13 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 from app.conversation import comparisons, team_talk
-from app.conversation.provider import ProviderConfig, ProviderError
+from app.conversation.provider import PRIVATE_ATTEMPTS, ProviderConfig, ProviderError
 from app.services.query_operations import normalize_text
 
 if TYPE_CHECKING:
     from app.conversation.turn import Turn
 
 Pieces = list[tuple[str, bool]]
-MAX_DRAFTS = 3
 
 
 class Stop(Exception):
@@ -38,12 +37,12 @@ async def compose(
 ) -> str:
     """The best draft without its bad sentences, or the plain numbers. Empty if there are none."""
     limits, quality = turn.settings, turn.quality
-    best, fewest, drafts = "", None, 0
+    best, drafts = "", 0
     sheet = turn.publication.sheet
     history = turn.attempt.history
     earlier = (history[-1].reply.text or "") if history else ""
     previous = normalize_text(earlier) if team_talk.challenged(turn.attempt.message) else ""
-    while drafts < MAX_DRAFTS and quality.calls < limits.analyst_max_model_calls:
+    while drafts < PRIVATE_ATTEMPTS:
         offer = quality.tool_rounds < limits.analyst_max_tool_rounds and not drafts
         try:
             completion, said, _ = await turn.call(client, config, messages, offer, private=True)
@@ -52,6 +51,8 @@ async def compose(
                 break
             raise
         if completion.tool_calls:
+            if not offer:
+                break
             await turn.use_tools(completion, said, messages)
             continue
         drafts += 1
@@ -71,8 +72,8 @@ async def compose(
         pieces = [(text, ok and not comparisons.singles_out(text)) for text, ok in pieces]
         blocked = sum(not ok for _, ok in pieces)
         corrections: list[str] = []
-        unchecked = drafts == 1 and bool(style or blocked)
-        if unchecked:
+        retry = drafts < PRIVATE_ATTEMPTS and quality.calls < limits.analyst_max_model_calls
+        if retry and (style or blocked):
             # It's being rewritten anyway. As a fallback, keep only what needs no check.
             pieces = _plain(turn, pieces)
         else:
@@ -86,12 +87,13 @@ async def compose(
         if previous and normalize_text(reply) == previous:
             reply = ""
             style.append(team_talk.RECHECK)
-        score = 2 * blocked + len(style) + 100 * unchecked
-        if reply and (fewest is None or score < fewest):
-            best, fewest = reply, score
-        if reply and not blocked and (not style or drafts > 1):
-            break
+        if reply and not blocked and not style:
+            return reply
+        if reply:
+            best = reply
         quality.violations += ["blocked_sentence"] * blocked + ["style"] * len(style)
+        if not retry:
+            break
         quality.continuations += 1
         messages += [
             {"role": "assistant", "content": said or "(empty)"},
@@ -126,8 +128,6 @@ async def _compared(
     reply, sheet = team_talk.finished(pieces), turn.publication.sheet
     if not sheet or not _to_check(turn, reply):
         return pieces, []
-    if turn.quality.calls >= turn.settings.analyst_max_model_calls:
-        return _plain(turn, pieces), []
     past = turn.attempt.history[-1] if turn.attempt.history else None
     earlier = (past.message, past.reply.text or "") if past else None
     request = comparisons.request(reply, turn.attempt.message, earlier)

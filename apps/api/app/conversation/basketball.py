@@ -12,7 +12,6 @@ from app.models.game import Game
 from app.services.player_identity import (
     NICKNAMES,
     display_names,
-    known_target,
     mentions,
     player_ids,
 )
@@ -101,25 +100,6 @@ def compares_total_to_average(question: str, history: tuple[Exchange, ...]) -> b
         and re.search(r"\b(?:same as|difference between|different from)\b", question, re.I)
         and re.search(r"\b(?:all season|season total|the whole season)\b", question, re.I)
     )
-
-
-def missing_play_target(message: str, names: list[str], season: str) -> str | None:
-    """Only a named target, not an opponent or a hypothetical comparison."""
-    if not names:
-        return None
-    for target in re.finditer(r"\b(?:for|post up|get|run through)\s+", message, re.I):
-        text = message[target.end() :]
-        match = next(mentions(names, text), None)
-        if match and match.start == 0:
-            if len(match.choices) > 1:
-                return "Which player do you mean: " + " or ".join(match.choices) + "?"
-            continue
-        if player := known_target(text):
-            return (
-                f"I don't see any regular-season minutes for {player} with the Knicks in {season}. "
-                f"Want a play for {display_names(names)[0]} instead?"
-            )
-    return None
 
 
 def with_roster_names(text: str, names: list[str]) -> str:
@@ -328,7 +308,7 @@ async def team_context(
         return "", {"scope": {}}, []
     full_names = [player.full_name for player in roster]
     aliases = {alias: name for alias, name in NICKNAMES.items() if name in full_names}
-    subjects, ambiguous = player_ids(((p.id, p.full_name) for p in roster), message)
+    subjects = player_ids(((p.id, p.full_name) for p in roster), message)
     context = (
         "Some Knicks teammates and where they took shots in the regular season:\n"
         + "\n".join(names)
@@ -357,5 +337,5 @@ async def team_context(
         )
         if wins == 16:
             context += " The Knicks won the championship that season."
-    scope = {"player_ids": subjects} if subjects and not ambiguous else {}
+    scope = {"player_ids": subjects.ids} if subjects.ids and not subjects.ambiguous else {}
     return context, {"scope": scope, "release": release.version}, full_names

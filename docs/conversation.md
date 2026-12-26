@@ -11,8 +11,13 @@ owns it. The wire contract is in `docs/api.md`.
   finalization.
 - `app/conversation/store.py` is the only writer of conversation state. All
   transitions are Lua scripts over Redis.
-- `app/conversation/turn.py` runs provider rounds, lookups, publication, checkpoints,
-  finalization, and spending settlement.
+- `app/conversation/topics.py` chooses the answer path and resolves history, including
+  whether the fan is changing subjects or continuing a completed play.
+- `app/conversation/turn.py` runs the selected path, checkpoints the reply and enforces
+  one call budget for generation, review and repair.
+- `app/conversation/season_facts.py` supplies release-scoped records and player metrics
+  to the writer, roster, comparisons and checker. Clutch uses the same games but only
+  shots taken in the closing window. The checker never needs to parse its own prompt.
 - `app/conversation/provider.py` speaks incremental OpenAI-compatible SSE.
 - `app/conversation/facts.py` is the lazy, read-only fact desk over the existing
   release-pinned calculations (`AnalystTools`, `analyst_dispatch`) and archive
@@ -73,10 +78,13 @@ owner cannot publish: its next checkpoint or settlement is fenced.
    reference path. List markers, the season label, basketball concepts, and
    explicit word-number hypotheticals remain conversational. Quoted terms need
    a naming or criterion frame. Actual attribution requires a checked reference.
-   One continuation receives the released prefix, private reason and detail, and
-   at most 448 characters of rejected draft. That draft is not logged, persisted,
-   or shown to the user. A second violation ends the reply
-   `interrupted`/`incomplete`.
+   A streamed reply can continue its released prefix twice. Each continuation
+   receives the private reason, detail and at most 448 characters of rejected
+   draft. A third violation ends the reply `interrupted`/`incomplete`.
+   Team opinions are checked in private with at most one rewrite. Simple plays
+   for a named teammate use a checked action and roles, with one correction if
+   needed. Multi-turn decisions can still require a separate review. Rejected
+   drafts are not logged, persisted or shown to the user.
    Settlement preserves every emitted character, including trailing whitespace.
 6. Prose and tool calls may share a provider round. Every tool call ID gets one
    result. Lookups run sequentially on the attempt's one database session;

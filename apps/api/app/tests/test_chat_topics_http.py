@@ -14,7 +14,9 @@ from app.tests.support.chat_client import (
     turn,
 )
 from app.tests.support.clutch_plays import clutch_plays
+from app.tests.support.play_calls import action
 from app.tests.support.two_seasons import two_seasons
+from app.tests.test_chat_fan_journeys import exchange
 
 __all__ = ["runtime"]
 
@@ -77,6 +79,34 @@ async def test_a_stat_follow_up_is_still_a_stat(runtime, follow_up):
     told, reply = await talk(runtime, STAT, follow_up)
     assert SEASON not in told and CLUTCH not in told
     assert reply != TAKE
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["What does traveling mean?", "Does the shot clock reset after an offensive rebound?"],
+)
+async def test_lesson_and_rule_followups_leave_close_games_behind(runtime, change):
+    told, reply = await talk(
+        runtime, "~why are we losing close games", change, "Say that in plain English"
+    )
+    assert CLUTCH not in told and SEASON not in told
+    assert reply == TAKE
+
+
+async def test_a_new_definition_does_not_reuse_a_completed_play(runtime):
+    play = action("pop", "attach", handler="Brunson", screener="Towns")
+    explanation = "Traveling means taking extra steps without a legal dribble."
+    await plan(runtime, [text_call(play), text_call(explanation)])
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
+    ) as client:
+        headers = token()
+        answer, revision = await exchange(
+            client, headers, "Explain a Brunson and Towns pick and pop.", 0
+        )
+        assert "Brunson" in answer and "Towns" in answer
+        reply, _ = await exchange(client, headers, "What does traveling mean?", revision)
+        assert reply == explanation
 
 
 async def test_a_rule_follow_up_survives_a_reply_that_was_cut_off(runtime):

@@ -7,15 +7,12 @@ from contextlib import aclosing
 from typing import Any
 
 import httpx
-from app.conversation import persona, tactics, team_talk, topics
-from app.conversation.basketball import fan_request, missing_play_target, quiz_turn, quiz_verdict
-from app.conversation.clutch_sheet import clutch_sheet
+from app.conversation import persona, tactics, topics
 from app.conversation.compose import Quality, Stop, compose
 from app.conversation.facts import FactDesk
 from app.conversation.gate import Violation
-from app.conversation.insights import explains_comparison, wants_facts
-from app.conversation.play_state import Play
 from app.conversation.provider import (
+    STREAM_CONTINUATIONS,
     Completion,
     ProviderConfig,
     ProviderError,
@@ -26,19 +23,12 @@ from app.conversation.provider import (
 )
 from app.conversation.publication import Publication
 from app.conversation.punctuation import without_em_dashes
-from app.conversation.scenario import rule_answer
-from app.conversation.season_brief import JUDGMENT_NOTE, brief_facts, judgment
-from app.conversation.season_request import asks_season, measure_request
-from app.conversation.season_sheet import latest_sheet
 from app.conversation.store import Attempt, ConversationStore, Fenced, StoreUnavailable
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.services.analyst_budget import BudgetReservation, BudgetStoreUnavailable
-from app.services.query_operation_decisions import UNSUPPORTED_LIVE
-from app.services.query_operations import normalize_text, tracking_limit
 
 MAX_REPLY_CHARS = 4_000
-MAX_REPAIRS = 2
 MAX_LOOKUPS_PER_ROUND = 3
 FINALIZE_SECONDS = 5.0
 GENERATION_MARGIN_SECONDS = 3.0
@@ -157,178 +147,60 @@ class Turn:
         config = provider_config(settings)
         if config is None:
             return "interrupted", "unavailable"
-        message = self.attempt.message
-        found = None
-        discussion = None
-        normalized = normalize_text(message)
-        if limit := tracking_limit(normalized):
-            await self.desk.season_context(message)
-            await self._publish(limit)
-            return "complete", ""
-        if limit := (
-            persona.missing_context(message, self.attempt.history)
-            or tactics.historical_scheme(message)
-            or rule_answer(message, self.attempt.history)
-        ):
-            await self._publish(limit)
-            return "complete", ""
-        quiz = quiz_turn(self.attempt.history, message)
-        history = self.attempt.history
-        prior = history[-1].reply.id if history else ""
-        request = fan_request(message)
-        brief = (
-            await brief_facts(self.desk, request.question)
-            if not quiz and not request.premise and judgment(request.question, history)
-            else []
-        )
-        kind = (
-            "opinion"
-            if request.premise or brief
-            else persona.discussion_kind(request.question, history)
-        )
-        state = self.attempt.facts_state
-        names: list[str] = []
-        previous = state.get("play") if history and history[-1].reply.status == "complete" else None
-        measure = (
-            not kind
-            and not brief
-            and (measure_request(normalized, state) or asks_season(request.question, state))
-        )
-        sheet = None if quiz or request.premise else await latest_sheet()
-        subject = topics.topic(message, history, sheet)
-        if sheet and subject == "clutch":
-            sheet, brief, kind = await clutch_sheet(sheet), [], "opinion"
-        measure = measure and subject != "clutch"
-        factual = measure or (not kind and wants_facts(request.question, state))
-        talk = subject in ("team", "clutch")
-        tactical = (
-            not talk
-            and not measure
-            and kind not in {"interpret", "opinion"}
-            and tactics.tactical(message, bool(previous), factual)
-        )
-        if (
-            not brief
-            and subject != "clutch"
-            and (
-                quiz
-                or explains_comparison(message, state, prior)
-                or (kind == "interpret" and (state.get("sample") or state.get("short_average")))
-                or (factual and not tactical)
-            )
-        ):
+
+        def checking() -> None:
             self.quality.prefetch = True
             self.emit("checking", {"request_id": self.attempt.request_id})
-            found = await self.desk.lookup(quiz[0] if quiz else request.question)
-            if found["status"] == "unsupported" and found.get("message") == UNSUPPORTED_LIVE:
-                await self._publish(
-                    f"I can check the Knicks' {self.desk.season} archive. "
-                    "I can't verify live updates or unpublished results."
-                )
-                return "complete", ""
-        if talk and found and found["status"] != "found":
-            found = None
-        refs = [] if talk else self.desk.answer_refs
-        clarification = found if found and found["status"] == "ambiguous" and not quiz else None
-        if clarification:
-            if self.desk.clarification:
-                await self._publish(self.desk.clarification)
-                return "complete", ""
-            messages = persona.clarification_request(history, message, clarification)
-        elif quiz:
-            if not self.desk.leader or len(refs) != 1:
-                if not found or found["status"] == "unavailable":
-                    return "interrupted", "unavailable"
-                await self._publish("I couldn't verify a single leader for that quiz question.")
-            elif not quiz[1]:
-                await self._publish(quiz[0])
-            else:
-                fact = self.desk.facts[refs[0]]
-                verdict = quiz_verdict(message, fact.subject, self.desk.lexicon)
-                await self._publish(f"{verdict} {self.publication.checked([fact])}")
+
+        plan = await topics.plan(
+            self.attempt, self.desk, self.publication, settings.analyst_input_tokens, checking
+        )
+        if isinstance(plan, str):
+            await self._publish(plan)
             return "complete", ""
-        elif refs:
-            await self._publish(self.publication.checked(self.desk.facts[ref] for ref in refs))
-            return "complete", ""
-        elif sheet and (
-            talk or (subject == "open" and not (tactical or found or brief) and kind != "lesson")
-        ):
-            if sheet.named(message):
-                await self.desk.season_context(message)  # a later "he" means this player
-            self.publication.sheet = sheet
-            self.publication.subjects = team_talk.last_subjects(sheet, history, message)
-            messages = team_talk.conversation(sheet, history, message, found)
-        else:
-            context = ""
-            if not found:
-                if tactical:
-                    kind = kind or "strategy"
-                if kind or persona.talking_hoops(message) or state.get("scope"):
-                    context, names = await self.desk.season_context(message)
-                if tactical and (limit := missing_play_target(message, names, self.desk.season)):
-                    await self._publish(limit)
-                    return "complete", ""
-                if request.premise:
-                    context += team_talk.PREMISE_NOTE
-                discussion = persona.discussion(history, message, context, kind, tactical=tactical)
-            messages = discussion or persona.conversation(
-                history, message, settings.analyst_input_tokens
-            )
-            if context and not discussion:
-                messages[0]["content"] += "\n" + context
-            if brief:
-                messages.insert(-1, persona.facts_note(brief, JUDGMENT_NOTE))
-            elif found and found["status"] == "found":
-                messages.insert(-1, persona.facts_note(found["facts"], found.get("message")))
-            elif found:
-                messages.insert(-1, persona.lookup_note(found))
+        messages = plan.messages
+        refs = self.desk.answer_refs
         timeout = httpx.Timeout(settings.ai_request_timeout_seconds, connect=5.0)
         async with httpx.AsyncClient(
             timeout=timeout, trust_env=False, follow_redirects=False
         ) as client:
-            if self.publication.sheet:
+            if plan.route == "team":
                 self.emit("checking", {"request_id": self.attempt.request_id})
                 if not (reply := await compose(self, client, config, messages)):
                     return "interrupted", "incomplete"
                 await self._publish(reply)
                 return "complete", ""
-            if tactical and discussion:
-                topic = self.desk.persisted_state(set())
-                previous_play = (
-                    Play.model_validate(previous)
-                    if previous and topic.get("release") == state.get("release") and names
-                    else None
-                )
+            if plan.route == "play":
 
                 async def private(messages: list[dict[str, Any]]) -> str:
-                    if self.quality.calls >= settings.analyst_max_model_calls:
-                        raise Stop("incomplete")
                     result, raw, _ = await self.call(client, config, messages, False, private=True)
                     if result.finish != "stop" or result.tool_calls:
                         raise Stop("incomplete")
                     return raw
 
                 checked = await tactics.investigate(
-                    private, discussion, history, message, names, previous_play
+                    private,
+                    messages,
+                    self.attempt.history,
+                    self.attempt.message,
+                    plan.names,
+                    plan.previous,
                 )
                 if not checked:
                     return "interrupted", "incomplete"
                 play, answer = checked
-                topic["play"] = play.model_dump(exclude_none=True)
+                self.desk.persisted_state(set())["play"] = play.model_dump(exclude_none=True)
                 await self._publish(answer)
                 return "complete", ""
             while True:
-                if self.quality.calls >= settings.analyst_max_model_calls:
-                    return "interrupted", "incomplete"
                 offer_tools = (
-                    not clarification
-                    and not discussion
+                    plan.route == "conversation"
                     and self.quality.tool_rounds < settings.analyst_max_tool_rounds
                 )
                 completion, said, violation = await self.call(client, config, messages, offer_tools)
                 if violation is not None:
                     self.quality.violations.append(violation.reason)
-                    if self.quality.continuations >= MAX_REPAIRS:
+                    if self.quality.continuations >= STREAM_CONTINUATIONS:
                         return "interrupted", "incomplete"
                     self.quality.continuations += 1
                     if self.text:
@@ -338,7 +210,7 @@ class Turn:
                     )
                     continue
                 if completion.tool_calls:
-                    if clarification:
+                    if plan.route == "clarification":
                         return "interrupted", "incomplete"
                     self.emit("checking", {"request_id": self.attempt.request_id})
                     await self.use_tools(completion, said, messages)
@@ -362,6 +234,8 @@ class Turn:
         private: bool = False,
         exact: bool = False,
     ) -> tuple[Completion, str, Violation | None]:
+        if self.quality.calls >= self.settings.analyst_max_model_calls:
+            raise Stop("incomplete")
         reservation = await BudgetReservation.reserve(self.settings.analyst_call_reservation_usd)
         if reservation is None:
             raise Stop("budget")
