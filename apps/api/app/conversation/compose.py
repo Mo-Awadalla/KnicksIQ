@@ -82,10 +82,10 @@ async def compose(
             blocked = sum(not ok for _, ok in pieces)
         reply = team_talk.finished(pieces)
         if blocked and sheet and reply and (requested := sheet.named(turn.attempt.message)):
-            # Trimming a player's only evidence can leave just an unsupported verdict.
-            if len(requested) == 1 and (
-                requested[0] not in sheet.named(reply) or not any(c.isdigit() for c in reply)
-            ):
+            # The remaining sentences may now be about a different player.
+            survivors = sheet.named(reply)
+            lost_subject = survivors and not set(requested).intersection(survivors)
+            if lost_subject or (sheet.rules and not any(c.isdigit() for c in reply)):
                 reply = sheet.fallback(requested) or reply
         # Check what would actually be sent, after invalid sentences have been removed.
         if previous and normalize_text(reply) == previous:

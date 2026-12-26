@@ -85,11 +85,12 @@ _MINE = (
 )
 _ALONE = re.compile(
     rf"\b(?:the|that) (?:one|only) {_MINE}|\b(?:are|were) the (?:ones|two|three) {_MINE}|"
-    r"\b(?:specific to|just) (?:those|these) (?:two|three)\b|\b(?:nobody|no one) else\b",
+    r"\b(?:specific to|just) (?:those|these) (?:two|three)\b|\b(?:nobody|no one) else\b|"
+    r"\b(?:shooting|scoring|efficiency|rebounding|production)\b[^.!?]*\bacross the board\b",
     re.I,
 )
 ALONE_NOTE = (
-    "Don't say someone is the one or the only one. Others may be too. Just say what he is doing."
+    "Use the specific player comparison you can show, not an absolute claim about the roster."
 )
 
 
@@ -100,7 +101,8 @@ def singles_out(text: str) -> bool:
 # The reviewer may flag an observation, not veto an opinion or an unrelated team stat.
 _OBSERVATION = re.compile(
     r"\b(?:corner|positioning|assignments?|usage|rotations?|coach(?:es|ing)?|staff|"
-    r"rhythm|confidence|health|injur\w*|legs|daring|matchups?|touches|wearing|"
+    r"rhythm|confidence|health|injur\w*|legs|daring|matchups?|touches|wearing|effort|"
+    r"catch[- ]and[- ]shoot|late[- ]clock|self[- ]created|shot profile|spot[- ]ups?|"
     r"helping off|holds? (?:the|our) \w+ defense together)\b",
     re.I,
 )
@@ -365,10 +367,7 @@ def wrong_claims(
         problem = None
         if _observed(remaining) and (
             review is None
-            or any(
-                quote in remaining and _OBSERVATION.search(quote) and len(quote.split()) >= 3
-                for quote in review.unseen
-            )
+            or any(quote in remaining and len(quote.split()) >= 3 for quote in review.unseen)
         ):
             problem = _UNSEEN
         for claim in review.rankings if review and not problem else ():

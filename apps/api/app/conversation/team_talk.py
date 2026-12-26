@@ -133,7 +133,7 @@ def last_subjects(sheet: Sheet, history: tuple[Exchange, ...], message: str) -> 
         asked = sheet.named(exchange.message)
         reply = exchange.reply
         discussed = sheet.named(reply.text) if reply.status == "complete" else ()
-        if len(asked) == 1 and asked[0] in discussed:
+        if len(asked) == 1 and reply.status == "complete":
             return asked
         if discussed or asked:
             return discussed or asked
@@ -147,15 +147,17 @@ def conversation(
         roster = ", ".join(sheet.players)
         system = (
             f"{FAN_VOICE}\n{sheet.team[0].text}\nKnicks in this sample: {roster}.\n"
-            "Talk basketball fit, not numbers or rumors. A hypothetical acquisition comes "
-            "from outside that list. If asked for a name, lead with your pick, not a player "
-            "type. Explain one play that would work with him."
+            "This is a hypothetical, not a report. Pick someone outside that list if asked "
+            "for a target. Give the name and describe a play you'd try with him. Skip claims "
+            "about current assignments or who is on the market. Keep it to a text message."
         )
     else:
         system = (
             f"{PROMPT}{sheet.rules}\n\n{sheet.text}\n\n"
-            "That's background, not a checklist. For a quick question, text back two or "
-            "three sentences. Make one point. Use a stat if it helps and leave the rest out."
+            "For a quick question, write a text message, usually around 50 words. "
+            "Pick the most telling fact, then give your take. Don't turn a shooting dip into "
+            "a claim about how a player is used. Say what you'd try, not what you imagine "
+            "you've seen. Only go longer for a detailed question."
         )
     if history and challenged(message):
         system += "\n" + RECHECK

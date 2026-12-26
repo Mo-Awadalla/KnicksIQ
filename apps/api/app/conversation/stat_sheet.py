@@ -207,8 +207,19 @@ class Sheet:
         return "I wouldn't treat my last take as a fact. I can't back it up any further."
 
     def fallback(self, subjects: Sequence[str]) -> str:
-        """A plain true reply for when no draft can be shown."""
-        return ""
+        """Keep a named player's sample when review removes the take about him."""
+        if len(subjects) != 1 or not (player := self.players[subjects[0]][0].player):
+            return ""
+        line = f"{player.full_name} averages {player.metrics['points']:.1f} points per game"
+        if "three_pct" in player.metrics:
+            line += f" and shoots {player.metrics['three_pct']:.1f}% from three"
+        line += f" in {player.games} regular-season games ({self.seasons[0].season})."
+        if 0 < player.starts < player.games:
+            line += (
+                f" That includes {player.starts} {'start' if player.starts == 1 else 'starts'} "
+                f"and {player.games - player.starts} off the bench."
+            )
+        return line
 
     @property
     def text(self) -> str:
