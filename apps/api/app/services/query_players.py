@@ -11,7 +11,7 @@ from difflib import SequenceMatcher
 
 from app.models.box_score import PlayerGameStat
 from app.models.player import Player
-from app.services.player_identity import player_aliases, player_ids
+from app.services.player_identity import PlayerSelection, player_aliases, player_ids
 from app.services.query_operations import normalize_text
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -53,20 +53,7 @@ def name_candidates(question: str) -> list[str]:
     return list(dict.fromkeys(candidates))
 
 
-def resolve_player_mentions(
-    question: str,
-    players: list[Player],
-    *,
-    typo_threshold: float,
-    allow_fuzzy: bool = True,
-    knicks: set[int] | None = None,
-) -> tuple[list[int], list[str]]:
-    resolved, ambiguous = player_ids(
-        ((p.id, p.full_name) for p in players), question, knicks=knicks
-    )
-    if resolved or ambiguous or not allow_fuzzy:
-        return resolved, ambiguous
-
+def _fuzzy(question: str, players: list[Player], typo_threshold: float) -> PlayerSelection:
     aliases = [(p, player_aliases(p.full_name)) for p in players]
     for candidate in name_candidates(question):
         scores = [
@@ -78,14 +65,14 @@ def resolve_player_mentions(
             continue
         close = [player for score, player in scores if best - score < 0.06]
         if len(close) == 1:
-            return [close[0].id], []
-        return [], sorted(player.full_name for player in close)
-    return [], []
+            return PlayerSelection([close[0].id], [])
+        return PlayerSelection([], sorted(player.full_name for player in close))
+    return PlayerSelection([], [])
 
 
 async def resolve_release_players(
     db: AsyncSession, release_id: int | None, question: str, typo_threshold: float
-) -> tuple[list[int], list[str]]:
+) -> PlayerSelection:
     """Use box score affiliations, not a player's current team, for archived games."""
     if release_id is None:
         players = list(await db.scalars(select(Player).order_by(Player.full_name)))
@@ -104,12 +91,11 @@ async def resolve_release_players(
             if appearances:
                 knicks.add(player.id)
 
-    postgres = bool(db.bind and db.bind.dialect.name == "postgresql")
-    resolved, ambiguous = resolve_player_mentions(
-        question, players, typo_threshold=typo_threshold, allow_fuzzy=not postgres, knicks=knicks
-    )
-    if resolved or ambiguous or not postgres:
-        return resolved, ambiguous
+    exact = player_ids(((p.id, p.full_name) for p in players), question, knicks=knicks)
+    if exact.ids or exact.ambiguous or exact.missing:
+        return exact
+    if not db.bind or db.bind.dialect.name != "postgresql":
+        return _fuzzy(question, players, typo_threshold)
 
     eligible = {p.id for p in players}
     proposed: dict[int, Player] = {}
@@ -123,6 +109,4 @@ async def resolve_release_players(
         )
         for player in await db.scalars(proposal):
             proposed[player.id] = player
-    if not proposed:
-        return [], []
-    return resolve_player_mentions(question, list(proposed.values()), typo_threshold=typo_threshold)
+    return _fuzzy(question, list(proposed.values()), typo_threshold) if proposed else exact

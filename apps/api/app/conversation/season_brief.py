@@ -75,6 +75,7 @@ async def season_brief(db: AsyncSession, release: DatasetRelease) -> list[Publis
             f"Through {facts.games[-1].day}, the Knicks are {record}, {side} .500, "
             f"in the {release.season} regular season.",
             game_ids=ids,
+            record_margin=record.won - record.lost,
         ),
         PublishedClaim(
             f"{key}:scoring",

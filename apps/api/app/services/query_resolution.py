@@ -169,7 +169,7 @@ async def resolve_query(
     games = list((await db.execute(game_stmt.order_by(Game.game_date, Game.id))).scalars().all())
     game_ids = [game.id for game in games]
 
-    player_ids, ambiguous_players = await resolve_release_players(
+    player_ids, ambiguous_players, absent = await resolve_release_players(
         db, release_id, question, typo_threshold
     )
     q = normalize_text(question)
@@ -361,6 +361,11 @@ async def resolve_query(
     clarification_options = ambiguous_players
     clarification_reason = "ambiguous_player" if ambiguous_players else None
     clarification_question = "Which Knicks player did you mean?" if ambiguous_players else None
+    if absent:
+        clarification_reason = "missing_player"
+        clarification_question = (
+            f"I don't have a box score for {absent} in that season. Which player did you mean?"
+        )
     decision = classify_operation(
         question,
         has_player=bool(player_ids),

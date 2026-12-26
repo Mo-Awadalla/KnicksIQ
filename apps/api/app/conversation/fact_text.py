@@ -4,7 +4,7 @@ import re
 from typing import Any
 
 from app.conversation.event_window import report_interval
-from app.conversation.publication import PublishedClaim
+from app.conversation.publication import PublishedClaim, record_margin
 from app.services.analyst_exploration import verified_cohort_answer
 from app.services.analyst_player_stats import METRICS
 from app.services.analyst_tools import AnalystTools
@@ -61,7 +61,7 @@ async def clarification_question(tools: AnalystTools, result: ToolResult) -> str
         return f"Which game{opponent} do you mean? A date would help."
     if scope.clarification_reason == "ambiguous_player" and scope.clarification_options:
         return "Which player do you mean: " + " or ".join(scope.clarification_options) + "?"
-    if scope.clarification_reason in {"ambiguous_metric", "ambiguous_player"}:
+    if scope.clarification_reason in {"ambiguous_metric", "ambiguous_player", "missing_player"}:
         return scope.clarification_question
     return None
 
@@ -82,6 +82,7 @@ def grouped_claim(
         text=text,
         subject=first.subject_id,
         game_ids=frozenset(game for claim in result.claims for game in claim.game_ids or ()),
+        record_margin=record_margin(result.claims),
     )
 
 

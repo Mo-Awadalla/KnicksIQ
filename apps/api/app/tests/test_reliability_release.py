@@ -84,17 +84,16 @@ async def test_record_followup_clears_only_result(db_session):
     assert tools.scope.opponent_id == "BOS"
 
 
-def test_regular_season_is_not_a_fuzzy_player_name():
+async def test_regular_season_is_not_a_fuzzy_player_name(db_session):
     from app.models.player import Player
-    from app.services.query_players import resolve_player_mentions
+    from app.services.query_players import resolve_release_players
 
-    player = Player(id=314, full_name="Tari Eason", team_id="HOU", nba_player_id=314)
-    resolved, _ = resolve_player_mentions(
-        "What was the Knicks record in the 2025-26 regular season?",
-        [player],
-        typo_threshold=0.86,
+    db_session.add(Player(full_name="Tari Eason", nba_player_id=314))
+    await db_session.flush()
+    result = await resolve_release_players(
+        db_session, None, "What was the Knicks record in the 2025-26 regular season?", 0.86
     )
-    assert resolved == []
+    assert result.ids == []
 
 
 async def test_record_excludes_undecided_games(db_session):

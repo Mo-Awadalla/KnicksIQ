@@ -95,6 +95,7 @@ async def test_a_wrong_clutch_claim_is_rewritten(runtime, bad):
         "We've been outscored 78 to 48 in those spots.",
         "Teams are hitting 100.0% of their shots against us, up from 57.1% last season.",
         "It could be bad luck, and 8 games can't settle that.",
+        "2 games have no usable play-by-play.",
         "We're not getting stops, and on our end Brunson is 10 of 24.",
     ],
 )

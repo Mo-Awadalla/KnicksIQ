@@ -142,6 +142,15 @@ class Sheet:
     def named(self, text: str) -> tuple[str, ...]:
         return named_players(self.players, text)
 
+    def record_margin(self, sentence: str) -> int | None:
+        windows = [key for key, pattern in _WINDOWS.items() if pattern.search(sentence)]
+        past = bool(re.search(r"\b(?:last (?:season|year)|a year ago)\b", sentence, re.I))
+        if len(windows) > 1 or (past and re.search(r"\bthis (?:season|year)\b", sentence, re.I)):
+            return None
+        records = self.team[past].records
+        record = records.get(windows[0] if windows else "record")
+        return record.won - record.lost if record and record.games else None
+
     def supports(self, sentence: str, subjects: Sequence[str], known: Sequence[str] = ()) -> bool:
         """Every number is one we gave for someone this sentence is about, in the right season."""
         sentence = sentence.replace("\u2212", "-").replace("\u2013", "-")
@@ -166,8 +175,17 @@ class Sheet:
         for match in _NUMBER.finditer(rest):
             unit = _UNIT.match(rest, match.end())
             metric = unit.lastgroup if unit else None
-            if _PLUS_MINUS.search(rest[: match.start()]):
+            before = rest[: match.start()]
+            if _PLUS_MINUS.search(before):
                 metric = "plus_minus"
+            elif metric == "points" and re.search(
+                r"\b(?:allow(?:ed|ing)?|gave up|giving up) $", before, re.I
+            ):
+                metric = "allowed"
+            elif metric == "games" and re.match(
+                r" games? (?:have|has|with) no usable", rest[match.end() :], re.I
+            ):
+                metric = "missing"
             if not metric and not match["percent"] and match["value"].isdigit():
                 value = int(match["value"])
                 if (
@@ -176,8 +194,8 @@ class Sheet:
                     or any(value in record for window in records for record in window.values())
                 ):
                     continue
-            people = named
-            if len(named) > 1:
+            people = () if metric in {"allowed", "missing"} else named
+            if len(people) > 1:
                 people = self.named(rest[: match.start()])[-1:] or named[:1]
             sources = [self.players[name][i] for name in people for i in periods]
             if not people or not metric:

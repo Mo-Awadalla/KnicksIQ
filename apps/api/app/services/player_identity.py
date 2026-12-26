@@ -92,8 +92,8 @@ def mentions(names: Iterable[str], text: str) -> Iterator[Mention]:
         for end in range(min(start + width, len(words)), start, -1):
             choices = index.get(" ".join(words[start:end]))
             if choices is not None:
-                if choices:
-                    yield Mention(tokens[start].start(), tokens[end - 1].end(), choices)
+                # An empty match reserves an explicit absent name against typo correction.
+                yield Mention(tokens[start].start(), tokens[end - 1].end(), choices)
                 start = end
                 break
         else:
@@ -104,14 +104,22 @@ def named_players(names: Iterable[str], text: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(m.choices[0] for m in mentions(names, text) if len(m.choices) == 1))
 
 
+class PlayerSelection(NamedTuple):
+    ids: list[int]
+    ambiguous: list[str]
+    missing: str | None = None
+
+
 def player_ids(
     players: Iterable[tuple[int, str]], text: str, *, knicks: set[int] | None = None
-) -> tuple[list[int], list[str]]:
+) -> PlayerSelection:
     roster = dict(players)
     ids = {name: key for key, name in roster.items()}
     resolved: set[int] = set()
     ambiguous: set[str] = set()
     for match in mentions(roster.values(), text):
+        if not match.choices:
+            return PlayerSelection([], [], known_target(text[match.start : match.end]))
         if len(match.choices) == 1:
             resolved.add(ids[match.choices[0]])
             continue
@@ -124,4 +132,4 @@ def player_ids(
                 resolved.add(home[0])
                 continue
         ambiguous.update(match.choices)
-    return sorted(resolved), sorted(ambiguous)
+    return PlayerSelection(sorted(resolved), sorted(ambiguous))

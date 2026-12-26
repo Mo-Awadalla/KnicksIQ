@@ -72,7 +72,7 @@ async def add_current_year(url):
 async def test_opinions_switch_to_the_newly_published_release_without_a_restart(runtime):
     await add_current_year(runtime.url)
     first = "Brunson is averaging 34.0 points."
-    second = "Brunson is averaging 35.0 points."
+    second = "Brunson is averaging 35.0 points in 2027-28."
     await plan(runtime, [text_call(first), text_call(first), text_call(second)])
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20

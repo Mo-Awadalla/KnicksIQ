@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from functools import cached_property
 from typing import NamedTuple
@@ -85,6 +85,7 @@ class SeasonFacts:
     players: tuple[PlayerSeason, ...]
     league: Mapping[str, float]
     against_winners: Record | None
+    roster_revision: datetime | None
 
     @cached_property
     def records(self) -> dict[str, Record]:
@@ -179,7 +180,9 @@ SELECT sum(points),sum(fga),sum(fta),sum(fg3m),sum(fg3a),
 FROM teams"""
 
 
-async def _load(db: AsyncSession, release: DatasetRelease, generation: str | None) -> SeasonFacts:
+async def _load(
+    db: AsyncSession, release: DatasetRelease, generation: str | None, revision: datetime | None
+) -> SeasonFacts:
     rows = await db.execute(
         select(
             Game.id, Game.game_date, Game.home_team_id == "NYK", Game.home_score, Game.away_score
@@ -214,33 +217,45 @@ async def _load(db: AsyncSession, release: DatasetRelease, generation: str | Non
             league["three_pct"] = average(100 * made, tried)
         if fga or fta:
             league["ts"] = average(100 * points, true_shooting_attempts(fga, fta))
-    return SeasonFacts(release.id, release.version, release.season, games, players, league, record)
+    return SeasonFacts(
+        release.id, release.version, release.season, games, players, league, record, revision
+    )
 
 
-# Only materialized values, never ORM instances or sessions. A refresh can replace Radar alone.
-_cache: dict[tuple[object, int, str, str | None], SeasonFacts] = {}
+# Game rows are immutable. Player metadata and the league projection can change independently.
+_cache: dict[tuple[object, int, str, str | None, datetime | None], SeasonFacts] = {}
 _loading = asyncio.Lock()
 
 
 async def season_facts(db: AsyncSession, release: DatasetRelease) -> SeasonFacts:
     bind = db.get_bind()
-    generation = None
-    if bind.dialect.name == "postgresql" and await db.scalar(
-        text("SELECT to_regclass('radar.embedding_models')")
-    ):
-        generation = await db.scalar(
-            text(
-                "SELECT generation FROM radar.embedding_models "
-                "WHERE season=:season AND side='player' AND archive_version=:version"
-            ),
-            {"season": release.season, "version": release.version},
-        )
-    key = (bind.engine, release.id, release.version, generation)
+    # This session is private to one read. Fetch both season keys in the same round trips.
+    if "season_revisions" not in db.info:
+        revision = select(func.max(Player.updated_at))
+        projections = {}
+        if bind.dialect.name == "postgresql":
+            stamp, radar = (
+                await db.execute(revision.add_columns(func.to_regclass("radar.embedding_models")))
+            ).one()
+            if radar:
+                rows = await db.execute(
+                    text(
+                        "SELECT archive_version,generation FROM radar.embedding_models "
+                        "WHERE side='player' AND archive_version IS NOT NULL"
+                    )
+                )
+                projections = dict(rows.tuples().all())
+        else:
+            stamp = await db.scalar(revision)
+        db.info["season_revisions"] = stamp, projections
+    stamp, projections = db.info["season_revisions"]
+    generation = projections.get(release.version)
+    key = (bind.engine, release.id, release.version, generation, stamp)
     if key in _cache:
         return _cache[key]
     async with _loading:
         if key not in _cache:
-            facts = await _load(db, release, generation)
+            facts = await _load(db, release, generation, stamp)
             if len(_cache) >= 4:
                 del _cache[next(iter(_cache))]
             _cache[key] = facts

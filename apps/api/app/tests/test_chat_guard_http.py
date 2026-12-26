@@ -21,6 +21,7 @@ from app.tests.support.chat_client import (
     token,
     turn,
 )
+from app.tests.support.conversation_runtime import database_command
 from app.tests.test_chat_fan_journeys import exchange, seed
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -359,6 +360,10 @@ async def test_a_benchmark_the_checked_record_does_not_support_is_withheld(
     runtime, looked_up, claim
 ):
     await seed(runtime)
+    if not looked_up:
+        # The opinion path can now verify a record without a tool call. Exercise
+        # the unsupported case with neither a published sheet nor a tool result.
+        await database_command(runtime.url, "UPDATE dataset_releases SET validation_passed=false")
     lookup = [RECORD_LOOKUP] if looked_up else []
     await plan(runtime, [*lookup, text_call(claim), text_call(REPLACEMENT)])
     async with httpx.AsyncClient(

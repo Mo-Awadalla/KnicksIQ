@@ -23,7 +23,7 @@ from app.conversation.measure_request import (
     supported,
     switch_mode,
 )
-from app.conversation.publication import PublishedClaim
+from app.conversation.publication import PublishedClaim, record_margin
 from app.services.analyst_citations import requested_sources
 from app.services.analyst_dispatch import season_matches
 from app.services.analyst_tools import AnalystTools
@@ -82,6 +82,7 @@ def _answer(
         PublishedClaim(
             authority=first.claim_id,
             text=" ".join(claim.statement for claim in claims),
+            record_margin=record_margin(claims),
             subject=first.subject_id if len({claim.subject_id for claim in claims}) == 1 else None,
             game_ids=frozenset(gid for claim in claims for gid in claim.game_ids or ()),
         ),

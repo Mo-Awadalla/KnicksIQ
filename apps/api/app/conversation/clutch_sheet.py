@@ -10,6 +10,7 @@ import asyncio
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 
 from app.conversation.clutch import Play, SeasonClutch, Tally
 from app.conversation.season_facts import Record, SeasonFacts
@@ -327,14 +328,14 @@ async def _season(db: AsyncSession, facts: SeasonFacts) -> SeasonClutch:
 
 
 # A release never changes once it is published, so each one is only read once.
-_read: dict[tuple[int, str], SeasonClutch] = {}
+_read: dict[tuple[int, str, datetime | None], SeasonClutch] = {}
 
 
 _loading = asyncio.Lock()
 
 
 async def _seasons(facts: tuple[SeasonFacts, ...]) -> list[SeasonClutch]:
-    keys = [(s.release_id, s.version) for s in facts]
+    keys = [(s.release_id, s.version, s.roster_revision) for s in facts]
     async with _loading:
         for old in set(_read) - set(keys):
             del _read[old]
@@ -355,7 +356,7 @@ def _limited(sheet: Sheet) -> Sheet:
         return Line()
 
     team = (close(sheet.team[0], "This season"), close(sheet.team[1], "Last season"))
-    return Sheet(team, Line(), {}, rules=LIMITED)
+    return Sheet(team, Line(), {}, rules=LIMITED, seasons=sheet.seasons)
 
 
 async def clutch_sheet(sheet: Sheet) -> Sheet:
@@ -391,6 +392,7 @@ async def clutch_sheet(sheet: Sheet) -> Sheet:
         players=players,
         listed=tuple(names[:LISTED]),
         rules=RULES,
+        seasons=sheet.seasons,
         now=now,
         last=last,
     )

@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 from app.conversation.gate import (
+    _BENCHMARK,
     _DECIMAL_START,
     _END,
     _ERA,
@@ -26,6 +27,7 @@ from app.conversation.gate import (
     unverified_move,
 )
 from app.conversation.stat_sheet import Sheet
+from app.services.evidence_contracts import VerifiedClaim
 from app.services.query_operations import normalize_text
 
 
@@ -38,10 +40,27 @@ class PublishedClaim:
     metric: str | None = None
     game_ids: frozenset[int] = frozenset()
     game_entities: frozenset[str] = frozenset()
+    record_margin: int | None = None
 
     @property
     def single_game(self) -> bool:
         return len(self.game_ids) == 1
+
+
+def record_margin(claims: list[VerifiedClaim]) -> int | None:
+    """A single Knicks record can support a side of .500, not two competing populations."""
+    if not claims or any(c.subject_id != "team:NYK" for c in claims):
+        return None
+    if len(claims) == 2 and [c.metric_id for c in claims] == ["wins", "losses"]:
+        won, lost = (c.value for c in claims)
+    elif len(claims) == 1 and isinstance(claims[0].value, dict):
+        record = claims[0].value.get("record:total", {}).get("value")
+        if not isinstance(record, dict):
+            return None
+        won, lost = record.get("wins"), record.get("losses")
+    else:
+        return None
+    return won - lost if isinstance(won, int) and isinstance(lost, int) and won + lost else None
 
 
 EntityNames = Mapping[str, frozenset[str]]
@@ -131,8 +150,16 @@ class Publication:
         self.trailing = ""
         self.previous_sentence = ""
 
+    def _season_label(self, match: re.Match[str]) -> str:
+        if self.sheet:
+            for i, season in enumerate(self.sheet.seasons):
+                if season.season == f"{match[1]}-{match[2]}":
+                    return "last season" if i else "this season"
+            return match[0]
+        return " " if (int(match[1]) + 1) % 100 == int(match[2]) else match[0]
+
     def _without_labels(self, plain: str) -> str:
-        text = _ERA.sub(" ", _SEASON.sub(" ", _LIST_MARKER.sub(" ", plain)))
+        text = _ERA.sub(" ", _SEASON.sub(self._season_label, _LIST_MARKER.sub(" ", plain)))
         return _END_DATE.sub(
             lambda match: " " if _end_date(match) in self.fan_dates else match[0], text
         )
@@ -242,13 +269,16 @@ class Publication:
         claims = [self.facts[ref] for ref in dict.fromkeys(refs)]
         if not claims and unverified_game(checked):
             return self._violation("unsupported_game", "none", draft)
-        record = self.sheet.team[0].records.get("record") if self.sheet else None
-        if unsupported_benchmark(
-            checked,
-            (claim.text for claim in self.facts.values()),
-            record.won - record.lost if record else None,
-        ):
-            return self._violation("unbound_number", "value", draft)
+        if _BENCHMARK.search(checked):
+            if self.sheet:
+                margin = self.sheet.record_margin(checked)
+            else:
+                margins = {
+                    c.record_margin for c in self.facts.values() if c.record_margin is not None
+                }
+                margin = margins.pop() if len(margins) == 1 else None
+            if unsupported_benchmark(checked, margin):
+                return self._violation("unbound_number", "value", draft)
         if self.sheet:
             if not self.sheet.supports(checked, self.subjects, self.fan_messages):
                 return self._violation("unbound_number", "value", draft)
