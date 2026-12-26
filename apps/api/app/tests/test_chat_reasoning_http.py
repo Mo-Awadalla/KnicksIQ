@@ -136,6 +136,29 @@ def extraction(quote, **overrides):
     return json.dumps({"claims": [claim]})
 
 
+async def test_an_observed_rate_cannot_prove_positioning_or_coaching_intent(chat):
+    for claim in (
+        "That's a guy standing in the corner more.",
+        "His minutes show the coaching staff still trusts him.",
+        "The rise in attempts means defenses are daring him to shoot.",
+    ):
+        extraction = json.dumps({"claims": [], "unseen": [claim]})
+        answer = await chat(WING, f"{SHOOTING} {claim}", extraction, SHOOTING)
+        assert answer == SHOOTING
+
+
+async def test_a_check_cannot_veto_an_opinion_or_a_different_sentence(chat):
+    preference = "Hart is more useful in the corner."
+    answer = f"{SHOOTING} {preference}"
+    verdict = json.dumps({"claims": [], "unseen": ["the corner is his", SHOOTING]})
+    assert await chat(WING, answer, verdict) == answer
+    for proposal in (
+        "I'd have Hart start in the corner, then cut behind his man.",
+        "If defenders are daring him to shoot, have him set a screen for Brunson.",
+    ):
+        assert await chat(WING, proposal) == proposal
+
+
 async def test_a_missing_or_uncheckable_extraction_cannot_clear_a_ranking(chat):
     claim = "Bridges leads the Knicks in scoring."
     draft = f"{SHOOTING} {claim}"

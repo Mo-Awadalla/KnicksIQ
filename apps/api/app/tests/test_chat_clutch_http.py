@@ -82,6 +82,8 @@ async def test_the_chat_is_told_the_clutch_totals_and_no_season_stats(runtime):
         "Our free throws have held up late.",  # 1 of 2 after 24 of 24
         "Teams hit 57.1% against us, down from 100.0% this season.",  # backwards in time
         "The defense is the problem, and it shows up most in Brunson, 10 of 24.",
+        "Opponents' shooting was a smaller swing than Brunson's.",
+        "Brunson's the guy who's had the ball late all along.",
     ],
 )
 async def test_a_wrong_clutch_claim_is_rewritten(runtime, bad):
@@ -197,6 +199,12 @@ async def test_player_followup_does_not_return_only_the_surviving_caveat(runtime
     invalid = text_call("Shamet made 22 of 25. His shooting tells us nothing about the defense.")
     replies, _ = await ask(runtime, [text_call(GOOD), invalid, invalid], QUESTION, "and Shamet?")
     assert "7 of 7" in replies[1] and "Shamet" in replies[1] and "22 of 25" not in replies[1]
+
+
+async def test_trimming_a_bad_stat_does_not_leave_only_a_dismissal(runtime):
+    invalid = text_call("Shamet's shot isn't the story here. He made 22 of 25.")
+    replies, _ = await ask(runtime, [text_call(GOOD), invalid, invalid], QUESTION, "and Shamet?")
+    assert "Shamet" in replies[1] and "7 of 7" in replies[1] and "too few" in replies[1]
 
 
 async def test_a_failed_correction_never_publishes_an_echo(runtime):

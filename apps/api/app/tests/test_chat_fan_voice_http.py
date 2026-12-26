@@ -30,6 +30,8 @@ async def test_trade_advice_can_name_a_target_but_cannot_claim_availability(runt
     "unsupported",
     [
         "Hart's on the trade block.",
+        "Realistically he's untouchable.",
+        "Caruso is a more gettable target.",
         "The Knicks are shopping Hart.",
         "The asking price is Hart and a pick.",
         "They want a first-round pick for him.",
