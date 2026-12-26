@@ -46,7 +46,8 @@ async def test_readiness_reports_chat_loss_separately_from_data(runtime):
     ) as client:
         healthy = await client.get("/health/ready")
         assert healthy.json()["chat"] == {"store": "ok", "provider": "configured"}
-        await runtime.proxy.stop()
+        async with asyncio.timeout(5):
+            await runtime.proxy.stop()
         unavailable = await client.get("/health/ready")
         assert unavailable.status_code == 200
         assert unavailable.json()["data_version"] == healthy.json()["data_version"]

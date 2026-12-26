@@ -44,13 +44,14 @@ async def test_checked_results_do_not_wait_for_a_formatter(runtime):
         assert "113" in answer and "BOS" in answer and "2026-01-03" in answer, answer
         follow, rev = await exchange(client, headers, "What was the final score of that game?", rev)
         assert "113" in follow and "100" in follow and "2026-01-03" in follow
+        assert not (await state(runtime))["requests"]
         events = await turn(client, headers, message("What's your take on our bench?", rev))
         saved = await current(client, headers)
         assert settled(events) == saved
         reply = saved["exchanges"][-1]["reply"]
         assert reply["status"] == "interrupted" and reply["reason"] == "incomplete"
         assert reply["text"] == ""
-    assert len((await state(runtime))["requests"]) == 3
+    assert len((await state(runtime))["requests"]) <= 2
 
 
 @pytest.mark.parametrize("event", ["collapse", "collpase", "scoring run"])

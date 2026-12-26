@@ -125,6 +125,34 @@ test('keyboard composition, first-send focus, and utility menu', async ({
   await expect(menu).toBeFocused()
 })
 
+test('team opinions stay private until the complete draft passes review', async ({
+  page,
+  request,
+}) => {
+  await plan(request, [
+    {
+      steps: [
+        packet('The Knicks had a real edge. '),
+        { gate: 'review' },
+        packet('Brunson scored 999 points.'),
+        ...done,
+      ],
+    },
+    { steps: [packet('I would not call them contenders yet.'), ...done] },
+  ])
+  await page.goto('/')
+  await send(page, 'Were we contenders?')
+  await expect.poll(async () => (await state(request)).active).toBe(1)
+  await expect(page.getByText('The Knicks had a real edge.')).toHaveCount(0)
+  await release(request, 'review')
+  await expect(page.getByText('I would not call them contenders yet.')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('Were we contenders?')).toBeVisible()
+  await expect(page.getByText('I would not call them contenders yet.')).toBeVisible()
+  await expect(page.getByText(/real edge|999 points/)).toHaveCount(0)
+  expect((await state(request)).requests).toHaveLength(2)
+})
+
 test('actual upstream text appears before completion and refresh does not regenerate', async ({
   page,
   request,
@@ -146,7 +174,7 @@ test('actual upstream text appears before completion and refresh does not regene
     },
   ])
   await page.goto('/')
-  await send(page, 'Were we contenders?')
+  await send(page, 'What exactly is a fast break?')
   await expect(
     page.getByText('The Knicks had a real edge.', { exact: false })
   ).toBeVisible()
@@ -160,7 +188,7 @@ test('actual upstream text appears before completion and refresh does not regene
   ).toBeVisible()
   await finish(request)
   await page.reload()
-  await expect(page.getByText('Were we contenders?')).toBeVisible()
+  await expect(page.getByText('What exactly is a fast break?')).toBeVisible()
   await expect(
     page.getByText('The bench mattered too.', { exact: false })
   ).toBeVisible()
@@ -189,7 +217,7 @@ test('reader can leave the live edge and jump back during real streaming', async
   ])
   await page.setViewportSize({ width: 375, height: 667 })
   await page.goto('/')
-  await send(page, 'Tell me about the season')
+  await send(page, 'What is a fast break?')
   await expect(
     page.getByText('Knicks basketball is full of interesting choices.', {
       exact: false,
@@ -235,7 +263,7 @@ test('Stop preserves the prefix, Retry replaces the reply, and refresh keeps one
     { steps: [packet('A fresh retry sentence.'), ...done] },
   ])
   await page.goto('/')
-  await send(page, 'Give me your take')
+  await send(page, 'What is a fast break?')
   await expect(
     page.getByText('A durable opening sentence.', { exact: false })
   ).toBeVisible()
@@ -259,11 +287,11 @@ test('Stop preserves the prefix, Retry replaces the reply, and refresh keeps one
   await expect(page.getByText('A fresh retry sentence.')).toBeVisible()
   await finish(request)
   await expect(
-    page.getByText('Give me your take', { exact: false })
+    page.getByText('What is a fast break?', { exact: false })
   ).toHaveCount(1)
   await page.reload()
   await expect(
-    page.getByText('Give me your take', { exact: false })
+    page.getByText('What is a fast break?', { exact: false })
   ).toHaveCount(1)
   await expect(page.getByText('A fresh retry sentence.')).toBeVisible()
   expect((await state(request)).requests).toHaveLength(2)
@@ -285,13 +313,13 @@ test('New chat fences late old events and starts an independent conversation', a
     { steps: [packet('Fresh conversation answer.'), ...done] },
   ])
   await page.goto('/')
-  await send(page, 'Old question')
+  await send(page, 'What is a fast break?')
   await expect(
     page.getByText('Old prefix is visible.', { exact: false })
   ).toBeVisible()
   await button(page, 'New chat').click()
   await expect(textbox(page)).toBeFocused()
-  await expect(page.getByText('Old question')).toHaveCount(0)
+  await expect(page.getByText('What is a fast break?')).toHaveCount(0)
   await release(request, 'old')
   await finish(request)
   await send(page, 'New question')
