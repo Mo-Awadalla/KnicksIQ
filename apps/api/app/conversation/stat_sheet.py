@@ -63,19 +63,20 @@ _RECORD_BOUNDARY = re.compile(r"\d+-\d+|[,;]| and ", re.I)
 
 
 def _compared_rates(text: str) -> dict[int, tuple[str, int]]:
-    """In parallel lists, an omitted unit repeats the unit in the same position."""
-    if text.count("%") < 2 or not (split := _PAST.search(text)):
+    """An omitted unit repeats the corresponding current rate."""
+    per36 = "per 36" in text
+    if not (per36 or text.count("%") >= 2) or not (split := _PAST.search(text)):
         return {}
     now, last = [], []
     for number in _NUMBER.finditer(text):
-        if number["percent"]:
+        if number["percent"] or per36 and "." in number[0]:
             (now if number.start() < split.start() else last).append(number)
     if len(now) != len(last):
         return {}
     pairs = {}
     for current, previous in zip(now, last, strict=True):
         unit = _UNIT.match(text, current.end())
-        if unit and unit.lastgroup in _RATES:
+        if unit and (unit.lastgroup in _RATES or unit.lastgroup == "points36"):
             pairs[current.start()] = (unit.lastgroup, 0)
             pairs[previous.start()] = (unit.lastgroup, 1)
     return pairs
@@ -139,7 +140,7 @@ _INFERENCE = re.compile(
 _QUALIFIED = re.compile(
     r"\b(?:if|maybe|might|could|may|would|probably|possibly|perhaps|seems?|suspect|"
     r"i'd|i wouldn't|can (?:get|be|give|leave)|i (?:don't )?(?:think|guess|believe|bet)|"
-    r"my (?:guess|read|take|hunch)|"
+    r"my (?:guess|read|take|hunch)|(?:goal|point|plan|idea|aim) is to|"
     r"(?:can't|cannot|couldn't|don't|doesn't|won't|wouldn't|not|never) "
     r"(?:\w+ ){0,2}(?:know|tell|see|say|show|prove|mean|blame|pin|confirm|rule out|"
     r"proof|evidence|sure|clear|necessarily|convinced|saying)|"
@@ -154,7 +155,6 @@ def unqualified(text: str, claim: re.Pattern[str]) -> bool:
     """A caveat about one thing doesn't qualify a new assertion after 'but'."""
     text = text.replace("\u2019", "'")
     for match in claim.finditer(text):
-        # A claim can span a conjunction. Only split the qualifying context before it.
         before = text[: match.start()]
         # A proposal covers its intended effect, not the facts offered as its basis.
         if before.lower().lstrip().startswith(("i'd ", "i would ")):
@@ -302,7 +302,9 @@ class Sheet:
 
     def supports(self, sentence: str, subjects: Sequence[str], known: Sequence[str] = ()) -> bool:
         """Every number is one we gave for someone this sentence is about, in the right season."""
-        sentence = sentence.replace("\u2212", "-").replace("\u2013", "-")
+        sentence = (
+            sentence.replace("\u2212", "-").replace("\u2013", "-").replace("per-36", "per 36")
+        )
         if unsupported_inference(sentence):
             return False
         if (

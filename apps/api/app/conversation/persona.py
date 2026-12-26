@@ -101,7 +101,8 @@ _STRATEGY = re.compile(
 )
 _INTERPRET = re.compile(
     r"\b(?:is (?:that|this) enough|does (?:that|this) (?:prove|show)|"
-    r"can (?:we|you) (?:conclude|infer)|what (?:can|should) we make of|"
+    r"can (?:we|you) (?:conclude|infer)|do (?:we|you) (?:actually |really )?know|"
+    r"what (?:can|should) we make of|"
     r"does that mean .{1,55} (?:best|worst|better|worse))\b",
     re.I,
 )
@@ -241,8 +242,9 @@ def discussion(
         )
     elif kind == "interpret":
         direction = (
-            "Judge the inference from the last result. Explain any missing comparison. "
-            "A short run isn't proof of improvement. Don't restate the figures."
+            "Say what the evidence establishes. A hypothetical play isn't an observation "
+            "of how a team defended. A short run isn't proof of improvement. "
+            "Don't restate the figures."
         )
     elif kind == "strategy" or followup:
         direction = (

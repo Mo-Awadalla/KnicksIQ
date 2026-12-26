@@ -157,7 +157,11 @@ def conversation(
         )
         if len(subjects) == 1 and not sheet.rules:
             name = subjects[0]
-            system += "\nShot attempts aren't touches. We don't track touches or play calls."
+            system += (
+                "\nShot attempts aren't touches. We don't track touches or play calls. "
+                "If the fan asks about a rate, give the relevant figures with their units "
+                "and say whether they change your take."
+            )
             for period, line in zip(("This", "Last"), sheet.players[name], strict=True):
                 if line.player:
                     system += (

@@ -120,9 +120,7 @@ async def test_checking_a_hypothetical_premise_is_not_another_play(runtime):
         _, rev = await exchange(
             client, headers, "Would you still close with Towns if nobody respects his jumper?", 0
         )
-        check, _ = await exchange(
-            client, headers, "Do we actually know teams leave him open?", rev
-        )
+        check, _ = await exchange(client, headers, "Do we actually know teams leave him open?", rev)
     assert check == answer
 
 
