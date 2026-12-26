@@ -30,7 +30,7 @@ from app.conversation.provider import PRIVATE_ATTEMPTS
 from app.conversation.publication import Publication
 from app.conversation.scenario import Scenario, lineup_choice, scenario
 from app.conversation.season_facts import PlayerSeason
-from app.services.player_identity import display_names
+from app.services.player_identity import display_names, mentions
 from app.services.query_operations import normalize_text
 from pydantic import ValidationError
 
@@ -334,7 +334,11 @@ async def investigate(
             fields.append("screener")
             writer += f"\nExplain the new screen set by {play.screener} and what it creates."
             review += " Extract screener, the player explicitly setting the new screen."
-    if play.action == "defend":
+    by_role = play.action == "defend" and not play.roles
+    if by_role:
+        writer += "\nNo player is assigned. Use basketball roles only, never names."
+        evidence.pop("roster", None)
+    elif play.action == "defend":
         fields.extend(("primary", "helper"))
         review += (
             " Extract the primary defender and helper from the initial coverage. In drop, "
@@ -363,6 +367,9 @@ async def investigate(
             else [{"role": "system", "content": writer}, *discussion[1:]]
         )
         draft = (await ask(messages)).strip()
+        if by_role and any(mentions(roster, draft)):
+            writer += "\nUse the guard and the big, not specific players."
+            continue
         if frame and not frame.names_choice(draft):
             writer += "\nChoose by name from: " + ", ".join(frame.alternatives) + "."
             continue
@@ -389,7 +396,7 @@ async def investigate(
             if inherited_handler and verdict.handler != inherited_handler:
                 writer += f"\nDo not switch who starts with the ball. That is {inherited_handler}."
         writer += (
-            "\nRewrite with explicit names rather than pronouns. Follow these relationships: "
+            "\nRewrite with explicit roles rather than pronouns. Follow these relationships: "
             + " ".join(play.constraints())
         )
     return None

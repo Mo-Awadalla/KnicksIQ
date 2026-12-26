@@ -40,7 +40,7 @@ async def test_switch_everything_requires_a_judgment_not_a_definition(runtime):
         [
             text_call(action("defend", "switch")),
             text_call(choice),
-            text_call(PASS[:-1] + ',"primary":null,"helper":null}'),
+            text_call(PASS),
         ],
     )
     async with connect(runtime) as client:
@@ -48,6 +48,22 @@ async def test_switch_everything_requires_a_judgment_not_a_definition(runtime):
             client, token(), "Why not switch everything to protect our guards on defense?", 0
         )
     assert "not every screen" in answer and "pull-ups" in answer and "smallest guard" in answer
+
+
+async def test_unassigned_coverage_does_not_invent_defenders_or_require_named_roles(runtime):
+    read = "I'd have the guard fight over the screen and the big drop to take away the lob."
+    await plan(
+        runtime,
+        [
+            text_call(action("defend", "other")),
+            text_call("I'd have Brunson trap with Towns."),
+            text_call(read),
+            text_call(PASS),
+        ],
+    )
+    async with connect(runtime) as client:
+        reply, _ = await exchange(client, token(), "How do we guard the pick and roll?", 0)
+    assert reply == read
 
 
 async def test_coverage_adjustment_stays_on_defense(runtime):
@@ -59,7 +75,7 @@ async def test_coverage_adjustment_stays_on_defense(runtime):
             text_call(action("roll", "stay", handler="Brunson", screener="Towns")),
             text_call(action("defend", "other")),
             text_call(proposed),
-            text_call(PASS[:-1] + ',"primary":null,"helper":null}'),
+            text_call(PASS),
         ],
     )
     async with connect(runtime) as client:
