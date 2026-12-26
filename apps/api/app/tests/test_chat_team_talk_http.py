@@ -62,6 +62,12 @@ async def test_the_chat_is_told_both_seasons_and_every_kind_of_record(runtime):
     "false",
     [
         "Bridges is shooting 44.0% from three.",
+        "Bridges is averaging 28.0 points.",  # his minutes, not his scoring
+        "Bridges is at 25.0% true shooting.",  # his three-point percentage
+        "Bridges has a plus-minus of -1.0.",  # correct magnitude, wrong sign
+        "Hart averages 10.0 points and Bridges averages 8.0 points.",  # switched players
+        "They're 9-11 on the road.",  # the overall record
+        "Bridges averaged 10.0 points last season.",  # current figure
         "Hart is at 25.0% from three.",
         "This season they're 6-2 in games decided by five or fewer.",
         "They're 8-4 in games decided by five or fewer.",
@@ -80,6 +86,15 @@ async def test_a_false_sentence_is_rewritten_before_anything_is_shown(runtime, f
     [reply], requests = await talk(runtime, [text_call(f"{OPINION} {false}"), text_call(REWRITE)])
     assert reply == REWRITE
     assert len(requests) == 2
+
+
+async def test_same_numbers_are_valid_for_the_right_metrics_and_players(runtime):
+    draft = (
+        "Bridges is at 25.0% from three in 28.0 minutes a game. "
+        "Hart averages 8.0 points and Bridges averages 10.0 points."
+    )
+    [reply], _ = await talk(runtime, [text_call(draft)])
+    assert reply == draft
 
 
 async def test_a_wrong_ranking_is_corrected_with_the_real_numbers(runtime):

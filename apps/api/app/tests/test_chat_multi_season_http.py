@@ -5,7 +5,8 @@ from app.models.box_score import PlayerGameStat
 from app.models.dataset_release import DatasetRelease
 from app.models.game import Game
 from app.models.player import Player
-from app.tests.support.chat_client import runtime, token
+from app.services.releases import activate_release
+from app.tests.support.chat_client import plan, runtime, text_call, token
 from app.tests.test_chat_fan_journeys import exchange, seed
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -66,6 +67,29 @@ async def add_current_year(url):
                 )
     finally:
         await engine.dispose()
+
+
+async def test_opinions_switch_to_the_newly_published_release_without_a_restart(runtime):
+    await add_current_year(runtime.url)
+    first = "Brunson is averaging 34.0 points."
+    second = "Brunson is averaging 35.0 points."
+    await plan(runtime, [text_call(first), text_call(first), text_call(second)])
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
+    ) as client:
+        question = "is Brunson washed?"
+        assert (await exchange(client, token(), question, 0))[0] == first
+        engine = create_async_engine(runtime.url)
+        try:
+            async with async_sessionmaker(engine)() as db, db.begin():
+                staged = await db.scalar(
+                    select(DatasetRelease).where(DatasetRelease.version == "new-2027-28")
+                )
+                assert staged
+                await activate_release(db, staged)
+        finally:
+            await engine.dispose()
+        assert (await exchange(client, token(), question, 0))[0] == second
 
 
 async def test_published_season_selects_the_scope_not_just_a_label(runtime):
