@@ -69,6 +69,7 @@ async def test_the_chat_is_told_the_clutch_totals_and_no_season_stats(runtime):
         "Brunson is 7 of 7 late.",  # Shamet's shots
         "Brunson is shooting 41.7% late.",  # a percentage without its shots
         "We're 6-2 in the clutch.",
+        "In games decided by five or fewer we're 1-7.",
         "We've made 17 of 17 late.",  # the opponents' shots
         "Teams are 18 of 32 against us late.",  # our shots
         "Shamet has been automatic late.",  # seven shots can't show that
@@ -96,6 +97,7 @@ async def test_a_wrong_clutch_claim_is_rewritten(runtime, bad):
     "good",
     [
         "Brunson is 10 of 24 late, after 14 of 18 last season.",
+        "Our clutch record is 1-7.",
         "Brunson is 10 of 24 from the field, while Hart is 1 of 2 at the line.",
         "Hart hit 1 of 2 at the line.",
         "We can't tell whether he's getting to the line as often.",
@@ -164,6 +166,14 @@ async def test_without_plays_only_the_close_game_record_is_given(runtime):
     told = briefing(request)
     assert "1-7 in games decided by five or fewer" in told
     assert "26.0 points" not in told and "at home" not in told
+
+
+async def test_final_margins_do_not_establish_a_clutch_record(runtime):
+    wrong = "Our clutch record is 1-7."
+    close = "We went 1-7 in games decided by five or fewer."
+    [reply], requests = await ask(runtime, [text_call(wrong), text_call(close)], plays=False)
+    assert reply == close
+    assert len(requests) == 2
 
 
 async def test_when_no_draft_is_true_the_fan_still_gets_the_real_numbers(runtime):

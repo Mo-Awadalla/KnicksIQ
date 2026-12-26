@@ -142,6 +142,7 @@ async def test_an_observed_rate_cannot_prove_positioning_or_coaching_intent(chat
         "His minutes show the coaching staff still trusts him.",
         "The rise in attempts means defenses are daring him to shoot.",
         "He's getting fewer catch-and-shoot looks and more late-clock ones.",
+        "The wings get a lot of catch-and-shoot looks.",
     ):
         extraction = json.dumps({"claims": [], "unseen": [claim]})
         answer = await chat(WING, f"{SHOOTING} {claim}", extraction, SHOOTING)
@@ -156,6 +157,7 @@ async def test_a_check_cannot_veto_an_opinion_or_a_different_sentence(chat):
     for proposal in (
         "I'd have Hart start in the corner, then cut behind his man.",
         "If defenders are daring him to shoot, have him set a screen for Brunson.",
+        "I'd use Hart as the screener, so his defender has to leave the corner.",
     ):
         assert await chat(WING, proposal) == proposal
 
