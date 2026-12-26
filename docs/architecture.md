@@ -2,16 +2,16 @@
 
 ## Production system
 
-KnicksIQ is one Knicks 2025–26 season conversation backed by an immutable
-archive. Render hosts a static React chat and a FastAPI service. Neon Free
+KnicksIQ is one conversation backed by published season archives.
+Render hosts a static React chat and a FastAPI service. Neon Free
 Postgres is the authoritative store. Render Free Key Value holds conversation
 records, owner leases, shared rate limits and the application AI budget ledger.
 Qdrant Cloud holds release-versioned retrieval indexes. OpenRouter streams the
 conversational replies. Sentry receives scrubbed errors and low-sample traces.
 
 Postgres and one validated active `dataset_releases` row are required for
-readiness and for exact facts. Opinions and small talk need only Redis and the
-provider. Without Redis the chat is unavailable; without the provider a reply
+data readiness and for exact facts. Team opinions use the latest published stats
+when available. Without Redis the chat is unavailable; without the provider a reply
 settles interrupted rather than falling back to a mock.
 
 ## Immutable release boundary
@@ -22,7 +22,8 @@ games, events, period scores, team and player box scores, teams, players, and
 one hash-bound reviewed report per game. The loader verifies the supplied
 SHA-256, validates the bundle, and imports it transactionally and idempotently.
 
-All public basketball queries are scoped to the active validated release. The
+Answers default to the active validated release. Historical comparisons can
+use previously activated seasons but never staged or unvalidated data. The
 API does not run migrations or mutate archive data at startup. Because Render's
 Free tier does not support pre-deploy commands, the release operator runs the
 expand-only Alembic migration against Neon before deployment.
@@ -38,10 +39,11 @@ verified play feeds within the same season.
 The web application is one chat. It calls `POST /chat/turns`, `GET /chat/current`
 and `POST /chat/cancel` with a per-tab capability in `X-Chat-Token`. Redis holds
 the conversation record and the live owner lease; every transition is an atomic
-script in `app/conversation/store.py`. Each turn streams one real incremental
-provider response through a sentence gate. Exact facts come from a private
-`lookup` tool over the release-pinned calculations and archive retrieval, read
-from Postgres and, when enabled, Qdrant. Opinions and small talk need neither.
+script in `app/conversation/store.py`. A turn selects one answer path. Exact
+answers can be returned directly from checked facts. Private `lookup` calls
+use release-pinned calculations, Postgres and optional Qdrant search. Team
+opinions and play decisions are checked before publication. General discussion
+can stream sentence by sentence.
 See `docs/conversation.md` for the lifecycle and `docs/api.md` for the contract.
 
 Production routing exposes only health probes and the conversation. It
@@ -92,8 +94,8 @@ the authoritative source and can rebuild every collection.
 
 ## Safety and operations
 
-- Readiness requires Postgres and a validated active release; optional
-  dependencies are reported but do not fail readiness.
+- Data readiness requires Postgres and a validated active release. Deployment
+  also checks chat session access and the model configuration.
 - Anonymous clients are protected by per-minute and per-day limits using a
   daily HMAC of the resolved client address.
 - API responses include request IDs and hardened security headers.

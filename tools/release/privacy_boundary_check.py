@@ -56,6 +56,7 @@ os.environ.update(
     }
 )
 for _secret in (
+    "ADMIN_API_KEY",
     "SENTRY_DSN",
     "REDIS_URL",
     "OPENROUTER_API_KEY",

@@ -1,15 +1,17 @@
 # KnicksIQ production runbook
 
-KnicksIQ uses one immutable 2025-26 archive. The API reads basketball data. It does not migrate, seed or ingest it at startup. Chat needs Redis for conversation state and the spending limit. It needs an allowed model for replies. A ready API alone does not prove chat works.
+KnicksIQ reads published season archives. The API does not migrate, seed or ingest at startup. Chat needs Redis for conversation state and the spending limit. It needs an allowed model for replies. A ready database alone does not prove chat works.
 
 ## Liveness, readiness, and the container probe
 
 `GET /health/live` is process liveness only. It touches no dependency, and Render uses
 it as the deploy health check so a first deploy can complete before release data is
-loaded. `GET /health/ready` is the go-live gate: it checks Postgres, one validated
-active release, and the production configuration sanity checks, reports optional
-Qdrant/Redis/OpenRouter state separately, and returns 503 while any required check
-fails. A passing liveness probe never means the service is serving the approved data.
+loaded. `GET /health/ready` checks Postgres, a validated active release and production
+configuration. It returns 503 while a required data check fails. A 200 alone is not
+enough for promotion: require `chat.store` to be `ok` and `chat.provider` to be
+`configured`. These check a real session read and model configuration without
+calling the provider. Qdrant can degrade independently. The approved conversation
+checks still establish actual answer quality.
 
 ```bash
 curl -sS -H 'X-Forwarded-Proto: https' "$API/health/live"
@@ -177,7 +179,7 @@ calls, tool rounds, gate violations, continuations); they contain no user text.
 
 ## Secret rotation
 
-Rotate one secret at a time: database, Redis, Qdrant, OpenRouter, Sentry, Formspree, then the IP-HMAC secret. The HMAC secret intentionally invalidates rate/cache keys. Redeploy the same immutable image, run smoke checks, and revoke the old secret.
+Rotate one secret at a time: database, Redis, Qdrant, OpenRouter, Sentry, Formspree, then the IP-HMAC secret. The HMAC secret intentionally invalidates rate-limit keys. Redeploy the same immutable image, run smoke checks, and revoke the old secret.
 
 ## Backups and monitoring
 

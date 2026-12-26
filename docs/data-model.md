@@ -175,5 +175,4 @@ jobs (no FK; references games/game_id by id stored in payload_json)
   with their parent. The exception is `jobs`, which has no FK — it
   is a log of work, not a domain entity.
 - The `payload_json` and `result_json` columns are denormalized on
-  purpose: they let the API serve job status without joining tables
-  and they survive schema evolution.
+  purpose: offline jobs retain their inputs and results across schema changes.

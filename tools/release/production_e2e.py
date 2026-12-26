@@ -69,7 +69,7 @@ def redact(text: str) -> str:
 
 
 def inherited_environment() -> dict[str, str]:
-    blocked = PROXY_VARIABLES | TLS_VARIABLES
+    blocked = PROXY_VARIABLES | TLS_VARIABLES | {"ADMIN_API_KEY"}
     return {key: value for key, value in os.environ.items() if key.upper() not in blocked}
 
 

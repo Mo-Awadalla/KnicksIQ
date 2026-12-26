@@ -49,6 +49,9 @@ def validate_record(
     commit = record.get("tested_commit")
     if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         failures.append("missing exact tested Git commit")
+    identity = _tested_identity(tested_root)
+    if identity is not None and identity.get("commit") != commit:
+        failures.append("checked-out commit does not match tested commit")
     model = None
     try:
         blueprint = yaml.safe_load(((tested_root or root) / "render.yaml").read_text())
@@ -109,7 +112,7 @@ def validate_record(
                     commit=commit,
                     data_version=archive.get("data_version"),
                     source_sha256=record.get("candidate", {}).get("source_sha256"),
-                    tested_identity=_tested_identity(tested_root),
+                    tested_identity=identity,
                 )
             )
     load = evidence.get("warm_load", {}).get("metrics", {})
@@ -219,10 +222,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("record", type=Path)
     parser.add_argument("--root", type=Path, default=Path.cwd())
+    parser.add_argument(
+        "--tested-root", type=Path, help="Clean application checkout to be deployed"
+    )
     parser.add_argument("--render", action="store_true")
     args = parser.parse_args()
     record = json.loads(args.record.read_text())
-    failures = validate_record(record, args.root)
+    failures = validate_record(record, args.root, tested_root=args.tested_root or args.root)
     if args.render:
         args.record.with_suffix(".md").write_text(render(record, failures))
     print(json.dumps({"eligible": not failures, "failures": failures}, indent=2))

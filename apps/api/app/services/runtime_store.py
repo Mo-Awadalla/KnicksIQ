@@ -16,7 +16,11 @@ async def _redis():
 
 async def enforce_redis_limits(client_hash: str) -> bool:
     """Return True when Redis is degraded; raise ValueError when a limit is hit."""
-    redis = await _redis()
+    try:
+        redis = await _redis()
+    except ValueError:
+        # A malformed URL isn't a quota denial. Session admission still fails closed.
+        return True
     if redis is None:
         return True
     settings = get_settings()

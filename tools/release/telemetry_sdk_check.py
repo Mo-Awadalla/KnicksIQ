@@ -65,6 +65,7 @@ os.environ.update(
     }
 )
 for _secret in (
+    "ADMIN_API_KEY",
     "REDIS_URL",
     "OPENROUTER_API_KEY",
     "AI_API_KEY",
