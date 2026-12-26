@@ -3,31 +3,36 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Any
 
-from app.conversation.game_selection import select_games, window_followup
+from app.conversation.game_selection import (
+    monthly_request,
+    monthly_selection,
+    select_games,
+    window_followup,
+)
 from app.conversation.measure_calculation import Population, calculate
 from app.conversation.measure_rankings import qualifying_population, rank
 from app.conversation.measure_request import (
-    COUNTS,
     SHOTS,
     Axis,
     Measure,
     MeasureSet,
     measures_in,
     mode_for,
+    previous_set,
     referenced_shot_measures,
     refers,
     shot_details,
     supported,
     switch_mode,
 )
-from app.conversation.publication import PublishedClaim, record_margin
+from app.conversation.result_math import ResultOperation, result_operation, result_reference
+from app.conversation.result_values import Answer, grouped_result, result_claim
 from app.services.analyst_citations import requested_sources
 from app.services.analyst_dispatch import season_matches
 from app.services.analyst_tools import AnalystTools
-from app.services.evidence_contracts import VerifiedClaim
 from app.services.query_operations import (
     RANKING_OPERATIONS,
     names_three_point_attempt_share,
@@ -55,13 +60,6 @@ _WIN = re.compile(r"\b(?:wins?|won)\b")
 _LOSS = re.compile(r"\b(?:loss(?:es)?|lost)\b")
 
 
-@dataclass(frozen=True)
-class Answer:
-    claim: PublishedClaim
-    anchor: dict[str, Any]
-    leader: str | None = None
-
-
 def _anchor(
     tools: AnalystTools, base: ResolvedQuery, spec: MeasureSet, **extras: Any
 ) -> dict[str, Any]:
@@ -72,23 +70,6 @@ def _anchor(
         "measure_set": spec.model_dump(mode="json", exclude_defaults=True),
         **extras,
     }
-
-
-def _answer(
-    claims: list[VerifiedClaim], anchor: dict[str, Any], *, leader: str | None = None
-) -> Answer:
-    first = claims[0]
-    return Answer(
-        PublishedClaim(
-            authority=first.claim_id,
-            text=" ".join(claim.statement for claim in claims),
-            record_margin=record_margin(claims),
-            subject=first.subject_id if len({claim.subject_id for claim in claims}) == 1 else None,
-            game_ids=frozenset(gid for claim in claims for gid in claim.game_ids or ()),
-        ),
-        anchor,
-        leader,
-    )
 
 
 _AXIS_FIELDS: dict[Axis, str] = {
@@ -125,35 +106,6 @@ def _axes(
         "opponent": bool(scope.team_ids),
     }
     return tuple(dict.fromkeys([*result, *(axis for axis in prior.axes if not replaces[axis])]))
-
-
-def _previous_set(scope: ResolvedQuery, saved: dict[str, Any]) -> MeasureSet:
-    if data := saved.get("measure_set"):
-        return MeasureSet.model_validate(data)
-    comparison = scope.comparison
-    axis: Axis | None = None
-    opponents: tuple[str, ...] = ()
-    if comparison:
-        match comparison.groups[0].kind:
-            case "season_phase":
-                axis = "phase"
-            case "home_away":
-                axis = "venue"
-            case "opponent":
-                axis = "opponent"
-                opponents = tuple(g.opponent_id for g in comparison.groups if g.opponent_id)
-    key = scope.metric or (comparison.metric if comparison else None)
-    if scope.operation == "team_record":
-        key = "record"
-    if not key and comparison:
-        key = {"record": "record", "points_per_game": "points", "points": "points"}.get(
-            comparison.team_metric or ""
-        )
-    mode = scope.aggregation or (comparison.aggregation if comparison else None) or "total"
-    if comparison and comparison.team_metric == "points_per_game":
-        mode = "average"
-    measures = (Measure(key=key, mode=mode),) if key in COUNTS else ()
-    return MeasureSet(measures=measures, axes=(axis,) if axis else (), opponents=opponents)
 
 
 def _base(scope: ResolvedQuery) -> ResolvedQuery:
@@ -197,7 +149,12 @@ def _populations(base: ResolvedQuery, spec: MeasureSet) -> list[Population]:
 
 
 def _current_scope(
-    q: str, scope: ResolvedQuery, prior: ResolvedQuery | None, axes: tuple[Axis, ...]
+    q: str,
+    scope: ResolvedQuery,
+    prior: ResolvedQuery | None,
+    axes: tuple[Axis, ...],
+    *,
+    keep_filters: bool = False,
 ) -> ResolvedQuery:
     base = _base(scope)
     phase = explicit_phase(q)
@@ -233,7 +190,7 @@ def _current_scope(
                         )
                     }
                 )
-    if full:
+    if full and not keep_filters:
         base = base.model_copy(
             update={
                 "game_ids": [],
@@ -246,8 +203,7 @@ def _current_scope(
                 "game_result": None,
             }
         )
-    # Resolver game IDs enumerate its explicit filters as well as pinned dates. A split owns
-    # its axis, so never seed both lanes with IDs already restricted to one side.
+    # Don't seed both sides of a split with game IDs filtered to one side.
     if axes:
         updates = {_AXIS_FIELDS[axis]: "combined" if axis == "phase" else None for axis in axes}
         base = base.model_copy(update={**updates, "game_ids": []})
@@ -263,7 +219,9 @@ def _current_scope(
     return base.model_copy(update={"operation": "player_metric" if base.player_ids else None})
 
 
-async def measure_answer(tools: AnalystTools, saved: dict[str, Any]) -> Answer | None:
+async def measure_answer(
+    tools: AnalystTools, saved: dict[str, Any], *, operation: ResultOperation | None = None
+) -> Answer | None:
     scope = tools.scope
     assert scope is not None
     q = normalize_text(tools.question)
@@ -286,10 +244,15 @@ async def measure_answer(tools: AnalystTools, saved: dict[str, Any]) -> Answer |
     previous = None
     if saved.get("release") == tools.release.version and saved.get("scope", {}).get("intent"):
         previous = ResolvedQuery.model_validate(saved["scope"])
-    old = _previous_set(previous, saved) if previous else MeasureSet(measures=())
+    old = previous_set(previous, saved) if previous else MeasureSet(measures=())
+    operation = operation or result_operation(tools.question)
     named = measures_in(tools.question)
     reference = (
-        refers(q) or phase_only(q) or bool(old.axes and re.search(r"\b(?:too|as well)\b", q))
+        refers(q)
+        or phase_only(q)
+        or bool(old.axes and re.search(r"\b(?:too|as well)\b", q))
+        or operation
+        and (result_reference(q) or not scope.player_ids and not _TEAM.search(q))
     )
     prior = previous if reference else None
     if prior and _SINGULAR.search(q) and not scope.player_ids and len(prior.player_ids) > 1:
@@ -321,18 +284,36 @@ async def measure_answer(tools: AnalystTools, saved: dict[str, Any]) -> Answer |
         named = switch_mode(named, "average")
     if prior and prior.relative_game_count:
         scope, named = window_followup(q, scope, prior, named, old)
-    if not scope.comparison and (
-        selected := await select_games(
-            tools,
-            q,
-            _current_scope(q, scope, prior, ()),
-            prior,
-            named,
-            old,
-            saved.get("game_selection", {}) if prior else {},
+    if monthly_request(q):
+        if (
+            operation
+            or scope.comparison
+            or scope.clarification_reason not in {None, "ambiguous_metric"}
+        ):
+            return None
+        selected = await monthly_selection(tools, _base(scope), named)
+        if not selected:
+            return None
+        return grouped_result(
+            selected.claims,
+            _anchor(tools, selected.scope, selected.spec, game_selection=selected.memory),
+        )
+    if (
+        not operation
+        and not scope.comparison
+        and (
+            selected := await select_games(
+                tools,
+                q,
+                _current_scope(q, scope, prior, ()),
+                prior,
+                named,
+                old,
+                saved.get("game_selection", {}) if prior else {},
+            )
         )
     ):
-        return _answer(
+        return grouped_result(
             selected.claims,
             _anchor(tools, selected.scope, selected.spec, game_selection=selected.memory),
         )
@@ -368,7 +349,7 @@ async def measure_answer(tools: AnalystTools, saved: dict[str, Any]) -> Answer |
             and re.search(r"\b(?:who|leader)\b", q)
         )
     )
-    if ranking_ask:
+    if ranking_ask and not operation:
         leader_prior = (
             previous
             if old_leader and (reference or re.search(r"\bcompare (?:with|to) who\b", q))
@@ -385,14 +366,15 @@ async def measure_answer(tools: AnalystTools, saved: dict[str, Any]) -> Answer |
             anchor = _anchor(
                 tools, result.scope, MeasureSet(measures=()), measure_leader=result.memory
             )
-            return _answer(result.claims, anchor, leader=result.leader)
+            return grouped_result(result.claims, anchor, leader=result.leader)
         return None
     if (
         prior
         and not named
         and old.measures
         and (
-            explicit_phase(q)
+            operation
+            or explicit_phase(q)
             or phase_only(q)
             or _GROUP_REFERENCE.search(q)
             and mode_for(q)
@@ -437,11 +419,19 @@ async def measure_answer(tools: AnalystTools, saved: dict[str, Any]) -> Answer |
     )
     special |= bool(scope.relative_game_count and not scope.player_ids and mode_for(q))
     carry = bool(prior and (saved.get("measure_set") or _GAME_REFERENCE.search(q) or old.axes))
-    if not (len(named) > 1 or shot or special or carry or "outcome" in axes or "venue" in axes):
+    if not (
+        operation
+        or len(named) > 1
+        or shot
+        or special
+        or carry
+        or "outcome" in axes
+        or "venue" in axes
+    ):
         return None
     if len(named) > 8 or len(scope.team_ids) > 1 and "opponent" not in axes:
         return None
-    base = _current_scope(q, scope, prior, axes)
+    base = _current_scope(q, scope, prior, axes, keep_filters=bool(operation))
     cutoff = (
         prior
         if prior
@@ -479,6 +469,24 @@ async def measure_answer(tools: AnalystTools, saved: dict[str, Any]) -> Answer |
             )
     spec = MeasureSet(measures=named, axes=axes, opponents=opponents)
     populations = _populations(base, spec)
+    if operation:
+        if cutoff or len(named) != 1 or len(axes) > 1 or bool(axes) == (len(base.player_ids) > 1):
+            return None
+        if operation.kind == "rank":
+            if (
+                prior
+                and old.low_first
+                and operation.ordinal
+                and not re.search(r"\b(?:highest|most|descending)\b", q)
+            ):
+                operation = replace(operation, lower=True)
+            spec.low_first = operation.lower
+        claims = await calculate(tools, spec, populations, base.player_ids)
+        roster = {p.id: p.full_name for _, p in tools.rows}
+        claim = result_claim(
+            operation, tools.question, spec, claims, roster, {tools.release.season: base}
+        )
+        return Answer(claim, _anchor(tools, base, spec)) if claim else None
     if (
         prior
         and prior.relative_game_count
@@ -504,7 +512,7 @@ async def measure_answer(tools: AnalystTools, saved: dict[str, Any]) -> Answer |
             for pop in populations
         ]
         claims = await calculate(tools, spec, populations, base.player_ids)
-        return _answer(claims, _anchor(tools, cutoff, spec))
+        return grouped_result(claims, _anchor(tools, cutoff, spec))
     if (
         prior
         and not axes
@@ -521,4 +529,4 @@ async def measure_answer(tools: AnalystTools, saved: dict[str, Any]) -> Answer |
         ):
             populations = [*_populations(before, old), *populations]
     claims = await calculate(tools, spec, populations, base.player_ids)
-    return _answer(claims, _anchor(tools, base, spec))
+    return grouped_result(claims, _anchor(tools, base, spec))

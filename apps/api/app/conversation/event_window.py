@@ -3,15 +3,17 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from dataclasses import asdict
 from typing import TYPE_CHECKING, NamedTuple
 
+from app.conversation.event_selection import event_players, event_request, select_events
 from app.models.game import Game
 from app.models.game_event import GameEvent
 from app.models.report import Report
 from app.services.analyst_citations import PLAY_EXAMPLE, requested_sources
 from app.services.analyst_dispatch import season_matches
 from app.services.analyst_provenance import event_projection, row_receipt
-from app.services.archive_clock import GameMoment, moment_from_question
+from app.services.archive_clock import moment_from_question
 from app.services.evidence_contracts import Evidence, ToolResult
 from app.services.verified_runs import verified_runs
 from sqlalchemy import select
@@ -34,22 +36,29 @@ _NUMBERS = {
 }
 
 
-def _seconds(event: GameEvent) -> int | None:
-    try:
-        minutes, seconds = map(int, event.clock.split(":"))
-        if not 0 <= seconds < 60 or minutes < 0:
-            return None
-        return GameMoment(event.period, minutes * 60 + seconds).seconds_remaining
-    except (TypeError, ValueError):
+_NUMBERS_ORDINAL = {"first": 1, "second": 2, "third": 3, "fourth": 4}
+_OVERTIME = re.compile(
+    r"\b(?:(first|second|third|double|triple|[1-9](?:st|nd|rd|th)?)\s*)?(?:overtime|OT)\b", re.I
+)
+
+
+def _seconds(event: GameEvent) -> float | None:
+    clock = re.fullmatch(r"(\d{1,2}):([0-5]\d(?:\.\d+)?)", event.clock)
+    if not clock or event.period < 1:
         return None
+    seconds = int(clock[1]) * 60 + float(clock[2])
+    return seconds if seconds <= (720 if event.period <= 4 else 300) else None
+
+
+def _period_name(period: int) -> str:
+    return f"Q{period}" if period <= 4 else "OT" if period == 5 else f"{period - 4}OT"
 
 
 def _event_statement(row: dict[str, object], game: Game) -> str:
     period_value = row["period"]
     if not isinstance(period_value, int):
         raise ValueError("Event period must be an integer")
-    period = period_value
-    period_name = f"Q{period}" if period <= 4 else "OT" if period == 5 else f"{period - 4}OT"
+    period_name = _period_name(period_value)
     statement = (
         f"{game.game_date} {game.away_team_id} at {game.home_team_id}: "
         f"{period_name} {row['clock']}: {row['description']}"
@@ -123,18 +132,61 @@ async def report_interval(tools: AnalystTools, question: str) -> str | None:
     )
 
 
+def _capture(tools: AnalystTools, game: Game, event: GameEvent) -> str:
+    reference = row_receipt(tools.release.version, "game_events", game.id, event.sequence)
+    if tools.provenance.enabled and reference not in tools.provenance.rows:
+        tools.provenance.capture_row(
+            reference,
+            collection="game_events",
+            canonical_id=f"event:{game.nba_game_id}:{event.sequence}",
+            row=event_projection(game, event),
+            source_row_id=event.id,
+            sequence_id=event.sequence,
+        )
+    return reference
+
+
 async def event_window(tools: AnalystTools) -> ToolResult | None:
     scope = tools.scope
     sources = requested_sources(tools.question)
     if sources and "possessions" not in sources:
         return None
-    if scope is None or scope.operation_reason or scope.comparison is not None:
+    if scope is None or scope.operation_reason:
         return None
-    moment = moment_from_question(tools.question, scope.periods)
+    request = event_request(tools.question)
+    if scope.comparison:
+        if request:
+            return ToolResult(
+                status="ambiguous_entity",
+                message="Which game should I check? A date would help.",
+            )
+        return None
+    overtime = _OVERTIME.search(tools.question)
+    periods = scope.periods
+    if overtime and overtime[1]:
+        ordinal = overtime[1].lower()
+        labels = {"first": 1, "second": 2, "double": 2, "third": 3, "triple": 3}
+        periods = [4 + (labels[ordinal] if ordinal in labels else int(ordinal[0]))]
+    elif (
+        request
+        and not periods
+        and (
+            short := re.search(
+                r"\b(?:in|of|during) (?:the )?(first|second|third|fourth|[1-4](?:st|nd|rd|th))\b"
+                r"(?! (?:half|overtime|ot|minute|second))",
+                tools.question,
+                re.I,
+            )
+        )
+    ):
+        ordinal = short[1].lower()
+        periods = [int(ordinal[0]) if ordinal[0].isdigit() else _NUMBERS_ORDINAL[ordinal]]
+    moment = moment_from_question(tools.question, periods or ([5] if overtime else []))
     # A period and clock identify the actual play, not a whole-quarter total
     # or a potentially truncated excerpt from the surrounding possession.
     if scope.operation is not None and not (
-        (scope.operation == "period_scoring" and moment is not None)
+        (request and scope.operation in {"period_scoring", "player_metric"})
+        or (scope.operation == "period_scoring" and moment is not None)
         or (
             scope.operation == "player_metric"
             and PLAY_EXAMPLE.search(tools.question)
@@ -142,7 +194,7 @@ async def event_window(tools: AnalystTools) -> ToolResult | None:
         )
     ):
         return None
-    if scope.requires_clarification and not scope.game_ids:
+    if scope.requires_clarification and not scope.game_ids and not request:
         return None
     if scope.clarification_reason not in (None, "ambiguous_metric"):
         return None
@@ -155,12 +207,6 @@ async def event_window(tools: AnalystTools) -> ToolResult | None:
     duration = _DURATION.search(tools.question)
     half = re.search(r"\b(first|second) half\b", tools.question, re.I)
     regulation = re.search(r"\bregulation\b", tools.question, re.I)
-    overtime = re.search(
-        r"\b(?:overtime|(?:first|second|third)\s+overtime|[123](?:st|nd|rd)?\s*OT|"
-        r"double\s+overtime|triple\s+overtime)\b",
-        tools.question,
-        re.I,
-    )
     if re.search(r"\b(?:at|with)\s+\d{1,2}:\d{2}\b", tools.question) and moment is None:
         return ToolResult(
             status="ambiguous_entity",
@@ -168,13 +214,9 @@ async def event_window(tools: AnalystTools) -> ToolResult | None:
             scope={"release": tools.release.version, **scope.model_dump(mode="json")},
         )
     whole_game = (
-        duration is None
-        and moment is None
-        and not scope.periods
-        and not regulation
-        and not overtime
+        duration is None and moment is None and not periods and not regulation and not overtime
     )
-    if whole_game and "possessions" not in sources:
+    if whole_game and not request and "possessions" not in sources:
         return None
     if not season_matches(tools):
         return ToolResult(
@@ -183,12 +225,12 @@ async def event_window(tools: AnalystTools) -> ToolResult | None:
             scope={"release": tools.release.version, **scope.model_dump(mode="json")},
         )
     games = tools.selected_games(scope)
-    if len(games) != 1:
+    if len(games) != 1 or len(scope.team_ids) > 1:
         return ToolResult(
             status="ambiguous_entity" if games else "no_matching_results",
-            message="Which archived game do you mean?"
+            message="Which game do you mean? A date would help."
             if games
-            else "No archived game matches this event window; missing evidence is not absence.",
+            else "I couldn't find a matching game to check in the play-by-play.",
             choices=[f"{g.game_date}: {g.away_team_id} at {g.home_team_id}" for g in games[:8]],
             scope={"release": tools.release.version, **scope.model_dump(mode="json")},
         )
@@ -211,48 +253,24 @@ async def event_window(tools: AnalystTools) -> ToolResult | None:
             message="Play-by-play for this event window is temporarily unavailable.",
             scope={"release": tools.release.version, **scope.model_dump(mode="json")},
         )
-    if whole_game and PLAY_EXAMPLE.search(tools.question):
-        eligible = [
-            event
-            for event in events
-            if (not scope.player_ids or event.player_id in scope.player_ids)
-            and _seconds(event) is not None
-            and event.description
-        ]
-        example = next(
-            (e for e in eligible if e.team_id == "NYK" and e.event_type == "made_shot"),
-            next((e for e in eligible if e.team_id == "NYK"), None),
-        )
-        events = [example] if example else eligible[:1]
     if regulation:
         periods = [4] if duration else [1, 2, 3, 4]
     elif overtime:
         available = sorted({event.period for event in events if event.period >= 5})
-        if re.search(
-            r"\b(?:second|2(?:nd)?\s*OT|double)\s+overtime?\b|\b2(?:nd)?\s*OT\b",
-            tools.question,
-            re.I,
-        ):
-            periods = [6]
-        elif re.search(
-            r"\b(?:first|1(?:st)?\s*OT)\s+overtime?\b|\b1(?:st)?\s*OT\b",
-            tools.question,
-            re.I,
-        ):
-            periods = [5]
-        elif duration:
-            periods = [max(available, default=5)]
-        else:
-            periods = available or [5]
+        if not overtime[1]:
+            if moment and len(available) > 1:
+                return ToolResult(
+                    status="ambiguous_entity",
+                    message="Which overtime does that clock refer to?",
+                )
+            periods = [max(available, default=5)] if duration else available or [5]
     elif duration and half:
         first = duration[1].casefold() in {"first", "opening"}
         start = 1 if half[1].casefold() == "first" else 3
         periods = [start if first else start + 1]
-    elif scope.periods:
-        periods = scope.periods
     elif whole_game:
         periods = sorted({event.period for event in events})
-    else:
+    elif not periods:
         first = duration is not None and duration[1].casefold() in {"first", "opening"}
         periods = [
             min((event.period for event in events), default=1)
@@ -286,17 +304,56 @@ async def event_window(tools: AnalystTools) -> ToolResult | None:
         elif moment is not None:
             low = high = moment.seconds_remaining
         bounds[period] = low, high
+    eligible = [
+        event
+        for event in events
+        if event.period in bounds
+        and (seconds := _seconds(event)) is not None
+        and bounds[event.period][0] <= seconds <= bounds[event.period][1]
+        and (request or not scope.player_ids or event.player_id in scope.player_ids)
+    ]
+    count = request is not None and request.order == "count"
+    scoreboard = []
+    if request:
+        players = event_players(tools, scope.player_ids)
+        if players != scope.player_ids:
+            tools.scope = scope = scope.model_copy(update={"player_ids": players})
+        selected = select_events(request, game, events, eligible, players)
+        if selected is None or (not selected.plays and not count):
+            return ToolResult(
+                status="no_matching_results",
+                message=f"I couldn't verify that play in the {game.game_date} play-by-play.",
+                scope={"release": tools.release.version, **scope.model_dump(mode="json")},
+            )
+        eligible, scoreboard = selected
+    elif whole_game and PLAY_EXAMPLE.search(tools.question):
+        example = min(
+            (e for e in eligible if e.description),
+            key=lambda e: (e.team_id != "NYK", e.event_type != "made_shot"),
+            default=None,
+        )
+        eligible = [example] if example else []
+    elif (
+        not duration
+        and not moment
+        and not re.search(
+            r"\b(?:timeouts?|substitutions?|jump ball|start|end)\b", tools.question, re.I
+        )
+    ):
+        # Don't spend a short example window on period markers or dead balls.
+        admin = {"period_start", "period_end", "timeout", "substitution", "jump_ball"}
+        eligible = [event for event in eligible if event.event_type not in admin] or eligible
     rows = []
     source_receipts = []
-    for event in events:
-        seconds = _seconds(event)
-        if seconds is None or event.period not in bounds:
-            continue
-        low, high = bounds[event.period]
-        if not low <= seconds <= high:
-            continue
-        if scope.player_ids and event.player_id not in scope.player_ids:
-            continue
+    for event in eligible:
+        description = event.description
+        if request and (name := event.player_name) and not name.startswith("NBA Player "):
+            if not description:
+                description = f"{name} made a " + (
+                    "free throw" if event.event_type == "free_throw" else "field goal"
+                )
+            elif name.split()[-1].lower() not in description.lower():
+                description = f"{name}: {description}"
         rows.append(
             {
                 "event_id": event.id,
@@ -307,20 +364,14 @@ async def event_window(tools: AnalystTools) -> ToolResult | None:
                 "team_id": event.team_id,
                 "player_id": event.player_id,
                 "event_type": event.event_type,
-                "description": event.description,
+                "description": description,
                 "home_score": event.home_score,
                 "away_score": event.away_score,
             }
         )
-        reference = row_receipt(tools.release.version, "game_events", game.id, event.sequence)
-        tools.provenance.capture_row(
-            reference,
-            collection="game_events",
-            canonical_id=f"event:{game.nba_game_id}:{event.sequence}",
-            row=event_projection(game, event),
-            source_row_id=event.id,
-            sequence_id=event.sequence,
-        )
+        if count:
+            continue
+        reference = _capture(tools, game, event)
         statement = _event_statement(rows[-1], game)
         source_receipts.append(
             Evidence(
@@ -354,7 +405,9 @@ async def event_window(tools: AnalystTools) -> ToolResult | None:
             else "all"
         ),
     }
-    if not rows:
+    if request:
+        window["event"] = asdict(request)
+    if not rows and not count:
         return ToolResult(
             status="no_matching_results",
             message="No play-by-play rows are available for that archived event window; "
@@ -366,15 +419,27 @@ async def event_window(tools: AnalystTools) -> ToolResult | None:
             },
         )
     statements = []
-    for row in rows:
-        statement = _event_statement(row, game)
-        if sum(map(len, statements)) + len(statement) > 4500:
+    for source in source_receipts:
+        if sum(map(len, statements)) + len(source.text) > 4500:
             statements.append("Further matching events are retained in the private record.")
             break
-        statements.append(statement)
+        statements.append(source.text)
     text = " ".join(statements)
+    if count:
+        label = "" if scope.periods or whole_game else ", " + ", ".join(map(_period_name, periods))
+        text = (
+            f"{game.game_date} {game.away_team_id} at {game.home_team_id}{label}: "
+            f"{len(rows)} lead change{'s' if len(rows) != 1 else ''}."
+        )
+    sources_used = (
+        [_capture(tools, game, event) for event in scoreboard]
+        if scoreboard
+        else [item.evidence_id for item in source_receipts]
+    )
     digest = hashlib.sha256(
-        json.dumps([tools.release.version, game.id, window, rows], sort_keys=True).encode()
+        json.dumps(
+            [tools.release.version, game.id, window, rows, sources_used], sort_keys=True
+        ).encode()
     ).hexdigest()
     receipt = Evidence(
         evidence_id=f"{tools.release.version}:event-window:{digest}",
@@ -384,25 +449,25 @@ async def event_window(tools: AnalystTools) -> ToolResult | None:
         source_name=game.source_name,
         source_url=game.source_url,
         metadata={
-            "document_collection": "possessions",
+            "document_collection": "game_events" if count else "possessions",
             "data_version": tools.release.version,
             "game_id": game.id,
             "event_window": window,
             "rows": rows,
-            "source_evidence_ids": [item.evidence_id for item in source_receipts],
+            "source_evidence_ids": sources_used,
         },
     )
     claim = tools.claim(
         subject="team:NYK",
-        metric="event_window",
-        value={"rows": rows},
-        unit="recorded events",
+        metric="lead_changes" if count else "event_window",
+        value=len(rows) if count else {"rows": rows},
+        unit="lead changes" if count else "recorded events",
         games=[game],
         scope=scope,
         statement=text,
         denominator=None,
         evidence=[receipt],
-        sample=len(rows),
+        sample=len(sources_used) if count else len(rows),
         window=window,
         operation="event_window",
         considered_game_ids=[game.id],
@@ -414,7 +479,7 @@ async def event_window(tools: AnalystTools) -> ToolResult | None:
         status="ok",
         message="Scoped play-by-play receipts.",
         claims=[claim],
-        evidence=[receipt, *source_receipts],
+        evidence=[receipt] if count else [receipt, *source_receipts],
         scope={
             "release": tools.release.version,
             **scope.model_dump(mode="json"),

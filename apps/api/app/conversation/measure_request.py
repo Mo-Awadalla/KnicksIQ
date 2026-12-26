@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from app.services.query_operations import (
     RequestedAggregation,
@@ -12,6 +12,7 @@ from app.services.query_operations import (
     requested_aggregation,
     without_outcome_rates,
 )
+from app.services.query_resolution import ResolvedQuery
 from pydantic import BaseModel, ConfigDict
 
 Mode = Literal[
@@ -31,10 +32,11 @@ class MeasureSet(BaseModel):
     measures: tuple[Measure, ...]
     axes: tuple[Axis, ...] = ()
     opponents: tuple[str, ...] = ()
+    low_first: bool = False
 
 
 COUNTS = {
-    "points": r"points?|pts|ppg|scoring|scor(?:e|ed) (?=more\b)",
+    "points": r"points?|pts|ppg|scoring|scor(?:e|ed) (?=(?:more|less|fewer)\b)",
     "points_allowed": r"points? allowed|points? conceded|(?:allow(?:ed)?|conceded) points?",
     "margin": r"(?:scoring |point )?margin|point differential",
     "rebounds": r"rebounds?|boards?|rpg|rebounding",
@@ -145,6 +147,8 @@ def _clauses(question: str) -> tuple[_Clause, ...]:
         if not q:
             continue
         q = _GAMES_BASIS.sub("per game", q)
+        # A percentage-point difference is a unit of change, not a scoring request.
+        q = re.sub(r"\b(?:percentage|percent|pct) points?\b", "", q)
         matches = list(_TOKENS.finditer(q))
         keys = tuple(
             match.lastgroup
@@ -266,3 +270,32 @@ def switch_mode(
     if mode is None:
         return measures
     return tuple(dict.fromkeys(_set_mode(measure, mode) for measure in measures))
+
+
+def previous_set(scope: ResolvedQuery, saved: dict[str, Any]) -> MeasureSet:
+    if data := saved.get("measure_set"):
+        return MeasureSet.model_validate(data)
+    comparison = scope.comparison
+    axis: Axis | None = None
+    opponents: tuple[str, ...] = ()
+    if comparison:
+        match comparison.groups[0].kind:
+            case "season_phase":
+                axis = "phase"
+            case "home_away":
+                axis = "venue"
+            case "opponent":
+                axis = "opponent"
+                opponents = tuple(g.opponent_id for g in comparison.groups if g.opponent_id)
+    key = scope.metric or (comparison.metric if comparison else None)
+    if scope.operation == "team_record":
+        key = "record"
+    if not key and comparison:
+        key = {"record": "record", "points_per_game": "points", "points": "points"}.get(
+            comparison.team_metric or ""
+        )
+    mode = scope.aggregation or (comparison.aggregation if comparison else None) or "total"
+    if comparison and comparison.team_metric == "points_per_game":
+        mode = "average"
+    measures = (Measure(key=key, mode=mode),) if key in COUNTS else ()
+    return MeasureSet(measures=measures, axes=(axis,) if axis else (), opponents=opponents)

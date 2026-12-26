@@ -6,9 +6,9 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from app.conversation.gate import _unbound_number
+from app.conversation.gate import _unbound_number, roster_question
 from app.conversation.season_facts import PlayerSeason, Record, SeasonFacts
-from app.services.player_identity import named_players
+from app.services.player_identity import mentions, named_players
 
 MIN_THREES = 50
 STATS = {
@@ -39,10 +39,11 @@ _COMPLETE = re.compile(
     re.I,
 )
 _TREND = re.compile(r"(?P<now>\d+\.\d+)%?[^.;\d]*?\b(?P<way>up|down) from (?P<last>\d+\.\d+)", re.I)
-_CLOSE = re.compile(r"\b(?:close|tight|five|5) ?(?:games|points|or fewer|or less)\b", re.I)
+_CLOSE = re.compile(r"\b(?:(?:close|tight) games|(?:five|5) (?:points|or fewer|or less))\b", re.I)
 _WIDE = re.compile(r"\b(?:ten|10) (?:points )?or more\b|\bblowouts?\b", re.I)
 _LABELS = re.compile(r"\b(?:last|their|by) (?:10|5)\b|\b(?:10|5) (?:games|points|or)\b", re.I)
 _WINDOWS = {
+    "clutch_record": re.compile(r"\b(?:clutch|crunch time)\b", re.I),
     "close_record": _CLOSE,
     "blowout_record": _WIDE,
     "home_record": re.compile(r"\bat home\b", re.I),
@@ -57,6 +58,26 @@ _UNIT = re.compile(
     re.I,
 )
 _PLUS_MINUS = re.compile(r"\bplus[- ]minus(?: (?:is|of|at))? $", re.I)
+_RECORD_BOUNDARY = re.compile(r"\d+-\d+|[,;]| and ", re.I)
+
+
+def _compared_rates(text: str) -> dict[int, tuple[str, int]]:
+    """In parallel lists, an omitted unit repeats the unit in the same position."""
+    if text.count("%") < 2 or not (split := _PAST.search(text)):
+        return {}
+    now, last = [], []
+    for number in _NUMBER.finditer(text):
+        if number["percent"]:
+            (now if number.start() < split.start() else last).append(number)
+    if len(now) != len(last):
+        return {}
+    pairs = {}
+    for current, previous in zip(now, last, strict=True):
+        unit = _UNIT.match(text, current.end())
+        if unit and unit.lastgroup in _RATES:
+            pairs[current.start()] = (unit.lastgroup, 0)
+            pairs[previous.start()] = (unit.lastgroup, 1)
+    return pairs
 
 
 _THREE_TALK = re.compile(
@@ -77,6 +98,84 @@ _ROLE = re.compile(r"\b(?:off the bench|as a (?:reserve|starter)|bench minutes)\
 _ROLE_COUNT = re.compile(r"\b(?:\d+ starts?|off the bench \d+ times?)\b", re.I)
 _FORMER = re.compile(r"\b(?:thibs|thibodeau)\b", re.I)  # models still think he coaches here
 _MAKES = re.compile(r"\bmak(?:es|ing) (?:\w+ )?(?:fewer|more|less)\b", re.I)
+
+# Percentages, starts and minutes describe outcomes, not assignments, coverage or fault.
+_INFERENCE = re.compile(
+    r"\b(?:"
+    # Role and defensive attention.
+    r"(?:roles?|usage|responsibilities|assignment) (?:[\w']+ ){0,3}"
+    r"(?:chang\w*|different|same|unchanged|steady|stable|shr\w*|grew|expanded|reduced|cut)|"
+    r"(?:same|different|new|smaller|bigger|reduced|expanded|unchanged) (?:\w+ )?roles?|"
+    r"not (?:his|their|the|a change in (?:his|their)) roles?|"
+    r"(?:defenses?|defenders?|opponents?|teams?|guys|they) (?:[\w']+ ){0,3}"
+    r"(?:sag\w*|back\w* off|help\w* off|play\w* off|ignor\w*|cheat\w* off|"
+    r"double(?:d|s|[- ]team\w*)?|doubling|trap\w*|blitz\w*|pack\w* the paint|"
+    r"(?:leave|leaving|left|give|giving|gave) (?:\w+ ){1,3}(?:open|space|room))|"
+    r"(?:gets?|got|getting|being|been|is|was|are|were|he's|they're) (?:[\w']+ ){0,2}"
+    r"(?:left open|wide open|doubled|trapped|beaten (?:on defense|off the dribble))|"
+    # Shot difficulty, as distinct from conversion.
+    r"(?:more|fewer|less|same|extra) (?:touches|(?:late[- ]clock|contested) shots)|"
+    r"(?:touches|mid[- ]?range (?:shooting|efficiency)|rim (?:shooting|finishing)) "
+    r"(?:[\w']+ ){0,3}(?:up|down|better|worse|dried|dropped|increased|decreased|fallen)|"
+    r"(?:takes?|took|taking|gets?|got|getting|finds?|finding|has|had|having|miss\w*|bricking) "
+    r"(?:[\w']+ ){0,3}(?:clean\w*|open|eas\w*|tough\w*|hard\w*|contested|uncontested|"
+    r"better|worse|same) (?!number of )(?:\w+ ){0,2}(?:looks?|shots?|jumpers?|threes)|"
+    r"(?:shot quality|quality of (?:his|their|the) shots|"
+    r"(?:looks?|shots) (?:is|are|were|was|have|haven't|had|stayed)) (?:[\w']+ ){0,3}"
+    r"(?:there|same|unchanged|open|clean\w*|contested|different|easier|harder|tougher|"
+    r"improved|worse|better|changed|deteriorated)|"
+    # Blame or a physical explanation.
+    r"(?:is|are|was|were|it's|that's|he's|they're) (?:\w+ ){0,2}"
+    r"(?:(?:[\w']+ )?fault|to blame|on (?:him|them|the (?:wings|shooters|players)))|"
+    r"(?:is|are|was|were|he's|they're|isn't|aren't) (?:\w+ ){0,2}"
+    r"(?:gassed|exhausted|fatigued|tired|running out of gas)|"
+    r"(?:his|their) legs (?:are|were|look) (?:gone|dead|shot|tired|heavy)|"
+    r"(?:fatigue|tired legs) (?:is|was|caused|explains?)|"
+    r"(?:it's|that's|because of|due to|comes down to) (?:[\w']+ ){0,2}fatigue"
+    r")\b",
+    re.I,
+)
+_QUALIFIED = re.compile(
+    r"\b(?:if|maybe|might|could|may|would|probably|possibly|perhaps|seems?|suspect|"
+    r"i'd|i wouldn't|can (?:get|be|give|leave)|i (?:don't )?(?:think|guess|believe|bet)|"
+    r"my (?:guess|read|take|hunch)|"
+    r"(?:can't|cannot|couldn't|don't|doesn't|won't|wouldn't|not|never) "
+    r"(?:\w+ ){0,2}(?:know|tell|see|say|show|prove|mean|blame|pin|confirm|rule out|"
+    r"proof|evidence|sure|clear|necessarily|convinced|saying)|"
+    r"(?:sure|certain|confident)\b[^;]*,\s*not that|"
+    r"no (?:way|proof|evidence)|unclear|hard to (?:tell|say)|too (?:few|early) to)\b",
+    re.I,
+)
+_CONTRAST = re.compile(r";|\b(?:but|yet|however|whereas)\b|,\s*(?:so|and)\b", re.I)
+
+
+def unqualified(text: str, claim: re.Pattern[str]) -> bool:
+    """A caveat about one thing doesn't qualify a new assertion after 'but'."""
+    text = text.replace("\u2019", "'")
+    for match in claim.finditer(text):
+        # A claim can span a conjunction. Only split the qualifying context before it.
+        before = text[: match.start()]
+        # A proposal covers its intended effect, not the facts offered as its basis.
+        if before.lower().lstrip().startswith(("i'd ", "i would ")):
+            before = re.split(r"\b(?:since|because)\b", before, flags=re.I)[-1]
+            before = before.replace(", so ", " so ")
+        context = _CONTRAST.split(before)[-1] + match[0]
+        if not _QUALIFIED.search(context) and not re.match(
+            r",?\s*(?:i|we) (?:can't tell|can't see|don't know)\b", text[match.end() :], re.I
+        ):
+            return True
+    return False
+
+
+def unsupported_inference(text: str) -> bool:
+    return unqualified(text, _INFERENCE)
+
+
+_ACQUIRE = re.compile(
+    r"\b(?:go after|trade for|bring in|acquire|target|deal for|my pick is)\s+(?:a |an )?$", re.I
+)
+
+
 _MOVED = re.compile(
     r"\b(?P<stat>minutes|scoring|rebounds|rebounding|boards|assists|passing|"
     r"true shooting|plus-minus)"
@@ -103,6 +202,11 @@ class Line:
     values: Mapping[str, float] = field(default_factory=dict)
     records: Mapping[str, Record] = field(default_factory=dict)
     player: PlayerSeason | None = None
+
+    def record(self, key: str) -> Record | None:
+        if key == "record" and "clutch_record" in self.records:
+            key = "clutch_record"
+        return self.records.get(key)
 
     def matches(self, match: re.Match[str], metric: str | None) -> bool:
         value = float((match["sign"] or "") + match["value"])
@@ -134,8 +238,24 @@ class Sheet:
         return "I wouldn't treat my last take as a fact. I can't back it up any further."
 
     def fallback(self, subjects: Sequence[str]) -> str:
-        """A plain true reply for when no draft can be shown."""
-        return ""
+        """Keep a named player's sample when review removes the take about him."""
+        if len(subjects) != 1 or not (player := self.players[subjects[0]][0].player):
+            return ""
+        line = f"{player.full_name} averages {player.metrics['points']:.1f} points per game"
+        if "three_pct" in player.metrics:
+            line += f" and shoots {player.metrics['three_pct']:.1f}% from three"
+        line += f" in {player.games} regular-season games ({self.seasons[0].season})."
+        if 0 < player.starts < player.games:
+            line += (
+                f" That includes {player.starts} {'start' if player.starts == 1 else 'starts'} "
+                f"and {player.games - player.starts} off the bench."
+            )
+        if last := self.players[subjects[0]][1].player:
+            line += f" Last season he averaged {last.metrics['points']:.1f} points per game"
+            if "three_pct" in last.metrics and "three_pct" in player.metrics:
+                line += f" and shot {last.metrics['three_pct']:.1f}% from three"
+            line += f" in {last.games} games. That alone can't tell us if his role changed."
+        return line
 
     @property
     def text(self) -> str:
@@ -176,13 +296,23 @@ class Sheet:
         past = bool(re.search(r"\b(?:last (?:season|year)|a year ago)\b", sentence, re.I))
         if len(windows) > 1 or (past and re.search(r"\bthis (?:season|year)\b", sentence, re.I)):
             return None
-        records = self.team[past].records
-        record = records.get(windows[0] if windows else "record")
+        record = self.team[past].record(windows[0] if windows else "record")
         return record.won - record.lost if record and record.games else None
 
     def supports(self, sentence: str, subjects: Sequence[str], known: Sequence[str] = ()) -> bool:
         """Every number is one we gave for someone this sentence is about, in the right season."""
         sentence = sentence.replace("\u2212", "-").replace("\u2013", "-")
+        if unsupported_inference(sentence):
+            return False
+        if (
+            known
+            and roster_question(known[-1])
+            and any(
+                player.choices and _ACQUIRE.search(sentence[: player.start])
+                for player in mentions(self.players, sentence)
+            )
+        ):
+            return False
         named = self.named(sentence)
         if not named or re.match(r"\W*(?:\w+\W+){0,2}(?:he|his|him)\b", sentence, re.I):
             named = (*named, *subjects)
@@ -195,8 +325,12 @@ class Sheet:
         periods = (0,) if not past else (1,) if _LAST_ONLY.search(sentence) else (0, 1)
         records = [self.team[i].records for i in periods]
         for match in _RECORD.finditer(sentence):
-            after = re.split(r"\d+-\d+|[,;]| and ", sentence[match.end() :])[0]
-            kind = next((key for key, pattern in _WINDOWS.items() if pattern.search(after)), None)
+            after = _RECORD_BOUNDARY.split(sentence[match.end() :], maxsplit=1)[0]
+            before = _RECORD_BOUNDARY.split(sentence[: match.start()])[-1]
+            kind = next(
+                (key for side in (after, before) for key, p in _WINDOWS.items() if p.search(side)),
+                None,
+            )
             if not any(
                 str(record) == match[0] and (not kind or key == kind)
                 for window in records
@@ -204,9 +338,14 @@ class Sheet:
             ):
                 return False
         rest = _LABELS.sub(" ", _RECORD.sub(" ", sentence))
+        paired = _compared_rates(rest) if past and len(set(named)) == 1 else {}
         for match in _NUMBER.finditer(rest):
             unit = _UNIT.match(rest, match.end())
             metric = unit.lastgroup if unit else None
+            sample = periods
+            if pair := paired.get(match.start()):
+                metric = metric or pair[0]
+                sample = (pair[1],)
             before = rest[: match.start()]
             if _PLUS_MINUS.search(before):
                 metric = "plus_minus"
@@ -233,10 +372,10 @@ class Sheet:
             people = () if metric in {"allowed", "missing"} else named
             if len(people) > 1:
                 people = self.named(rest[: match.start()])[-1:] or named[:1]
-            sources = [self.players[name][i] for name in people for i in periods]
+            sources = [self.players[name][i] for name in people for i in sample]
             if not people or not metric:
-                sources.extend(self.team[i] for i in periods)
-                if 0 in periods:
+                sources.extend(self.team[i] for i in sample)
+                if 0 in sample:
                     sources.append(self.league)
             if any(source.matches(match, metric) for source in sources):
                 continue

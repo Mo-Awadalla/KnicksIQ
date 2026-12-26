@@ -391,7 +391,7 @@ def fact_statement(tools: AnalystTools, claim: VerifiedClaim) -> str:
                 and not scope.date_start
                 and not scope.date_end
                 and not scope.relative_game_count
-                and not scope.opponent_id
+                and (not scope.opponent_id or re.search(r"\bper[- ]game\b", tools.question, re.I))
                 and re.search(r"\bseason\b", tools.question, re.I)
             )
         )
@@ -429,7 +429,8 @@ def fact_statement(tools: AnalystTools, claim: VerifiedClaim) -> str:
             filters.append(f"from {games[0].game_date} to {games[-1].game_date}")
         context = " ".join([f"in {phase} ({claim.season})", *filters])
         unit = "appearance" if game else "appearances"
-        return f"{name} had {value} {label}{rate} across {len(games)} {unit} {context}."
+        verb = "averaged" if rate else "had"
+        return f"{name} {verb} {value} {label}{rate} across {len(games)} {unit} {context}."
     game_bound = (
         game is not None
         and str(game.game_date) in statement

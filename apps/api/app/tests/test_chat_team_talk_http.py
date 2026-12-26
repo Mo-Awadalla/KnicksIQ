@@ -78,6 +78,11 @@ async def test_the_chat_is_told_both_seasons_and_every_kind_of_record(runtime):
         "Hart is at 25.0% from three.",
         "This season they're 6-2 in games decided by five or fewer.",
         "They're 8-4 in games decided by five or fewer.",
+        "The clutch record flipped (1-7 vs 6-2 last season).",
+        "The Knicks went 1-7 in the clutch.",
+        "On the road the Knicks went 9-11.",
+        "Hart is at 20.0% from three and 50.0% true shooting, versus 20.0% and 50.0% last season.",
+        "Hart is at 50.0% true shooting and 20.0% from three, versus 40.0% and 50.0% last season.",
         "Bridges is at 10.0 points a game, up from 14.0 last season.",
         "Bridges scored forty against Boston.",
         "Towns grabbed one rebound.",
@@ -100,6 +105,21 @@ async def test_same_numbers_are_valid_for_the_right_metrics_and_players(runtime)
         "Bridges is at 25.0% from three in 28.0 minutes a game. "
         "Hart averages 8.0 points and Bridges averages 10.0 points."
     )
+    [reply], _ = await talk(runtime, [text_call(draft)])
+    assert reply == draft
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        "Hart is at 50.0% true shooting and 20.0% from three, versus 50.0% and 40.0% last season.",
+        "Hart is at 20.0% from three and 50.0% true shooting, versus 40.0% and 50.0% last season.",
+        "Hart is at 50.0% true shooting and 20.0% from three, "
+        "versus 40.0% from three and 50.0% true shooting last season.",
+        "We're 1-7 in close games, after going 6-2 last season.",
+    ],
+)
+async def test_joined_rates_and_explicit_scopes_are_preserved(runtime, draft):
     [reply], _ = await talk(runtime, [text_call(draft)])
     assert reply == draft
 
@@ -145,6 +165,33 @@ async def test_a_reply_that_never_comes_right_loses_only_its_bad_sentence(runtim
     [reply], requests = await talk(runtime, [draft, draft, text_call(REWRITE)])
     assert reply == OPINION
     assert len(requests) <= 2
+
+
+@pytest.mark.parametrize("standalone", [True, False])
+async def test_an_inline_reference_does_not_splice_a_box_score_into_a_take(runtime, standalone):
+    lookup = {
+        "index": 0,
+        "id": "lookup",
+        "type": "function",
+        "function": {
+            "name": "lookup",
+            "arguments": json.dumps({"question": "What is Hart averaging in points this season?"}),
+        },
+    }
+    call = {
+        "steps": [
+            {"data": packet(tool_calls=[lookup])},
+            {"data": packet(finish="tool_calls")},
+            {"data": "[DONE]"},
+        ]
+    }
+    take = "Hart is at 20.0% from three this season"
+    draft = "[[f1]]" if standalone else take + " [[f1]]."
+    [reply], _ = await talk(runtime, [call, text_call(draft)], "How worried are you about Hart?")
+    if standalone:
+        assert "Hart" in reply and "8.0 points" in reply, reply
+    else:
+        assert reply == take + ".", reply
 
 
 async def test_an_unoffered_lookup_cannot_extend_a_rewrite(runtime):
@@ -228,6 +275,31 @@ async def test_role_followup_keeps_the_fans_subject_not_the_other_player_in_the_
     assert "Shamet" in replies[1] and "5 starts" in replies[1] and "15" in replies[1]
     assert "Bridges" not in replies[1] and "12.0 points off the bench" not in replies[1]
     assert len(requests) == 1  # The scope is already known.
+
+
+async def test_trimming_an_incorrect_ranking_cannot_change_the_subject(runtime):
+    claim = "Shamet has dropped the hardest in scoring."
+    draft = f"{claim} Bridges is at 10.0 points this season."
+    replies, _ = await talk(
+        runtime,
+        [text_call(draft), ranking(claim, "Landry Shamet")] * 2,
+        "Is Shamet carrying the bench?",
+        "Is that as a reserve?",
+    )
+    assert "Shamet" in replies[0] and "12.0 points" in replies[0], replies
+    assert "Shamet" in replies[1] and "5 starts" in replies[1] and "15" in replies[1], replies
+    assert all("Bridges" not in reply for reply in replies)
+
+
+async def test_two_unfounded_diagnoses_leave_a_comparison_and_its_limits(runtime):
+    [answer], _ = await talk(
+        runtime,
+        [text_call("His role has changed."), text_call("He's missing clean looks.")],
+        "Has Mikal just lost it or is it the way we use him?",
+    )
+    assert all(v in answer for v in ("Bridges", "10.0", "14.0", "25.0%", "40.0%")), answer
+    assert "last season" in answer.lower() and "role" in answer.lower(), answer
+    assert "role has changed" not in answer and "clean looks" not in answer
 
 
 async def test_started_and_reserve_counts_are_checked_separately(runtime):

@@ -69,6 +69,7 @@ async def test_the_chat_is_told_the_clutch_totals_and_no_season_stats(runtime):
         "Brunson is 7 of 7 late.",  # Shamet's shots
         "Brunson is shooting 41.7% late.",  # a percentage without its shots
         "We're 6-2 in the clutch.",
+        "In games decided by five or fewer we're 1-7.",
         "We've made 17 of 17 late.",  # the opponents' shots
         "Teams are 18 of 32 against us late.",  # our shots
         "Shamet has been automatic late.",  # seven shots can't show that
@@ -82,6 +83,8 @@ async def test_the_chat_is_told_the_clutch_totals_and_no_season_stats(runtime):
         "Our free throws have held up late.",  # 1 of 2 after 24 of 24
         "Teams hit 57.1% against us, down from 100.0% this season.",  # backwards in time
         "The defense is the problem, and it shows up most in Brunson, 10 of 24.",
+        "Opponents' shooting was a smaller swing than Brunson's.",
+        "Brunson's the guy who's had the ball late all along.",
     ],
 )
 async def test_a_wrong_clutch_claim_is_rewritten(runtime, bad):
@@ -94,6 +97,7 @@ async def test_a_wrong_clutch_claim_is_rewritten(runtime, bad):
     "good",
     [
         "Brunson is 10 of 24 late, after 14 of 18 last season.",
+        "Our clutch record is 1-7.",
         "Brunson is 10 of 24 from the field, while Hart is 1 of 2 at the line.",
         "Hart hit 1 of 2 at the line.",
         "We can't tell whether he's getting to the line as often.",
@@ -164,6 +168,14 @@ async def test_without_plays_only_the_close_game_record_is_given(runtime):
     assert "26.0 points" not in told and "at home" not in told
 
 
+async def test_final_margins_do_not_establish_a_clutch_record(runtime):
+    wrong = "Our clutch record is 1-7."
+    close = "We went 1-7 in games decided by five or fewer."
+    [reply], requests = await ask(runtime, [text_call(wrong), text_call(close)], plays=False)
+    assert reply == close
+    assert len(requests) == 2
+
+
 async def test_when_no_draft_is_true_the_fan_still_gets_the_real_numbers(runtime):
     [reply], requests = await ask(runtime, [text_call("Brunson is 3 of 50 late.")] * 3)
     assert len(requests) <= 2
@@ -191,6 +203,18 @@ async def test_failed_player_drafts_return_the_requested_players_clutch_sample(r
     replies, _ = await ask(runtime, [text_call(GOOD), invalid, invalid], QUESTION, "and Shamet?")
     assert "Shamet" in replies[1] and "7 of 7" in replies[1]
     assert "too few" in replies[1] and "22 of 25" not in replies[1]
+
+
+async def test_player_followup_does_not_return_only_the_surviving_caveat(runtime):
+    invalid = text_call("Shamet made 22 of 25. His shooting tells us nothing about the defense.")
+    replies, _ = await ask(runtime, [text_call(GOOD), invalid, invalid], QUESTION, "and Shamet?")
+    assert "7 of 7" in replies[1] and "Shamet" in replies[1] and "22 of 25" not in replies[1]
+
+
+async def test_trimming_a_bad_stat_does_not_leave_only_a_dismissal(runtime):
+    invalid = text_call("Shamet's shot isn't the story here. He made 22 of 25.")
+    replies, _ = await ask(runtime, [text_call(GOOD), invalid, invalid], QUESTION, "and Shamet?")
+    assert "Shamet" in replies[1] and "7 of 7" in replies[1] and "too few" in replies[1]
 
 
 async def test_a_failed_correction_never_publishes_an_echo(runtime):

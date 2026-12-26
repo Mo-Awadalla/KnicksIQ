@@ -58,6 +58,16 @@ owner cannot publish: its next checkpoint or settlement is fenced.
    game detail, the desk looks it up first. When the desk has the complete answer,
    chat publishes the checked statements together without a model call. If the
    resolver needs a game, player, or measure, chat asks for the missing detail.
+   A comparison can ask for a gap, a ranking within a named group, a combined
+   total, or a change across seasons. The desk calculates from unrounded values.
+   If a follow-up is unclear, the model can select an operation on the last
+   published comparison. It cannot supply players, numbers or game IDs.
+   A player condition selects the games before the desk counts wins or averages
+   a stat. An absent row proves a player did not appear only when the validated
+   source reconciles every appearance and omits zero-minute rows. Other missing
+   boxes are excluded. Player windows count appearances unless the fan names
+   team games. A request for a rate without its denominator gets a limitation,
+   not a substitute per-game number.
    For opinions and open questions, the writer can request a bounded lookup.
    Only published facts establish a game or sample for follow-ups. A change
    to general discussion clears those anchors. A player the fan names in
@@ -81,9 +91,12 @@ owner cannot publish: its next checkpoint or settlement is fenced.
    A streamed reply can continue its released prefix twice. Each continuation
    receives the private reason, detail and at most 448 characters of rejected
    draft. A third violation ends the reply `interrupted`/`incomplete`.
-   Team opinions are checked in private with at most one rewrite. Simple plays
-   for a named teammate use a checked action and roles, with one correction if
-   needed. Multi-turn decisions can still require a separate review. Rejected
+   Team opinions are checked in private with at most one rewrite. Rejected
+   drafts aren't turns in the fan's conversation. A hypothetical trade may
+   name a target without claiming availability or contract terms. For a named
+   scoring play the model chooses a matchup using player stats. If its wording
+   fails review, chat can still explain a verified setup, but it won't show an
+   unverified assignment. Multi-turn decisions can require a separate review. Rejected
    drafts are not logged, persisted or shown to the user.
    Settlement preserves every emitted character, including trailing whitespace.
 6. Prose and tool calls may share a provider round. Every tool call ID gets one
@@ -131,6 +144,11 @@ per-event receipts. It does not expose the aggregate claim or composite window
 receipt. Each public event fact contains one clock and its source description.
 An event carries its own recorded score only when the source row has one.
 Missing scores stay missing; adjacent rows never fill them in.
+
+The fan can identify a scoring play by its place in a game, such as the
+first go-ahead basket or the last made field goal in a quarter. The desk checks
+the action and score in chronological order, then applies the display limit.
+A missing game or ambiguous matchup needs clarification.
 
 Event intervals stay on the requested periods. An opening window in the second
 half means Q3, a closing window means Q4, and a regulation window excludes
