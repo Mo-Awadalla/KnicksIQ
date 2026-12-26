@@ -33,8 +33,8 @@ This question is about closing games. The stats below cover only the clutch: the
 minutes or overtime, with the score within five.
 - When they ask why, give what teams shoot against us and what we shoot, starting with whichever \
 changed more. Use the percentages for teams.
-- Those are two separate things. A player's shots are only about our offense. You can't see who \
-is getting beaten on defense, so never tie the defense to a player.
+- Compare team rates to team rates only. Don't compare a player's change with the team's. \
+A player's makes and attempts show neither defensive assignments nor who handled the ball.
 - Compare accuracy, not volume. We have counts, not possessions. They cannot establish even \
 that the shot or free throw frequency stayed the same. We can't see fatigue or shot quality.
 - Never say it is or isn't luck. This many games can't settle that, so say it could be either.
@@ -74,7 +74,10 @@ _LUCK = re.compile(
 )
 _BACKWARDS = re.compile(r"\b(?:up|down) from [\d.]+%?(?: of \d+)?(?: \w+){0,2} this season\b", re.I)
 _BLAMED = re.compile(
-    r"\b(?:defense|stops)\b.*\b(?:shows up|because of|starts with|down to)\b", re.I
+    r"\b(?:defense|stops)\b.*\b(?:shows up|because of|starts with|down to)\b|"
+    r"\b(?:bigger|smaller|larger|greater) (?:change|swing|drop|jump) than\b|"
+    r"\b(?:has|had|gets?|handles?) the ball (?:late|all along|in the clutch)\b",
+    re.I,
 )
 # Neither tally has a possessions denominator. Stability is a frequency claim too.
 _FREQUENCY = re.compile(

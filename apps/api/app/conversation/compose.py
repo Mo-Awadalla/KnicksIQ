@@ -82,8 +82,11 @@ async def compose(
             blocked = sum(not ok for _, ok in pieces)
         reply = team_talk.finished(pieces)
         if blocked and sheet and reply and (requested := sheet.named(turn.attempt.message)):
-            if not set(requested).intersection(sheet.named(reply)) and sheet.fallback(requested):
-                reply = ""
+            # Trimming a player's only evidence can leave just an unsupported verdict.
+            if len(requested) == 1 and (
+                requested[0] not in sheet.named(reply) or not any(c.isdigit() for c in reply)
+            ):
+                reply = sheet.fallback(requested) or reply
         # Check what would actually be sent, after invalid sentences have been removed.
         if previous and normalize_text(reply) == previous:
             reply = ""

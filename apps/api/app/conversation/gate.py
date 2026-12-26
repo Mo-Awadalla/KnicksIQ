@@ -213,7 +213,8 @@ _MARKET_CLAIM = re.compile(
 _TRADE_CONTEXT_CLAIM = re.compile(
     r"(?:\b(?:is|are|was|were|remains?|made)|['’](?:s|re)) "
     r"(?:(?:reportedly|now|still|currently|not|already) )*"
-    r"(?:unavailable|available|on the block|open to (?:a trade|offers)|a free agent|"
+    r"(?:unavailable|available|untouchable|(?:a |an )?(?:more |less )?(?:gettable|obtainable)|"
+    r"on the block|open to (?:a trade|offers)|a free agent|"
     r"asking for|willing to (?:trade|move|accept))\b|"
     r"\b(?:we|they|the knicks) can (?:get|land|acquire) .{1,50} for\b|"
     r"\b(?:they|his team|the \w+) (?:want|demand|would accept|will take) "
