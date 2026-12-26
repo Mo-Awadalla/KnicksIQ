@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import asyncpg
+from app.services.releases import activate_locked_release, lock_release_activation
 from qdrant_client import QdrantClient
 
 from tools.radar.chat_archive import stage_archive
@@ -123,23 +124,16 @@ async def _archive_version(
     return archive[0]["version"]
 
 
-async def _publish_chat(
-    db: asyncpg.Connection,
-    source: Path,
-    season: str,
-    rows: list[dict[str, Any]],
-    events: list[tuple[Any, ...]],
-    generation: str,
-    metadata: dict[str, Any],
-) -> tuple[str, bool]:
+async def _activate_chat(
+    db: asyncpg.Connection, season: str, version: str, rows: list[dict[str, Any]]
+) -> bool:
     previous = await db.fetchrow(
         "SELECT id,version,season FROM public.dataset_releases WHERE status='active'"
     )
     if not previous or previous["season"] > season:
         raise ValueError("Missing active archive or attempted season regression")
-    version = await stage_archive(db, season, rows, events, source, generation, metadata)
     if previous["version"] == version:
-        return version, False
+        return await activate_locked_release(db, previous["id"])
     target = await db.fetchval(
         "SELECT id FROM public.dataset_releases WHERE version=$1 AND validation_passed "
         "AND season=$2 AND status='staged'",
@@ -162,15 +156,10 @@ async def _publish_chat(
         target,
     ):
         raise ValueError("A completed game or verified play feed disappeared")
-    await db.execute(
-        "UPDATE public.dataset_releases SET status='superseded' WHERE id=$1", previous["id"]
-    )
-    await db.execute(
-        "UPDATE public.dataset_releases SET status='active',activated_at=now() WHERE id=$1", target
-    )
+    await activate_locked_release(db, target)
     if await _archive_version(db, season, rows) != version:
         raise ValueError("Public archive and radar input disagree")
-    return version, True
+    return True
 
 
 async def publish(
@@ -218,9 +207,7 @@ async def publish(
     try:
         async with db.transaction():
             if chat_source:
-                await db.execute(
-                    "SELECT pg_advisory_xact_lock(hashtext('knicksiq:active-release'))"
-                )
+                await lock_release_activation(db)
             await db.execute("SELECT pg_advisory_xact_lock(19779, 1427)")
             if not (chat_source and remote):
                 await db.execute(Path(__file__).with_name("schema.sql").read_text())
@@ -236,9 +223,10 @@ async def publish(
                 raise ValueError("Insufficient SQL storage headroom for staging a season")
             published = False
             if chat_source:
-                version, published = await _publish_chat(
-                    db, chat_source, season, rows, events, generation, metadata
+                version = await stage_archive(
+                    db, season, rows, events, chat_source, generation, metadata
                 )
+                published = await _activate_chat(db, season, version, rows)
                 missing = await db.fetch(
                     """SELECT g.nba_game_id FROM games g
                        JOIN dataset_releases d ON d.id=g.release_id

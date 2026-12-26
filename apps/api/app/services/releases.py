@@ -2,42 +2,73 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import Any
 
+import asyncpg
 from app.core.config import get_settings
 from app.models.box_score import PlayerGameStat
 from app.models.dataset_release import DatasetRelease
 from app.models.game import Game
 from app.models.player import Player
 from app.models.team import Team
-from sqlalchemy import exists, or_, select, text, update
+from sqlalchemy import exists, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+_ACTIVATION_LOCK = "SELECT pg_advisory_xact_lock(hashtext('knicksiq:active-release'))"
 
 
 async def activate_release(db: AsyncSession, release: DatasetRelease) -> None:
-    """Publish one validated release inside the caller's transaction.
+    """Activate a bundle or roll back to an earlier one inside the caller's transaction."""
+    await lock_release_activation(db)
+    await activate_locked_release(db, release.id)
 
-    Candidate-row locks cannot serialize different candidates, including when
-    there is no active row yet. PostgreSQL callers share a transaction lock;
-    SQLite already serializes writers. Callers must not lock candidates first.
-    """
-    if not release.validation_passed:
+
+async def lock_release_activation(db: AsyncSession | asyncpg.Connection) -> None:
+    """Serialize publishers even on first activation. Always take this before the Radar lock."""
+    if isinstance(db, AsyncSession):
+        if db.get_bind().dialect.name == "postgresql":
+            await db.execute(text(_ACTIVATION_LOCK))
+        return
+    if not db.is_in_transaction():
+        raise ValueError("Release activation requires a caller transaction")
+    await db.execute(_ACTIVATION_LOCK)
+
+
+async def activate_locked_release(db: AsyncSession | asyncpg.Connection, release_id: int) -> bool:
+    """Recheck validation and switch rows within the caller's serialized transaction."""
+    sqlite = isinstance(db, AsyncSession) and db.get_bind().dialect.name == "sqlite"
+    table = "dataset_releases" if sqlite else "public.dataset_releases"
+    param = ":target" if isinstance(db, AsyncSession) else "$1"
+    candidate = f"SELECT status FROM {table} WHERE id={param} AND validation_passed"
+    if not sqlite:
+        candidate += " FOR UPDATE"
+    if isinstance(db, AsyncSession):
+        status = await db.scalar(text(candidate), {"target": release_id})
+    else:
+        if not db.is_in_transaction():
+            raise ValueError("Release activation requires a caller transaction")
+        status = await db.fetchval(candidate, release_id)
+    if status is None:
         raise ValueError("Only a validated release can be activated")
-    if db.get_bind().dialect.name == "postgresql":
-        await db.execute(text("SELECT pg_advisory_xact_lock(hashtext('knicksiq:active-release'))"))
-    await db.execute(
-        update(DatasetRelease)
-        .where(DatasetRelease.status == "active", DatasetRelease.id != release.id)
-        .values(status="superseded")
+    if status == "active":
+        return False
+
+    now = "CURRENT_TIMESTAMP" if sqlite else "statement_timestamp()"
+    supersede = f"UPDATE {table} SET status='superseded', updated_at={now} WHERE status='active'"
+    promote = (
+        f"UPDATE {table} SET status='active', activated_at={now}, updated_at={now} WHERE id={param}"
     )
-    # The object may have been read as active before another activation superseded
-    # it. An unconditional SQL write avoids a stale ORM value suppressing the update.
-    await db.execute(
-        update(DatasetRelease)
-        .where(DatasetRelease.id == release.id)
-        .values(status="active", activated_at=datetime.now(UTC))
-    )
+    if isinstance(db, AsyncSession):
+        # Populate both rows in the identity map, including a previously active release.
+        for sql in (supersede, promote):
+            changed = select(DatasetRelease).from_statement(text(sql + " RETURNING *"))
+            await db.execute(
+                changed.execution_options(populate_existing=True), {"target": release_id}
+            )
+    else:
+        await db.execute(supersede)
+        await db.execute(promote, release_id)
+    return True
 
 
 def enforces_active_release() -> bool:

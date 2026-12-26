@@ -117,10 +117,11 @@ listing or delete endpoint. New chat abandons the capability.
 
 ## Development-only routes
 
-The development router adds `GET /health`, `GET /health/rag` and the admin job
-routes. Postgame reports are generated offline with
-`python -m app.services.report_generator GAME_ID`. Production data is loaded
-only through the validated release CLI.
+The development router adds `GET /health` and `GET /health/rag`. Run ingestion
+offline with `uv run --package knicksiq-worker knicksiq-cache-season`.
+Postgame reports are generated offline with
+`python -m app.services.report_generator GAME_ID`. Production data is published
+through validated release bundles or the nightly Radar refresh.
 
 ## Errors and tracing
 

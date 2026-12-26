@@ -27,9 +27,11 @@ API does not run migrations or mutate archive data at startup. Because Render's
 Free tier does not support pre-deploy commands, the release operator runs the
 expand-only Alembic migration against Neon before deployment.
 
-Bundle loading and deployment share `activate_release`. PostgreSQL activation
-uses a transaction-scoped advisory lock before superseding the previous release;
-locking individual candidates alone does not prevent two concurrent active releases.
+Bundle loading and nightly Radar publication share a transaction-scoped PostgreSQL
+lock and switch to a validated release atomically. The bundle CLI can reactivate
+a previous release for rollback. Nightly publication requires a current archive,
+rejects retired candidates and older seasons, and preserves completed games and
+verified play feeds within the same season.
 
 ## Runtime request flow
 
@@ -68,9 +70,8 @@ dataset_releases
 Teams and players supply entity metadata. Documents/chunks support offline
 index generation. Jobs exist for offline/development workflows only.
 
-Offline jobs persist their SQL status row before RQ publication. Only a queued job
-may start, and work completion requires a started job. Publication failure may fail
-a still-queued job without overwriting a claimed one. Terminal jobs cannot restart.
+The CLI registers jobs in SQL and runs them directly. Only a queued job may
+start, and work completion requires a started job. Terminal jobs cannot restart.
 Event replacement and feature detection lock the same game row.
 Replacing events invalidates cached runs and bad stretches in the same transaction.
 The season-cache CLI still gates overall readiness on successful analysis and RAG

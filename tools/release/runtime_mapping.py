@@ -29,7 +29,6 @@ for _secret in (
     "AI_API_KEY",
     "QDRANT_URL",
     "QDRANT_API_KEY",
-    "ADMIN_API_KEY",
 ):
     os.environ.pop(_secret, None)
 if str(API_ROOT) not in sys.path:

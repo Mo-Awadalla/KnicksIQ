@@ -116,7 +116,7 @@ Index: `(game_id, period)` for run queries.
 | id             | varchar(64)  | Primary key (uuid4 hex)              |
 | job_type       | varchar(64)  | ingest_games / detect_runs / etc.    |
 | status         | enum         | queued / started / finished / failed |
-| queue          | varchar(64)  | RQ queue name                        |
+| queue          | varchar(64)  | Historical queue; CLI uses `default` |
 | enqueued_by    | varchar(64)  | User/system id, nullable             |
 | payload_json   | text         | Job input parameters                 |
 | result_json    | text         | Job output, nullable                 |

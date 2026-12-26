@@ -1,9 +1,4 @@
-"""Job ORM model — tracks background work for the API to expose status.
-
-Written by the worker; read by the API. The worker runs jobs via
-RQ (Redis-backed), but persists high-level status here so the API
-can serve `/jobs/{id}` without depending on Redis.
-"""
+"""Persistent audit record for offline CLI jobs."""
 
 from __future__ import annotations
 

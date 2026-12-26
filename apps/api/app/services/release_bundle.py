@@ -334,20 +334,25 @@ async def load_release_bundle(
     bundle = read_bundle(path, expected_sha256)
     validation = validate_bundle(bundle)
     manifest = bundle["manifest"]
-    existing = (
-        await db.execute(
-            select(DatasetRelease).where(DatasetRelease.version == manifest["version"])
-        )
-    ).scalar_one_or_none()
+    existing = await db.scalar(
+        select(DatasetRelease)
+        .where(DatasetRelease.version == manifest["version"])
+        .execution_options(populate_existing=True)
+    )
     if existing:
         if existing.manifest_sha256 != bundle["bundle_sha256"]:
             raise ReleaseValidationError("Version already exists with a different manifest")
-        if activate and existing.status != "active":
+        result = ReleaseLoadResult(
+            existing.id,
+            existing.version,
+            False,
+            activate or existing.status == "active",
+            validation["games"],
+        )
+        if activate:
             await activate_release(db, existing)
             await db.commit()
-        return ReleaseLoadResult(
-            existing.id, existing.version, False, existing.status == "active", validation["games"]
-        )
+        return result
 
     release = DatasetRelease(
         version=manifest["version"],
@@ -430,5 +435,6 @@ async def load_release_bundle(
 
     if activate:
         await activate_release(db, release)
+    result = ReleaseLoadResult(release.id, release.version, True, activate, len(games))
     await db.commit()
-    return ReleaseLoadResult(release.id, release.version, True, activate, len(games))
+    return result

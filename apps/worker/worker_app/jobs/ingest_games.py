@@ -1,7 +1,7 @@
 """Job: ingest a list of games (or refresh from the upstream data source).
 
 Pulls games for a given season from the data source and upserts them
-into the database. Emits a summary result that the API can surface.
+into the database. Returns the ingestion summary to the CLI.
 """
 
 from __future__ import annotations
@@ -41,12 +41,7 @@ async def ingest_games(
     season: str | None = None,
     include_playoffs: bool = False,
 ) -> dict[str, Any]:
-    """Ingest games from the data source.
-
-    The job_id is created by the API (returned from POST /jobs/ingest/games)
-    so the API can stream status back. The worker updates the Job row
-    to track progress.
-    """
+    """Ingest games and record progress against the CLI's registered job."""
     source = get_data_source(get_settings(), API_SEED_DIR)
     seasons = [season] if season else source.list_seasons()
 

@@ -71,10 +71,6 @@ services:
         value: "true"
       - key: RAG_HYBRID_ENABLED
         value: "true"
-      - key: RAG_RERANKER_ENABLED
-        value: "false"
-      - key: RAG_LLM_PLANNER_ENABLED
-        value: "true"
 
   - type: web
     name: knicksiq-web

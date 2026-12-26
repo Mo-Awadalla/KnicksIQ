@@ -167,7 +167,6 @@ def _child_environment(db_path: Path) -> dict[str, str]:
         "ANALYST_EVIDENCE_LOOP_ENABLED": "false",
         "RAG_QDRANT_ENABLED": "false",
         "RAG_HYBRID_ENABLED": "false",
-        "RAG_LLM_PLANNER_ENABLED": "false",
         "PUBLIC_CHAT_RATE_LIMIT_PER_MINUTE": "2",
         "PUBLIC_CHAT_RATE_LIMIT_PER_DAY": "100",
     }

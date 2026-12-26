@@ -1,19 +1,14 @@
-"""Tests for query-time RAG routing and evidence quality."""
+"""Possession boundaries and evidence quality."""
 
 from __future__ import annotations
 
 from datetime import date
 from types import SimpleNamespace
 
-import pytest
 from app.services.possession_chunks import (
     build_possession_chunks,
     expand_neighboring_sequences,
 )
-from app.services.table_rag import answer_table_question
-from app.services.table_rag_games import _dedupe_games
-from app.services.table_rag_sandbox import TableRagSandboxError, validate_table_expression
-from sqlalchemy import text
 
 
 def _game() -> SimpleNamespace:
@@ -28,20 +23,6 @@ def _game() -> SimpleNamespace:
         source_name="seed",
         source_url=None,
     )
-
-
-def _game_row(**kwargs) -> SimpleNamespace:
-    defaults = {
-        "id": 1,
-        "game_date": date(2026, 4, 3),
-        "home_team_id": "NYK",
-        "away_team_id": "CHI",
-        "home_score": 136,
-        "away_score": 96,
-        "data_status": "summary_only",
-    }
-    defaults.update(kwargs)
-    return SimpleNamespace(**defaults)
 
 
 def _event(**kwargs) -> SimpleNamespace:
@@ -284,59 +265,6 @@ def test_neighbor_expansion_happens_after_selection_and_merges_overlap():
     assert len(expanded) == 1
     assert expanded[0].metadata["citation_sequence_ids"] == [chunk.chunk_id for chunk in chunks]
     assert len(expanded[0].rows) == 4
-
-
-def test_table_rag_sandbox_rejects_imports_and_blocked_modules():
-    with pytest.raises(TableRagSandboxError):
-        validate_table_expression("__import__('os').system('echo bad')")
-    with pytest.raises(TableRagSandboxError):
-        validate_table_expression("os.system()")
-    with pytest.raises(TableRagSandboxError):
-        validate_table_expression("shutil.rmtree()")
-    assert validate_table_expression("wins()")
-
-
-def test_table_rag_dedupes_seed_and_source_rows_preferring_event_ready():
-    rows = [
-        _game_row(id=1, data_status="summary_only"),
-        _game_row(id=2, data_status="events_ready"),
-        _game_row(
-            id=3,
-            game_date=date(2026, 4, 6),
-            home_team_id="ATL",
-            away_team_id="NYK",
-            home_score=105,
-            away_score=108,
-            data_status="summary_only",
-        ),
-    ]
-    deduped = _dedupe_games(rows)
-    assert [row.id for row in deduped] == [2, 3]
-
-
-async def test_table_rag_does_not_mutate_source_tables(db_session):
-    before = (
-        await db_session.execute(
-            text(
-                "select "
-                "(select count(*) from games), "
-                "(select count(*) from game_events), "
-                "(select count(*) from players)"
-            )
-        )
-    ).one()
-    await answer_table_question(db_session, "How many total points?", season="2025-26")
-    after = (
-        await db_session.execute(
-            text(
-                "select "
-                "(select count(*) from games), "
-                "(select count(*) from game_events), "
-                "(select count(*) from players)"
-            )
-        )
-    ).one()
-    assert after == before
 
 
 def test_possession_evidence_carries_missing_scores_and_preserves_score_corrections():

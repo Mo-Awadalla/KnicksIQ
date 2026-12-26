@@ -24,7 +24,6 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    app_name: str = "knicksiq-api"
     environment: str = Field(default="development")
     debug: bool = False
     test_mode: bool = False
@@ -49,13 +48,10 @@ class Settings(BaseSettings):
     public_web_origin: str = "http://localhost:5173"
     ip_hash_secret: str = "development-only-change-me"
 
-    admin_api_key: str | None = None
-
     ai_provider: str = "mock"
     ai_base_url: str = "https://api.openai.com/v1"
     ai_api_key: str | None = None
     ai_chat_model: str = "deepseek/deepseek-v4.1-flash"
-    ai_embedding_model: str = "text-embedding-3-small"
     ai_request_timeout_seconds: float = 20.0
     ai_reasoning_effort: Literal["none", "minimal", "low", "medium", "high"] | None = None
 
@@ -71,8 +67,6 @@ class Settings(BaseSettings):
     analyst_radar_enabled: bool = False
     rag_qdrant_cloud_inference: bool = False
     rag_hybrid_enabled: bool = False
-    rag_reranker_enabled: bool = False
-    rag_llm_planner_enabled: bool = True
     rag_qdrant_vector_size: int = 384
     rag_qdrant_games_collection: str = "knicks_games"
     rag_qdrant_possessions_collection: str = "knicks_possessions"
@@ -83,13 +77,7 @@ class Settings(BaseSettings):
     rag_embedding_device: str | None = None
     rag_embedding_batch_size: int = 64
     rag_embedding_max_seq_length: int = 128
-    rag_reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
-    rag_retrieval_limit: int = 5
-    rag_rerank_limit: int = 20
-    rag_lexical_candidate_limit: int = Field(default=30, ge=1, le=200)
-    rag_dense_candidate_limit: int = Field(default=30, ge=1, le=200)
     rag_fused_candidate_limit: int = Field(default=20, ge=1, le=100)
-    rag_final_evidence_limit: int = Field(default=5, ge=1, le=20)
     rag_rrf_k: int = Field(default=60, ge=1, le=1000)
     rag_lexical_weight: float = Field(default=1.25, ge=0)
     rag_dense_weight: float = Field(default=1.0, ge=0)
@@ -103,20 +91,8 @@ class Settings(BaseSettings):
             "possessions": 1.1,
         }
     )
-    rag_true_hybrid_enabled: bool = False
-    rag_query_resolution_v2_enabled: bool = False
     rag_contextual_event_windows_enabled: bool = False
-    rag_neighbor_expansion_enabled: bool = False
-    rag_weighted_fusion_enabled: bool = False
-    rag_result_diversity_enabled: bool = False
-    player_pattern_facts_enabled: bool = False
-    rag_typed_grounding_enabled: bool = False
-    rag_conditional_generation_enabled: bool = False
-    rag_conditional_reranker_enabled: bool = False
-    rag_structured_conversation_state_enabled: bool = False
-    rag_generation_max_input_tokens: int = Field(default=4000, ge=256, le=32000)
     rag_generation_max_output_tokens: int = Field(default=500, ge=64, le=4000)
-    rag_planner_confidence_threshold: float = 0.7
     analyst_deadline_seconds: float = Field(default=30, gt=0, le=30)
     analyst_max_model_calls: int = Field(default=6, ge=2, le=6)
     analyst_max_tool_rounds: int = Field(default=2, ge=1, le=2)
