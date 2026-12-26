@@ -128,18 +128,18 @@ async def event_window(tools: AnalystTools) -> ToolResult | None:
     sources = requested_sources(tools.question)
     if sources and "possessions" not in sources:
         return None
-    if (
-        scope is None
-        or scope.operation_reason
+    if scope is None or scope.operation_reason or scope.comparison is not None:
+        return None
+    moment = moment_from_question(tools.question, scope.periods)
+    # A period and clock identify the actual play, not a whole-quarter total
+    # or a potentially truncated excerpt from the surrounding possession.
+    if scope.operation is not None and not (
+        (scope.operation == "period_scoring" and moment is not None)
         or (
-            scope.operation is not None
-            and not (
-                scope.operation == "player_metric"
-                and PLAY_EXAMPLE.search(tools.question)
-                and not (scope.metric or scope.stat or scope.threshold)
-            )
+            scope.operation == "player_metric"
+            and PLAY_EXAMPLE.search(tools.question)
+            and not (scope.metric or scope.stat or scope.threshold)
         )
-        or scope.comparison is not None
     ):
         return None
     if scope.requires_clarification and not scope.game_ids:
@@ -153,7 +153,6 @@ async def event_window(tools: AnalystTools) -> ToolResult | None:
     ):
         return None
     duration = _DURATION.search(tools.question)
-    moment = moment_from_question(tools.question, scope.periods)
     half = re.search(r"\b(first|second) half\b", tools.question, re.I)
     regulation = re.search(r"\bregulation\b", tools.question, re.I)
     overtime = re.search(

@@ -111,6 +111,22 @@ async def event_turn(runtime, rows, question, model_reply="[[f1]]", prefetch=Fal
     return facts, snapshot["exchanges"][0]["reply"]
 
 
+async def test_exact_scoring_instant_is_not_buried_in_the_surrounding_possession(runtime):
+    facts, reply = await event_turn(
+        runtime,
+        [
+            (4, "00:31", "Prior basket.", 98, 98),
+            (4, "00:08", "Brunson 3PT (Hart assist).", 101, 98),
+        ],
+        "In the Knicks game against Boston on January 1, 2026, describe the final made "
+        "field goal in the fourth quarter, at 00:08, and the score immediately afterward.",
+    )
+    assert facts["status"] == "found" and reply["status"] == "complete"
+    assert "Q4 00:08: Brunson 3PT (Hart assist)." in reply["text"]
+    assert "BOS 98, NYK 101" in reply["text"]
+    assert "00:31" not in reply["text"]
+
+
 async def test_prefetch_discloses_truncated_event_window_to_writer(runtime):
     rows = [
         (4, "01:50", "Early quarter shot.", 100, 98),
