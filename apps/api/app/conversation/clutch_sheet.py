@@ -118,7 +118,7 @@ def _team_line(season: SeasonClutch, opening: str, when: str) -> Line:
             values[key] = tally.rate
     if when == "this season":
         values.update(points=ours.points, allowed=theirs.points)
-    return Line(line, values, records={"record": Record(season.won, season.lost)})
+    return Line(line, values, records={"clutch_record": Record(season.won, season.lost)})
 
 
 def _player_line(tally: Tally | None) -> Line:

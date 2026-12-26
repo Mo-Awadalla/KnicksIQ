@@ -39,10 +39,11 @@ _COMPLETE = re.compile(
     re.I,
 )
 _TREND = re.compile(r"(?P<now>\d+\.\d+)%?[^.;\d]*?\b(?P<way>up|down) from (?P<last>\d+\.\d+)", re.I)
-_CLOSE = re.compile(r"\b(?:close|tight|five|5) ?(?:games|points|or fewer|or less)\b", re.I)
+_CLOSE = re.compile(r"\b(?:(?:close|tight) games|(?:five|5) (?:points|or fewer|or less))\b", re.I)
 _WIDE = re.compile(r"\b(?:ten|10) (?:points )?or more\b|\bblowouts?\b", re.I)
 _LABELS = re.compile(r"\b(?:last|their|by) (?:10|5)\b|\b(?:10|5) (?:games|points|or)\b", re.I)
 _WINDOWS = {
+    "clutch_record": re.compile(r"\b(?:clutch|crunch time)\b", re.I),
     "close_record": _CLOSE,
     "blowout_record": _WIDE,
     "home_record": re.compile(r"\bat home\b", re.I),
@@ -57,6 +58,26 @@ _UNIT = re.compile(
     re.I,
 )
 _PLUS_MINUS = re.compile(r"\bplus[- ]minus(?: (?:is|of|at))? $", re.I)
+_RECORD_BOUNDARY = re.compile(r"\d+-\d+|[,;]| and ", re.I)
+
+
+def _compared_rates(text: str) -> dict[int, tuple[str, int]]:
+    """In parallel lists, an omitted unit repeats the unit in the same position."""
+    if text.count("%") < 2 or not (split := _PAST.search(text)):
+        return {}
+    now, last = [], []
+    for number in _NUMBER.finditer(text):
+        if number["percent"]:
+            (now if number.start() < split.start() else last).append(number)
+    if len(now) != len(last):
+        return {}
+    pairs = {}
+    for current, previous in zip(now, last, strict=True):
+        unit = _UNIT.match(text, current.end())
+        if unit and unit.lastgroup in _RATES:
+            pairs[current.start()] = (unit.lastgroup, 0)
+            pairs[previous.start()] = (unit.lastgroup, 1)
+    return pairs
 
 
 _THREE_TALK = re.compile(
@@ -133,7 +154,11 @@ def unqualified(text: str, claim: re.Pattern[str]) -> bool:
     text = text.replace("\u2019", "'")
     for match in claim.finditer(text):
         # A claim can span a conjunction. Only split the qualifying context before it.
-        context = _CONTRAST.split(text[: match.start()])[-1] + match[0]
+        before = text[: match.start()]
+        # The purpose of a proposed play ("I'd ..., so ...") is still hypothetical.
+        if before.lower().lstrip().startswith(("i'd ", "i would ")):
+            before = before.replace(", so ", " so ")
+        context = _CONTRAST.split(before)[-1] + match[0]
         if not _QUALIFIED.search(context) and not re.match(
             r",?\s*(?:i|we) (?:can't tell|can't see|don't know)\b", text[match.end() :], re.I
         ):
@@ -176,6 +201,11 @@ class Line:
     values: Mapping[str, float] = field(default_factory=dict)
     records: Mapping[str, Record] = field(default_factory=dict)
     player: PlayerSeason | None = None
+
+    def record(self, key: str) -> Record | None:
+        if key == "record" and "clutch_record" in self.records:
+            key = "clutch_record"
+        return self.records.get(key)
 
     def matches(self, match: re.Match[str], metric: str | None) -> bool:
         value = float((match["sign"] or "") + match["value"])
@@ -260,8 +290,7 @@ class Sheet:
         past = bool(re.search(r"\b(?:last (?:season|year)|a year ago)\b", sentence, re.I))
         if len(windows) > 1 or (past and re.search(r"\bthis (?:season|year)\b", sentence, re.I)):
             return None
-        records = self.team[past].records
-        record = records.get(windows[0] if windows else "record")
+        record = self.team[past].record(windows[0] if windows else "record")
         return record.won - record.lost if record and record.games else None
 
     def supports(self, sentence: str, subjects: Sequence[str], known: Sequence[str] = ()) -> bool:
@@ -290,8 +319,12 @@ class Sheet:
         periods = (0,) if not past else (1,) if _LAST_ONLY.search(sentence) else (0, 1)
         records = [self.team[i].records for i in periods]
         for match in _RECORD.finditer(sentence):
-            after = re.split(r"\d+-\d+|[,;]| and ", sentence[match.end() :])[0]
-            kind = next((key for key, pattern in _WINDOWS.items() if pattern.search(after)), None)
+            after = _RECORD_BOUNDARY.split(sentence[match.end() :], maxsplit=1)[0]
+            before = _RECORD_BOUNDARY.split(sentence[: match.start()])[-1]
+            kind = next(
+                (key for side in (after, before) for key, p in _WINDOWS.items() if p.search(side)),
+                None,
+            )
             if not any(
                 str(record) == match[0] and (not kind or key == kind)
                 for window in records
@@ -299,9 +332,14 @@ class Sheet:
             ):
                 return False
         rest = _LABELS.sub(" ", _RECORD.sub(" ", sentence))
+        paired = _compared_rates(rest) if past and len(set(named)) == 1 else {}
         for match in _NUMBER.finditer(rest):
             unit = _UNIT.match(rest, match.end())
             metric = unit.lastgroup if unit else None
+            sample = periods
+            if pair := paired.get(match.start()):
+                metric = metric or pair[0]
+                sample = (pair[1],)
             before = rest[: match.start()]
             if _PLUS_MINUS.search(before):
                 metric = "plus_minus"
@@ -328,10 +366,10 @@ class Sheet:
             people = () if metric in {"allowed", "missing"} else named
             if len(people) > 1:
                 people = self.named(rest[: match.start()])[-1:] or named[:1]
-            sources = [self.players[name][i] for name in people for i in periods]
+            sources = [self.players[name][i] for name in people for i in sample]
             if not people or not metric:
-                sources.extend(self.team[i] for i in periods)
-                if 0 in periods:
+                sources.extend(self.team[i] for i in sample)
+                if 0 in sample:
                     sources.append(self.league)
             if any(source.matches(match, metric) for source in sources):
                 continue

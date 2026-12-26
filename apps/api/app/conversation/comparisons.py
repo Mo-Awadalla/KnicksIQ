@@ -42,7 +42,8 @@ if the reply doesn't say or clearly mean one of these stats. Most replies have n
 - quote: copy the exact ranking clause from the reply, including the player and stat if named.
 - who: a player's full name, or "team".
 - stat for a player: three_pct, threes (attempts), ts (true shooting), points, minutes, rebounds, \
-assists, plus_minus. For the team: record, close_record, blowout_record, home_record, road_record, \
+assists, plus_minus. For the team: record, clutch_record, close_record (final margin within five), \
+blowout_record, home_record, road_record, \
 last10_record, winning_teams_record.
 - season: "now", "last", or "change" when it is about who rose or fell the most.
 - relation: "highest", "lowest", "above", "below", "only_up" or "only_down".
@@ -171,7 +172,7 @@ _UNSEEN = "Separate a possible explanation from what was observed. The box score
 
 
 def _record(sheet: Sheet, stat: str, season: str) -> tuple[str, float] | None:
-    record = sheet.team[season == "last"].records.get(stat)
+    record = sheet.team[season == "last"].record(stat)
     return (str(record), record.won / record.games) if record and record.games else None
 
 

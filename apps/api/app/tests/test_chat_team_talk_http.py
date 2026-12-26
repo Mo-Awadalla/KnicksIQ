@@ -81,10 +81,8 @@ async def test_the_chat_is_told_both_seasons_and_every_kind_of_record(runtime):
         "The clutch record flipped (1-7 vs 6-2 last season).",
         "The Knicks went 1-7 in the clutch.",
         "On the road the Knicks went 9-11.",
-        "Hart is at 20.0% from three and 50.0% true shooting, "
-        "versus 20.0% and 50.0% last season.",
-        "Hart is at 50.0% true shooting and 20.0% from three, "
-        "versus 40.0% and 50.0% last season.",
+        "Hart is at 20.0% from three and 50.0% true shooting, versus 20.0% and 50.0% last season.",
+        "Hart is at 50.0% true shooting and 20.0% from three, versus 40.0% and 50.0% last season.",
         "Bridges is at 10.0 points a game, up from 14.0 last season.",
         "Bridges scored forty against Boston.",
         "Towns grabbed one rebound.",
@@ -114,10 +112,8 @@ async def test_same_numbers_are_valid_for_the_right_metrics_and_players(runtime)
 @pytest.mark.parametrize(
     "draft",
     [
-        "Hart is at 50.0% true shooting and 20.0% from three, "
-        "versus 50.0% and 40.0% last season.",
-        "Hart is at 20.0% from three and 50.0% true shooting, "
-        "versus 40.0% and 50.0% last season.",
+        "Hart is at 50.0% true shooting and 20.0% from three, versus 50.0% and 40.0% last season.",
+        "Hart is at 20.0% from three and 50.0% true shooting, versus 40.0% and 50.0% last season.",
         "Hart is at 50.0% true shooting and 20.0% from three, "
         "versus 40.0% from three and 50.0% true shooting last season.",
         "We're 1-7 in close games, after going 6-2 last season.",

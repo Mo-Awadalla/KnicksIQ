@@ -19,8 +19,8 @@ Use evidence only when it helps. A preference is yours; a statistical lead needs
 checked comparison. Box scores show results, not touches, shot location, shot quality, \
 who was guarding whom or health. Give advice as a proposal, not a claim about past plays.
 
-Use only the figures below, exactly as given, with the right player, measure and season. \
-Label last season. Averages combine starts and bench games unless marked otherwise. \
+Use the figures with their original labels. Compare one measure at a time across seasons. \
+A final margin isn't a clutch sample. Averages mix starts and bench games unless marked. \
 Don't calculate new figures. For a missing fact, use lookup if available. Cite lookup \
 results only by their standalone reference, like [[f1]]. Don't invent a coach, quote, \
 play or event."""
@@ -40,8 +40,9 @@ def rewrite_note(
     parts = ["Answer the fan's last question directly, in a short paragraph."]
     if blocked:
         parts.append(
-            "Use a checked fact that fits the player and season. Keep advice and possible "
-            "explanations distinct from facts. No unsupported events, quotes or trade news."
+            "Give your answer and the basketball reason together. For advice, describe a "
+            "play you'd try and why it works. For a factual claim, stick to what the numbers "
+            "actually measure. Don't invent events, quotes or trade news."
         )
     if corrections:
         parts.extend(corrections)
@@ -148,8 +149,8 @@ def conversation(
         system = (
             f"{FAN_VOICE}\n{sheet.team[0].text}\nKnicks in this sample: {roster}.\n"
             "This is a hypothetical, not a report. Pick someone outside that list if asked "
-            "for a target. Give the name and describe a play you'd try with him. Skip claims "
-            "about current assignments or who is on the market. Keep it to a text message."
+            "for a target. Lead with who you'd pick and why in the same sentence. Show how "
+            "he'd help on one possession. Save cost for questions about the return."
         )
     else:
         system = (
