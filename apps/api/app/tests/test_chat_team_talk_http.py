@@ -291,6 +291,17 @@ async def test_trimming_an_incorrect_ranking_cannot_change_the_subject(runtime):
     assert all("Bridges" not in reply for reply in replies)
 
 
+async def test_two_unfounded_diagnoses_leave_a_comparison_and_its_limits(runtime):
+    [answer], _ = await talk(
+        runtime,
+        [text_call("His role has changed."), text_call("He's missing clean looks.")],
+        "Has Mikal just lost it or is it the way we use him?",
+    )
+    assert all(v in answer for v in ("Bridges", "10.0", "14.0", "25.0%", "40.0%")), answer
+    assert "last season" in answer.lower() and "role" in answer.lower(), answer
+    assert "role has changed" not in answer and "clean looks" not in answer
+
+
 async def test_started_and_reserve_counts_are_checked_separately(runtime):
     wrong = "Shamet made 15 starts."
     right = "Shamet made 5 starts and came off the bench 15 times."

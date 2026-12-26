@@ -48,6 +48,33 @@ async def test_a_rewrite_cannot_turn_shooting_or_minutes_into_an_explanation(cha
         assert await chat(WING, f"{SHOOTING} {draft}", f"{SHOOTING} {rewrite}") == SHOOTING
 
 
+async def test_proposing_a_change_does_not_verify_its_premise(chat):
+    for reason in (
+        "I'd put Hart on the ball since defenders tend to help off Hart.",
+        "I would send Hart to the rim because he's getting easier looks now.",
+    ):
+        assert await chat(WING, reason, SHOOTING) == SHOOTING
+
+    for idea in (
+        "I'd have Hart cut if his defender helps off him.",
+        "I'd try a cut because his defender might be helping off him.",
+        "I would start Hart because he's still grabbing 7.0 rebounds a game.",
+    ):
+        assert await chat(WING, idea) == idea
+
+
+async def test_inferences_from_individual_numbers_need_evidence_of_the_cause(chat):
+    for explanation in (
+        "His 7.0 rebounds a game show the defense and hustle are there.",
+        "His fall to 8.0 points a game is part of why we're 1-7 in close games.",
+    ):
+        review = json.dumps({"claims": [], "unseen": [explanation]})
+        assert await chat(WING, explanation, review, SHOOTING) == SHOOTING
+
+    opinion = "His 7.0 rebounds a game are why I'd still play him."
+    assert await chat(WING, opinion) == opinion
+
+
 async def test_a_read_is_not_a_claim_of_observed_coverage_or_blame(chat):
     for text in (
         "Hart still plays 31.0 minutes a game. I can't tell if his role changed.",
