@@ -48,7 +48,7 @@ _WINDOWS = {
 _UNIT = re.compile(
     r"\s+(?:(?P<three_pct>from (?:three|deep|3))|(?P<ts>true shooting|TS)|"
     r"(?P<minutes>minutes?)|(?P<points>points?|ppg)|(?P<rebounds>rebounds?|boards?)|"
-    r"(?P<assists>assists?)|(?P<games>games?)|(?P<threes>threes))\b",
+    r"(?P<assists>assists?)|(?P<games>games?)|(?P<starts>starts?)|(?P<threes>threes))\b",
     re.I,
 )
 _PLUS_MINUS = re.compile(r"\bplus[- ]minus(?: (?:is|of|at))? $", re.I)
@@ -68,7 +68,8 @@ _HEADCOUNT = re.compile(
     r"(?! (?:points?|rebounds?|boards?|assists?|steals?|blocks?|threes?|wins?|losses|games?))",
     re.I,
 )
-_BENCH_ONLY = re.compile(r"\b(?:off the bench|as a reserve|bench minutes)\b", re.I)
+_ROLE = re.compile(r"\b(?:off the bench|as a (?:reserve|starter)|bench minutes)\b", re.I)
+_ROLE_COUNT = re.compile(r"\b(?:\d+ starts?|off the bench \d+ times?)\b", re.I)
 _FORMER = re.compile(r"\b(?:thibs|thibodeau)\b", re.I)  # models still think he coaches here
 _MAKES = re.compile(r"\bmak(?:es|ing) (?:\w+ )?(?:fewer|more|less)\b", re.I)
 _MOVED = re.compile(
@@ -101,6 +102,10 @@ class Line:
     def matches(self, match: re.Match[str], metric: str | None) -> bool:
         value = float((match["sign"] or "") + match["value"])
         rounding = 0.5 if "." not in match["value"] else 0
+        if self.player and metric == "starts":
+            return value == self.player.starts
+        if self.player and metric == "bench_games":
+            return value == self.player.games - self.player.starts
         return any(
             (not metric or key == metric)
             and (not match["percent"] or key in _RATES)
@@ -142,6 +147,19 @@ class Sheet:
     def named(self, text: str) -> tuple[str, ...]:
         return named_players(self.players, text)
 
+    def role_basis(self, message: str, subjects: Sequence[str]) -> str | None:
+        """Explain an existing average without passing it off as a role-specific split."""
+        if len(subjects) != 1 or not _ROLE.search(message):
+            return None
+        player = self.players[subjects[0]][0].player
+        if not player or not 0 < player.starts < player.games:
+            return None
+        return (
+            f"That's across all {player.games} appearances for {player.full_name}: "
+            f"{player.starts} {'start' if player.starts == 1 else 'starts'} and "
+            f"{player.games - player.starts} off the bench. It's not a role-specific average."
+        )
+
     def record_margin(self, sentence: str) -> int | None:
         windows = [key for key, pattern in _WINDOWS.items() if pattern.search(sentence)]
         past = bool(re.search(r"\b(?:last (?:season|year)|a year ago)\b", sentence, re.I))
@@ -178,6 +196,10 @@ class Sheet:
             before = rest[: match.start()]
             if _PLUS_MINUS.search(before):
                 metric = "plus_minus"
+            elif before.lower().endswith("started "):
+                metric = "starts"
+            elif before.lower().endswith("off the bench "):
+                metric = "bench_games"
             elif metric == "points" and re.search(
                 r"\b(?:allow(?:ed|ing)?|gave up|giving up) $", before, re.I
             ):
@@ -231,7 +253,7 @@ class Sheet:
         if len(set(named)) != 1:
             return True
         name = named[0]
-        if _BENCH_ONLY.search(sentence) and re.search(r"\d", sentence):
+        if _ROLE.search(sentence) and re.search(r"\d", _ROLE_COUNT.sub(" ", sentence)):
             player = self.players[name][0].player
             if player and 0 < player.starts < player.games:
                 return False

@@ -204,6 +204,29 @@ async def test_mentioning_last_year_does_not_swap_the_season(runtime):
     assert "This season (2026-27) the Knicks are 9-11" in requests[1]["messages"][0]["content"]
 
 
+async def test_role_followup_keeps_the_fans_subject_not_the_other_player_in_the_reply(runtime):
+    first = "Shamet averages 12.0 points. Bridges is at 10.0."
+    wrong = "Shamet is averaging 12.0 points off the bench."
+    replies, _ = await talk(
+        runtime,
+        [text_call(first), text_call(wrong), text_call(wrong)],
+        "Is Shamet carrying the bench?",
+        "Is that as a reserve?",
+    )
+    assert replies[0] == first
+    assert "Shamet" in replies[1] and "5 starts" in replies[1] and "15" in replies[1]
+    assert "Bridges" not in replies[1] and "12.0 points off the bench" not in replies[1]
+
+
+async def test_started_and_reserve_counts_are_checked_separately(runtime):
+    wrong = "Shamet made 15 starts."
+    right = "Shamet made 5 starts and came off the bench 15 times."
+    replies, _ = await talk(
+        runtime, [text_call(wrong), text_call(right)], "What do you make of Shamet?"
+    )
+    assert replies == [right]
+
+
 async def test_a_stat_question_after_an_opinion_is_about_the_same_player(runtime):
     replies, requests = await talk(
         runtime, [text_call(OPINION)], QUESTION, "how many total points did he score this season?"

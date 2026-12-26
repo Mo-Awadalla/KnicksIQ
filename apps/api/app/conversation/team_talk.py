@@ -148,10 +148,17 @@ def finished(pieces: Sequence[tuple[str, bool]]) -> str:
 
 
 def last_subjects(sheet: Sheet, history: tuple[Exchange, ...], message: str) -> tuple[str, ...]:
-    texts = [message]
+    if named := sheet.named(message):
+        return named
     for exchange in reversed(history[-3:]):
-        texts += [exchange.reply.text or "", exchange.message]
-    return next((names for said in texts if (names := sheet.named(said))), ())
+        asked = sheet.named(exchange.message)
+        reply = exchange.reply
+        discussed = sheet.named(reply.text) if reply.status == "complete" else ()
+        if len(asked) == 1 and asked[0] in discussed:
+            return asked
+        if discussed or asked:
+            return discussed or asked
+    return ()
 
 
 def conversation(

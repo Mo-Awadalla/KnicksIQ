@@ -102,6 +102,8 @@ async def compose(
     if best or not sheet:
         return best
     fallback = sheet.fallback()
+    if earlier and not fallback:
+        fallback = sheet.role_basis(turn.attempt.message, turn.publication.subjects) or ""
     if previous and (not fallback or normalize_text(fallback) == previous):
         limit = sheet.qualification()
         if normalize_text(limit) == previous:
