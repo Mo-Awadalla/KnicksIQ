@@ -155,8 +155,9 @@ def unqualified(text: str, claim: re.Pattern[str]) -> bool:
     for match in claim.finditer(text):
         # A claim can span a conjunction. Only split the qualifying context before it.
         before = text[: match.start()]
-        # The purpose of a proposed play ("I'd ..., so ...") is still hypothetical.
+        # A proposal covers its intended effect, not the facts offered as its basis.
         if before.lower().lstrip().startswith(("i'd ", "i would ")):
+            before = re.split(r"\b(?:since|because)\b", before, flags=re.I)[-1]
             before = before.replace(", so ", " so ")
         context = _CONTRAST.split(before)[-1] + match[0]
         if not _QUALIFIED.search(context) and not re.match(
@@ -249,6 +250,11 @@ class Sheet:
                 f" That includes {player.starts} {'start' if player.starts == 1 else 'starts'} "
                 f"and {player.games - player.starts} off the bench."
             )
+        if last := self.players[subjects[0]][1].player:
+            line += f" Last season he averaged {last.metrics['points']:.1f} points per game"
+            if "three_pct" in last.metrics and "three_pct" in player.metrics:
+                line += f" and shot {last.metrics['three_pct']:.1f}% from three"
+            line += f" in {last.games} games. That alone can't tell us if his role changed."
         return line
 
     @property

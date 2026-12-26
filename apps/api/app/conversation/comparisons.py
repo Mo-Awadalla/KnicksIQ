@@ -102,7 +102,8 @@ def singles_out(text: str) -> bool:
 # The reviewer may flag an observation, not veto an opinion or an unrelated team stat.
 _OBSERVATION = re.compile(
     r"\b(?:corner|positioning|assignments?|usage|rotations?|coach(?:es|ing)?|staff|"
-    r"rhythm|confidence|health|injur\w*|legs|daring|matchups?|touches|wearing|effort|"
+    r"rhythm|confidence|health|injur\w*|legs|daring|matchups?|touches|wearing|effort|hustle|"
+    r"(?:reason|why|explains?) (?:we|he|they|the|our|this)|"
     r"catch[- ]and[- ]shoot|late[- ]clock|self[- ]created|shot profile|spot[- ]ups?|"
     r"helping off|holds? (?:the|our) \w+ defense together)\b",
     re.I,
