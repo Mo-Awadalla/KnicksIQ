@@ -169,6 +169,25 @@ async def test_one_players_slump_is_not_a_team_wide_decline(chat):
     assert await chat(WING, comparison) == comparison
 
 
+async def test_guarding_an_unnamed_opponent_does_not_rank_the_knicks(chat):
+    for idea in (
+        "I'd go after Herb Jones to throw at the other team's best scorer.",
+        "I'd put Hart on their best rebounder.",
+        "I'd blitz and force the ball out of the other team's best scorer's hands.",
+    ):
+        assert await chat(WING, idea) == idea
+
+    claim = "Bridges leads the team in scoring, so I'd have Hart guard their best scorer."
+    assert await chat(WING, claim, '{"claims":[]}', SHOOTING) == SHOOTING
+
+
+async def test_cutting_a_claim_also_cuts_a_condition_that_depends_on_it(chat):
+    advice = "I'd keep Hart in the rotation."
+    wrong = "His shooting will rebound to 80.0%. If it doesn't, then I'd trade him."
+    draft = f"{advice} {wrong}"
+    assert await chat(WING, draft, draft) == advice
+
+
 async def test_a_missing_or_uncheckable_extraction_cannot_clear_a_ranking(chat):
     claim = "Bridges leads the Knicks in scoring."
     draft = f"{SHOOTING} {claim}"
