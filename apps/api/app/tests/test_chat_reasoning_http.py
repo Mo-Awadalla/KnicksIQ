@@ -141,6 +141,7 @@ async def test_an_observed_rate_cannot_prove_positioning_or_coaching_intent(chat
         "That's a guy standing in the corner more.",
         "His minutes show the coaching staff still trusts him.",
         "The rise in attempts means defenses are daring him to shoot.",
+        "He's getting fewer catch-and-shoot looks and more late-clock ones.",
     ):
         extraction = json.dumps({"claims": [], "unseen": [claim]})
         answer = await chat(WING, f"{SHOOTING} {claim}", extraction, SHOOTING)
@@ -157,6 +158,13 @@ async def test_a_check_cannot_veto_an_opinion_or_a_different_sentence(chat):
         "If defenders are daring him to shoot, have him set a screen for Brunson.",
     ):
         assert await chat(WING, proposal) == proposal
+
+
+async def test_one_players_slump_is_not_a_team_wide_decline(chat):
+    wrong = "Our shooting is down across the board."
+    assert await chat(WING, wrong, SHOOTING) == SHOOTING
+    comparison = "Hart's shooting is down, but Shamet's is up."
+    assert await chat(WING, comparison) == comparison
 
 
 async def test_a_missing_or_uncheckable_extraction_cannot_clear_a_ranking(chat):

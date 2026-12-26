@@ -257,6 +257,20 @@ async def test_role_followup_keeps_the_fans_subject_not_the_other_player_in_the_
     assert len(requests) == 1  # The scope is already known.
 
 
+async def test_trimming_an_incorrect_ranking_cannot_change_the_subject(runtime):
+    claim = "Shamet has dropped the hardest in scoring."
+    draft = f"{claim} Bridges is at 10.0 points this season."
+    replies, _ = await talk(
+        runtime,
+        [text_call(draft), ranking(claim, "Landry Shamet")] * 2,
+        "Is Shamet carrying the bench?",
+        "Is that as a reserve?",
+    )
+    assert "Shamet" in replies[0] and "12.0 points" in replies[0], replies
+    assert "Shamet" in replies[1] and "5 starts" in replies[1] and "15" in replies[1], replies
+    assert all("Bridges" not in reply for reply in replies)
+
+
 async def test_started_and_reserve_counts_are_checked_separately(runtime):
     wrong = "Shamet made 15 starts."
     right = "Shamet made 5 starts and came off the bench 15 times."
