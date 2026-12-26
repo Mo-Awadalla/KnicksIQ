@@ -115,6 +115,29 @@ async def test_a_checked_comparison_is_not_discarded_for_its_figure_count(runtim
     assert len(requests) == 1
 
 
+async def test_a_new_take_can_reuse_two_verified_percentages(runtime):
+    first = "Hart is at 20.0% from three this season versus 40.0% last season."
+    second = "I'd use Hart as a cutter. He's at 20.0% from three after 40.0% last season."
+    replies, _ = await talk(
+        runtime,
+        [text_call(first), text_call(second), text_call("I'd bench him.")],
+        "What worries you about Hart?",
+        "What would you do with him?",
+    )
+    assert replies == [first, second]
+
+
+async def test_a_usage_opinion_can_reference_shot_attempts_but_not_invent_touches(runtime):
+    idea = "Bridges takes 10.0 field goal attempts a game. I'd run him off screens."
+    wrong = "Bridges gets 10.0 touches a game."
+    replies, _ = await talk(
+        runtime,
+        [text_call(wrong), text_call(idea)],
+        "Is Mikal being frozen out or should he just demand the ball more?",
+    )
+    assert replies == [idea]
+
+
 async def test_a_repeated_sentence_does_not_cost_the_fan_the_rest_of_the_answer(runtime):
     choice = "I'd stick with Bridges."
     reason = "Let him cut behind the defense instead of waiting in the corner."

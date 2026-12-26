@@ -290,15 +290,14 @@ async def test_a_checked_ranking_or_preference_keeps_its_reason(chat):
     ):
         assert await chat(WING, text, extraction(text, **fields)) == text
     opinion = "Hart would be my first choice. He's the best fit for me."
-    assert await chat(WING, opinion, '{"claims": []}') == opinion
+    assert await chat(WING, opinion) == opinion
     fact = "Brunson leads the team in scoring."
     mixed = f"{fact} {opinion}"
     assert await chat(WING, mixed, extraction(fact, who="Jalen Brunson")) == mixed
-    assert await chat(WING, opinion, "truncated") == opinion
     for text in (
         "Hart is scoring fewer points than last season.",
         "I can't tell who leads the league in scoring.",
         "Shamet is shooting better from three than last season.",
         "My second choice would be Hart for his rebounding.",
     ):
-        assert await chat(WING, text, '{"claims": []}') == text
+        assert await chat(WING, text) == text

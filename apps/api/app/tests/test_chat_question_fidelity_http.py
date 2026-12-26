@@ -155,6 +155,56 @@ async def test_ordinary_opinion_is_not_mistaken_for_a_statistic(runtime):
     assert answer == take
 
 
+async def test_playing_less_is_a_judgment_until_a_measure_is_requested(runtime):
+    await two_seasons(runtime.url)
+    first = "I'd look at his minutes and his shot separately."
+    follow = "Bridges is at 12.9 points per 36 minutes. I'd still worry about his shot."
+    assert await conversation(
+        runtime,
+        "Has Mikal actually gotten worse or is he just playing less?",
+        "Would comparing his scoring per 36 change your mind?",
+        calls=[text_call(first), text_call(follow)],
+    ) == [first, follow]
+
+
+async def test_venue_aliases_keep_order_and_scoring_unit(runtime):
+    await seed_measure_sets(runtime.url)
+    for wording, expected in (
+        ("at the Garden than on the road", "No"),
+        ("on the road than at MSG", "Yes"),
+    ):
+        [answer] = await conversation(runtime, f"Does Brunson give us more scoring {wording}?")
+        assert answer.startswith(expected) and "10.0 points per game" in answer, answer
+        assert "20.0 points per game" in answer and "30.0 points per game" in answer
+
+
+async def test_recent_offense_uses_matching_windows_not_just_the_wins(runtime):
+    await two_seasons(runtime.url)
+    recent, again = await conversation(
+        runtime,
+        "Has the offense been better the last five games or do I just remember the wins?",
+        "Compare what we averaged in those five with the five right before them.",
+    )
+    for answer in (recent, again):
+        assert "99.8 points per game" in answer and "107.0 points per game" in answer, answer
+        assert "lower" in answer, answer
+
+
+async def test_spelled_and_numeric_windows_use_the_same_season_baseline(runtime):
+    await two_seasons(runtime.url)
+    for count in ("five", "5"):
+        [answer] = await conversation(
+            runtime, f"Compare Knicks points per game in the last {count} games vs this season."
+        )
+        assert "99.8" in answer and "111.5" in answer, answer
+
+
+async def test_touches_are_not_a_scoring_average(runtime):
+    await two_seasons(runtime.url)
+    [answer] = await conversation(runtime, "Compare Hart's touches per game this season vs last.")
+    assert "tracking" in answer and "points" not in answer
+
+
 async def test_an_opponent_scoped_average_is_not_a_single_game(runtime):
     await seed_measure_sets(runtime.url)
     [answer] = await conversation(

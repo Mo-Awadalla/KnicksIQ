@@ -63,6 +63,8 @@ async def test_the_chat_is_told_both_seasons_and_every_kind_of_record(runtime):
     [
         "Bridges is shooting 44.0% from three.",
         "Bridges is averaging 28.0 points.",  # his minutes, not his scoring
+        "Bridges is averaging 10.0 points per 36 minutes.",  # per game, not per 36
+        "Hart is getting 8.0 touches per game.",  # points, not tracking
         "Bridges is at 25.0% true shooting.",  # his three-point percentage
         "Bridges has a plus-minus of -1.0.",  # correct magnitude, wrong sign
         "Hart averages 10.0 points and Bridges averages 8.0 points.",  # switched players
