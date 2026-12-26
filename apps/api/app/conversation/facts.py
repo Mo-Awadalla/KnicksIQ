@@ -21,6 +21,7 @@ from app.conversation.measure_sets import measure_answer
 from app.conversation.metric_context import metric_followup
 from app.conversation.publication import PublishedClaim
 from app.conversation.season_compare import compare_seasons
+from app.conversation.season_facts import PlayerSeason
 from app.conversation.season_request import (
     coverage_answer,
     lookup_seasons,
@@ -121,23 +122,23 @@ class FactDesk:
             self._releases = await published(self._session)
         return self._session, self._releases
 
-    async def season_context(self, message: str) -> tuple[str, list[str]]:
+    async def season_context(self, message: str) -> tuple[str, tuple[PlayerSeason, ...]]:
         try:
             db, releases = await self._open()
             plan = resolve_seasons(releases, message, self.state)
             if plan.releases:
                 release = plan.releases[0]
                 self.season = release.season
-                text, self._topic, names = await team_context(db, release, message)
+                text, self._topic, players = await team_context(db, release, message)
                 prefix = await season_context_prefix(db, release, releases[0].season)
-                return prefix + text, names
-            return plan.message, []
+                return prefix + text, players
+            return plan.message, ()
         except SQLAlchemyError as exc:
             logger.warning("conversation.roster_unavailable", error_type=type(exc).__name__)
         finally:
             await self.close()
             self._releases = None
-        return "", []
+        return "", ()
 
     def _alias(self, alias: str, identity: str) -> None:
         normalized = normalize_text(alias)

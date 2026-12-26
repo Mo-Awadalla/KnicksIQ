@@ -6,7 +6,7 @@ from typing import Any
 
 from app.conversation.domain import Exchange
 from app.conversation.publication import EntityNames
-from app.conversation.season_facts import season_facts
+from app.conversation.season_facts import PlayerSeason, season_facts
 from app.models.dataset_release import DatasetRelease
 from app.models.game import Game
 from app.services.player_identity import (
@@ -287,7 +287,7 @@ def quiz_verdict(guess: str, subject: str | None, names: EntityNames) -> str:
 
 async def team_context(
     db: AsyncSession, release: DatasetRelease, message: str
-) -> tuple[str, dict[str, Any], list[str]]:
+) -> tuple[str, dict[str, Any], tuple[PlayerSeason, ...]]:
     release_id = release.id
     roster = (await season_facts(db, release)).players
     names = []
@@ -305,7 +305,7 @@ async def team_context(
                 role += " inside and outside the arc"
         names.append(role)
     if not names:
-        return "", {"scope": {}}, []
+        return "", {"scope": {}}, ()
     full_names = [player.full_name for player in roster]
     aliases = {alias: name for alias, name in NICKNAMES.items() if name in full_names}
     subjects = player_ids(((p.id, p.full_name) for p in roster), message)
@@ -338,4 +338,4 @@ async def team_context(
         if wins == 16:
             context += " The Knicks won the championship that season."
     scope = {"player_ids": subjects.ids} if subjects.ids and not subjects.ambiguous else {}
-    return context, {"scope": scope, "release": release.version}, full_names
+    return context, {"scope": scope, "release": release.version}, roster

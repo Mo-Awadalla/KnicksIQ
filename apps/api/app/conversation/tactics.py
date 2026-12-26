@@ -29,6 +29,7 @@ from app.conversation.play_state import (
 from app.conversation.provider import PRIVATE_ATTEMPTS
 from app.conversation.publication import Publication
 from app.conversation.scenario import Scenario, lineup_choice, scenario
+from app.conversation.season_facts import PlayerSeason
 from app.services.player_identity import display_names
 from app.services.query_operations import normalize_text
 from pydantic import ValidationError
@@ -183,13 +184,15 @@ async def investigate(
     discussion: Messages,
     history: tuple[Exchange, ...],
     question: str,
-    names: list[str],
+    players: tuple[PlayerSeason, ...],
     previous: Play | None,
 ) -> tuple[Play, str] | None:
-    roster = names
+    roster = [player.full_name for player in players]
     names = display_names(roster)
     question = with_roster_names(question, roster)
     q = normalize_text(question)
+    if screen := named_play.named_screen(q, names, previous):
+        return screen if _publishable(screen[1]) else None
     if bound := explicit_play(q, previous, names):
         answer = project(bound, question, previous)
         if answer and _publishable(answer):
@@ -197,7 +200,8 @@ async def investigate(
     context: dict[str, Any] = {"question": question, "roster": names}
     if new_set := named_play.target_for(q, names):
         target, fixed = new_set
-        context = {"question": question, "options": named_play.options(target, names, bool(fixed))}
+        choices = named_play.options(target, names, bool(fixed), players[names.index(target)])
+        context = {"question": question, "options": choices}
         previous = None
     else:
         target = None

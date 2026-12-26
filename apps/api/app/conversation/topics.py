@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from app.conversation import named_play, persona, tactics, team_talk
@@ -19,6 +19,7 @@ from app.conversation.play_state import Play
 from app.conversation.publication import Publication
 from app.conversation.scenario import rule_answer
 from app.conversation.season_brief import JUDGMENT_NOTE, brief_facts, judgment
+from app.conversation.season_facts import PlayerSeason
 from app.conversation.season_request import asks_season, measure_request
 from app.conversation.season_sheet import latest_sheet
 from app.conversation.stat_sheet import Sheet
@@ -149,7 +150,8 @@ def _transition(now: Topic | None, message: str, sheet: Sheet | None) -> Topic |
     verdict = _VERDICT.search(message)
     knick = sheet.named(message)
     if not verdict and (
-        now == "play" or (now == "stat" and _LEANS_ON_LAST.search(message) and not knick)
+        now == "play"
+        or (now in {"stat", "lesson"} and _LEANS_ON_LAST.search(message) and not knick)
     ):
         return now
     if _TEAM.search(message) or knick or verdict:
@@ -200,7 +202,7 @@ async def _subject(
 class Plan:
     route: Literal["team", "play", "clarification", "discussion", "conversation"]
     messages: list[dict[str, Any]]
-    names: list[str] = field(default_factory=list)
+    roster: tuple[PlayerSeason, ...] = ()
     previous: Play | None = None
 
 
@@ -302,13 +304,17 @@ async def plan(
 
     context = ""
     discussion = None
-    names: list[str] = []
+    roster: tuple[PlayerSeason, ...] = ()
     if not found:
         if tactical:
             kind = kind or "strategy"
         if kind or persona.talking_hoops(message) or state.get("scope"):
-            context, names = await desk.season_context(message)
-        if tactical and (limit := named_play.missing_play_target(message, names, desk.season)):
+            context, roster = await desk.season_context(message)
+        if tactical and (
+            limit := named_play.missing_play_target(
+                message, [p.full_name for p in roster], desk.season
+            )
+        ):
             return limit
         if request.premise:
             context += team_talk.PREMISE_NOTE
@@ -317,11 +323,11 @@ async def plan(
             play = (
                 Play.model_validate(previous)
                 if previous
-                and names
+                and roster
                 and desk.persisted_state(set()).get("release") == state.get("release")
                 else None
             )
-            return Plan("play", discussion, names, play)
+            return Plan("play", discussion, roster, play)
 
     messages = discussion or persona.conversation(history, message, budget)
     if context and not discussion:

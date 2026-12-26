@@ -183,7 +183,7 @@ class Turn:
                     messages,
                     self.attempt.history,
                     self.attempt.message,
-                    plan.names,
+                    plan.roster,
                     plan.previous,
                 )
                 if not checked:

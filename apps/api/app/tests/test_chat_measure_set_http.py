@@ -96,6 +96,13 @@ async def test_same_measure_and_population_through_public_chat(runtime):
     conversations = (
         (
             (
+                "How many games has Brunson played in the regular season?",
+                ("brunson", "2 appearances"),
+            ),
+            ("And Towns?", ("towns", "3 appearances")),
+        ),
+        (
+            (
                 "What did Brunson average in points and assists in the regular season?",
                 ("25.0 points per game", "5.0 assists per game", "2 appearances"),
             ),

@@ -20,7 +20,7 @@ NICKNAMES = {
 }
 _KNOWN_NAMES = NICKNAMES | {normalize_text(name): name for name in NICKNAMES.values()}
 _SUFFIX = re.compile(r" (?:Jr\.?|Sr\.?|II|III|IV|V)$", re.I)
-_WORD = re.compile(r"[^\W_]+")
+_WORD = re.compile(r"[^\W_\u02bc]+")
 
 
 def _surname(name: str) -> str:
@@ -59,8 +59,8 @@ def _index(names: tuple[str, ...]) -> tuple[dict[str, tuple[str, ...]], int]:
     aliases: dict[str, list[str]] = defaultdict(list)
     for name in names:
         variants = player_aliases(name)
-        first = normalize_text(name).split()[0]
-        if len(first) > 1:
+        first = normalize_text(name.partition(" ")[0])
+        if " " in name and len(first) > 1:
             variants.add(first)
         for alias in variants:
             aliases[alias].append(name)

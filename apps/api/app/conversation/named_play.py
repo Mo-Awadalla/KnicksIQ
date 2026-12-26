@@ -6,6 +6,7 @@ import re
 
 from app.conversation.court_reads import project
 from app.conversation.play_state import Play
+from app.conversation.season_facts import PlayerSeason
 from app.services.player_identity import display_names, known_target, mentions
 from app.services.query_operations import normalize_text
 
@@ -48,20 +49,50 @@ def missing_play_target(message: str, names: list[str], season: str) -> str | No
     return None
 
 
-def options(target: str, names: list[str], post: bool) -> list[dict[str, str]]:
-    choices = [{"action": "post", "handler": target}]
+def options(
+    target: str, names: list[str], post: bool, player: PlayerSeason
+) -> list[dict[str, str]]:
     if post:
-        return choices
-    choices.append({"action": "drive", "handler": target})
+        return [{"action": "post", "handler": target}]
+    choices = [{"action": "drive", "handler": target}]
+    perimeter = player.three_attempts > player.fga / 2
+    if not perimeter and player.position != "G":
+        choices.append({"action": "post", "handler": target})
     if handler := next((n for n in names if n != target), None):
-        choices.extend(
-            [
-                {"action": "cut", "handler": handler, "wing": target},
-                {"action": "roll", "handler": handler, "screener": target},
-                {"action": "pop", "handler": handler, "screener": target, "coverage": "drop"},
-            ]
-        )
+        choices.append({"action": "cut", "handler": handler, "wing": target})
+        if perimeter:
+            choices.append({"action": "offball", "coverage": "stay", "wing": target})
+        else:
+            choices.append({"action": "roll", "handler": handler, "screener": target})
+        if player.three_attempts:
+            choices.append(
+                {"action": "pop", "handler": handler, "screener": target, "coverage": "drop"}
+            )
     return choices
+
+
+def named_screen(q: str, names: list[str], previous: Play | None) -> tuple[Play, str] | None:
+    """When the fan gave both assignments, a planner must not reverse them."""
+    if previous and previous.action == "offscreen" and previous.screener and "switch" in q:
+        if not any(f" {normalize_text(n)} " in f" {q} " for n in names):
+            return previous.model_copy(update={"coverage": "switch"}), (
+                f"If they switch, have {previous.screener} slip to the rim. "
+                f"If the switch comes late, {previous.wing} can still catch and shoot."
+            )
+    match = re.search(r"\b(?:off|around) (?:a |the )?(?:screen|pick) (?:from|by) ", q)
+    if not match:
+        return None
+    before = re.sub(r"(?: a shot| a look| coming| running)? $", "", q[: match.start()])
+    after = q[match.end() :]
+    wing = next((n for n in names if (" " + before).endswith(" " + normalize_text(n))), None)
+    pick = next((n for n in names if (after + " ").startswith(normalize_text(n) + " ")), None)
+    if not wing or not pick or wing == pick:
+        return None
+    return Play(action="offscreen", wing=wing, screener=pick, coverage="other"), (
+        f"I'd have {pick} screen for {wing} on the weak side. "
+        f"Have {wing} curl to the elbow for a catch and shoot jumper. "
+        "If the defender jumps the screen, cut backdoor for the pass."
+    )
 
 
 def target_for(q: str, names: list[str]) -> tuple[str, dict[str, str]] | None:
@@ -93,7 +124,7 @@ def finish(play: Play, target: str, question: str) -> str:
             "steps over, skip the ball to the opposite corner."
         )
     if (
-        (play.action == "cut" and play.wing == target and not play.screener)
+        (play.action in {"cut", "offball"} and play.wing == target and not play.screener)
         or (play.action in {"roll", "screen", "pop"} and play.screener == target and not play.wing)
     ) and play.coverage in {"other", "man", "stay", "drop"}:
         if answer := project(play, question, None):
