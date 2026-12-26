@@ -97,7 +97,7 @@ def _defense(play: Play) -> Read | None:
                 f"I'd have {mover} step in just long enough to slow the drive or the roll.",
                 f"The danger is the pass back to the shooter {mover} left in the corner. "
                 "Someone has to rotate out before that pass arrives.",
-                f"When {mover} leaves the corner, it's the opponent he was guarding who "
+                f"If {mover} leaves the corner, it's the opponent he was guarding who "
                 "gets the open shot. The next defender has to cover that pass.",
             )
         case "man" | "stay" | "attach":
@@ -153,7 +153,7 @@ def _screen(play: Play) -> Read | None:
             else "If a wing steps in, the pass goes to the shooter that wing left."
         )
         return Read(
-            f"I'd get the ball to {pick}, the screener. When both defenders trap {ball}, "
+            f"I'd get the ball to {pick}, the screener. If both defenders trap {ball}, "
             f"{pick} can slip into the middle and catch the release pass on the short roll.",
             lane,
             f"If {ball} picks up the dribble before {pick} gets clear, the trap can take "

@@ -6,9 +6,9 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from app.conversation.gate import _unbound_number
+from app.conversation.gate import _unbound_number, roster_question
 from app.conversation.season_facts import PlayerSeason, Record, SeasonFacts
-from app.services.player_identity import named_players
+from app.services.player_identity import mentions, named_players
 
 MIN_THREES = 50
 STATS = {
@@ -77,6 +77,79 @@ _ROLE = re.compile(r"\b(?:off the bench|as a (?:reserve|starter)|bench minutes)\
 _ROLE_COUNT = re.compile(r"\b(?:\d+ starts?|off the bench \d+ times?)\b", re.I)
 _FORMER = re.compile(r"\b(?:thibs|thibodeau)\b", re.I)  # models still think he coaches here
 _MAKES = re.compile(r"\bmak(?:es|ing) (?:\w+ )?(?:fewer|more|less)\b", re.I)
+
+# Percentages, starts and minutes describe outcomes, not assignments, coverage or fault.
+_INFERENCE = re.compile(
+    r"\b(?:"
+    # Role and defensive attention.
+    r"(?:roles?|usage|responsibilities|assignment) (?:[\w']+ ){0,3}"
+    r"(?:chang\w*|different|same|unchanged|steady|stable|shr\w*|grew|expanded|reduced|cut)|"
+    r"(?:same|different|new|smaller|bigger|reduced|expanded|unchanged) (?:\w+ )?roles?|"
+    r"not (?:his|their|the|a change in (?:his|their)) roles?|"
+    r"(?:defenses?|defenders?|opponents?|teams?|guys|they) (?:[\w']+ ){0,3}"
+    r"(?:sag\w*|back\w* off|help\w* off|play\w* off|ignor\w*|cheat\w* off|"
+    r"double(?:d|s|[- ]team\w*)?|doubling|trap\w*|blitz\w*|pack\w* the paint|"
+    r"(?:leave|leaving|left|give|giving|gave) (?:\w+ ){1,3}(?:open|space|room))|"
+    r"(?:gets?|got|getting|being|been|is|was|are|were|he's|they're) (?:[\w']+ ){0,2}"
+    r"(?:left open|wide open|doubled|trapped|beaten (?:on defense|off the dribble))|"
+    # Shot difficulty, as distinct from conversion.
+    r"(?:more|fewer|less|same|extra) (?:touches|(?:late[- ]clock|contested) shots)|"
+    r"(?:touches|mid[- ]?range (?:shooting|efficiency)|rim (?:shooting|finishing)) "
+    r"(?:[\w']+ ){0,3}(?:up|down|better|worse|dried|dropped|increased|decreased|fallen)|"
+    r"(?:takes?|took|taking|gets?|got|getting|finds?|finding|has|had|having|miss\w*|bricking) "
+    r"(?:[\w']+ ){0,3}(?:clean\w*|open|eas\w*|tough\w*|hard\w*|contested|uncontested|"
+    r"better|worse|same) (?!number of )(?:\w+ ){0,2}(?:looks?|shots?|jumpers?|threes)|"
+    r"(?:shot quality|quality of (?:his|their|the) shots|"
+    r"(?:looks?|shots) (?:is|are|were|was|have|haven't|had|stayed)) (?:[\w']+ ){0,3}"
+    r"(?:there|same|unchanged|open|clean\w*|contested|different|easier|harder|tougher|"
+    r"improved|worse|better|changed|deteriorated)|"
+    # Blame or a physical explanation.
+    r"(?:is|are|was|were|it's|that's|he's|they're) (?:\w+ ){0,2}"
+    r"(?:(?:[\w']+ )?fault|to blame|on (?:him|them|the (?:wings|shooters|players)))|"
+    r"(?:is|are|was|were|he's|they're|isn't|aren't) (?:\w+ ){0,2}"
+    r"(?:gassed|exhausted|fatigued|tired|running out of gas)|"
+    r"(?:his|their) legs (?:are|were|look) (?:gone|dead|shot|tired|heavy)|"
+    r"(?:fatigue|tired legs) (?:is|was|caused|explains?)|"
+    r"(?:it's|that's|because of|due to|comes down to) (?:[\w']+ ){0,2}fatigue"
+    r")\b",
+    re.I,
+)
+_QUALIFIED = re.compile(
+    r"\b(?:if|maybe|might|could|may|would|probably|possibly|perhaps|seems?|suspect|"
+    r"i'd|i wouldn't|can (?:get|be|give|leave)|i (?:don't )?(?:think|guess|believe|bet)|"
+    r"my (?:guess|read|take|hunch)|"
+    r"(?:can't|cannot|couldn't|don't|doesn't|won't|wouldn't|not|never) "
+    r"(?:\w+ ){0,2}(?:know|tell|see|say|show|prove|mean|blame|pin|confirm|rule out|"
+    r"proof|evidence|sure|clear|necessarily|convinced|saying)|"
+    r"(?:sure|certain|confident)\b[^;]*,\s*not that|"
+    r"no (?:way|proof|evidence)|unclear|hard to (?:tell|say)|too (?:few|early) to)\b",
+    re.I,
+)
+_CONTRAST = re.compile(r";|\b(?:but|yet|however|whereas)\b|,\s*(?:so|and)\b", re.I)
+
+
+def unqualified(text: str, claim: re.Pattern[str]) -> bool:
+    """A caveat about one thing doesn't qualify a new assertion after 'but'."""
+    text = text.replace("\u2019", "'")
+    for match in claim.finditer(text):
+        # A claim can span a conjunction. Only split the qualifying context before it.
+        context = _CONTRAST.split(text[: match.start()])[-1] + match[0]
+        if not _QUALIFIED.search(context) and not re.match(
+            r",?\s*(?:i|we) (?:can't tell|can't see|don't know)\b", text[match.end() :], re.I
+        ):
+            return True
+    return False
+
+
+def unsupported_inference(text: str) -> bool:
+    return unqualified(text, _INFERENCE)
+
+
+_ACQUIRE = re.compile(
+    r"\b(?:go after|trade for|bring in|acquire|target|deal for|my pick is)\s+(?:a |an )?$", re.I
+)
+
+
 _MOVED = re.compile(
     r"\b(?P<stat>minutes|scoring|rebounds|rebounding|boards|assists|passing|"
     r"true shooting|plus-minus)"
@@ -183,6 +256,17 @@ class Sheet:
     def supports(self, sentence: str, subjects: Sequence[str], known: Sequence[str] = ()) -> bool:
         """Every number is one we gave for someone this sentence is about, in the right season."""
         sentence = sentence.replace("\u2212", "-").replace("\u2013", "-")
+        if unsupported_inference(sentence):
+            return False
+        if (
+            known
+            and roster_question(known[-1])
+            and any(
+                player.choices and _ACQUIRE.search(sentence[: player.start])
+                for player in mentions(self.players, sentence)
+            )
+        ):
+            return False
         named = self.named(sentence)
         if not named or re.match(r"\W*(?:\w+\W+){0,2}(?:he|his|him)\b", sentence, re.I):
             named = (*named, *subjects)

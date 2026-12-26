@@ -18,9 +18,10 @@ from app.services.analyst_tools import AnalystTools
 from app.services.evidence_contracts import VerifiedClaim
 from app.services.query_comparison_windows import WINDOW_COUNT, window_count
 from app.services.query_operation_decisions import UNSUPPORTED_CUTOFF
-from app.services.query_operations import normalize_text
+from app.services.query_operations import _COMPARATOR_WORDS, ThresholdSpec, threshold_text
 from app.services.query_resolution import ResolvedQuery
 from app.services.season_scope import PlayoffRound, explicit_phase, round_dates, round_label
+from pydantic import BaseModel
 from sqlalchemy import select
 
 
@@ -32,57 +33,48 @@ class Selection:
     memory: dict[str, Any]
 
 
-_LIMIT = re.compile(
-    rf"\b(at least|at most|more than|fewer than|under|over) (\d+|{WINDOW_COUNT}) "
-    r"(?:(?:made|attempted) )?(?:(percent|pct)(?: from)? )?"
-    r"(offensive rebounds?|defensive rebounds?|rebounds?|assists?|blocks?|steals?|"
-    r"turnovers?|points?|threes|three pointers?|three|free throws?|the line|field goals?)\b"
+_COMPARISON = r"\b(" + "|".join(_COMPARATOR_WORDS) + r") "
+_LIMIT_UNIT = (
+    r"offensive rebounds?|defensive rebounds?|rebounds?|assists?|blocks?|steals?|"
+    r"turnovers?|points?|pts|minutes?|threes|three pointers?|three|free throws?|the line|"
+    r"field goals?"
 )
-_BEFORE = re.compile(
-    rf"\b(?:previous|preceding) ({WINDOW_COUNT}) (?:games?|appearances?)\b|"
-    rf"\b({WINDOW_COUNT}) (?:games?|appearances?) (?:right |immediately )?"
-    r"before (?:that|those|them)\b"
+_LIMIT = re.compile(
+    rf"{_COMPARISON}(\d+|{WINDOW_COUNT}) (?:made )?(?:(percent|pct)(?: from)? )?"
+    rf"({_LIMIT_UNIT})\b"
 )
 _BEST = re.compile(r"\b(?:best|highest|most|peak|lowest|worst|fewest)\b")
 _ROUNDS = re.compile(r"\b(?:each|every|by|per) (?:playoff )?round\b")
 _REFER = re.compile(r"\b(?:those|these|them|that game|that month|that based on|same games?)\b")
 
 
-@dataclass(frozen=True)
-class Constraint:
+class Constraint(BaseModel, frozen=True):
     metric: str
-    comparison: str
-    value: int
+    cutoff: ThresholdSpec
     percent: bool
 
     def describe(self) -> str:
         label = self.metric.replace("_", " ")
         if self.metric in SHOTS:
             label = ("on " if self.percent else "made ") + SHOTS[self.metric][1]
-        if not self.percent and self.value == 1:
+        if not self.percent and self.cutoff.value == 1:
             label = label.removesuffix("s")
-        return f"{self.comparison} {self.value}{'%' if self.percent else ''} {label}"
+        return self.cutoff.describe(f"% {label}" if self.percent else label).replace(" %", "%")
 
     def matches(self, row: PlayerGameStat | TeamGameStat) -> bool:
         denominator = getattr(row, self.metric + "_attempted") if self.percent else 1
         if not denominator:
             return False
         key = self.metric + "_made" if self.metric in SHOTS else self.metric
-        left = getattr(row, key) * (100 if self.percent else 1)
-        right = self.value * denominator
-        match self.comparison:
-            case "at least":
-                return left >= right
-            case "at most":
-                return left <= right
-            case "more than" | "over":
-                return left > right
-            case _:
-                return left < right
+        value = getattr(row, key)
+        return self.cutoff.accepts(100 * value / denominator if self.percent else value)
 
 
 def _constraint(match: re.Match[str]) -> Constraint | None:
     comparator, value, pct, term = match.groups()
+    cutoff = ThresholdSpec(
+        subject="own_points", comparator=_COMPARATOR_WORDS[comparator], value=window_count(value)
+    )
     for key, (pattern, _) in SHOTS.items():
         if (
             re.fullmatch(pattern, term)
@@ -91,16 +83,38 @@ def _constraint(match: re.Match[str]) -> Constraint | None:
             or term == "the line"
             and key == "free_throws"
         ):
-            return Constraint(key, comparator, window_count(value), bool(pct))
+            return Constraint(metric=key, cutoff=cutoff, percent=bool(pct))
     if not pct:
         for key, pattern in COUNTS.items():
             if re.fullmatch(pattern, term):
-                return Constraint(key, comparator, window_count(value), False)
+                return Constraint(metric=key, cutoff=cutoff, percent=False)
     return None
 
 
+def conditions(q: str) -> tuple[str, tuple[Constraint, ...]] | None:
+    """Remove only checked predicates; the remaining words name the requested measure."""
+    q = re.sub(
+        rf"\b((?:scores?|scored|scoring|put up) {_COMPARISON}\d+)"
+        r"(?=$| (?:in|this|last|at|on|and)\b)",
+        r"\1 points",
+        q,
+    )
+    limits = list(_LIMIT.finditer(q))
+    if not limits:
+        return None if re.search(rf"{_COMPARISON}\d+\b(?! games?\b)", q) else (q, ())
+    rest = _LIMIT.sub(" ", q)
+    if (
+        re.search(r"\b(?:or|attempted|opponents?|held|hold|not)\b", rest)
+        or re.search(rf"{_COMPARISON}(?:\d+|{WINDOW_COUNT})\b", rest)
+        or re.search(rf"\b\d+ (?:{_LIMIT_UNIT})\b", rest)
+    ):
+        return None
+    parsed = tuple(c for m in limits if (c := _constraint(m)))
+    return (rest, parsed) if len(parsed) == len(limits) else None
+
+
 async def _thresholds(
-    tools: AnalystTools, base: ResolvedQuery, limits: list[Constraint], memory: dict[str, Any]
+    tools: AnalystTools, base: ResolvedQuery, limits: tuple[Constraint, ...], memory: dict[str, Any]
 ) -> Selection | None:
     games = {g.id: g for g in tools.selected_games(base) if g.status == "final"}
     rows: list[PlayerGameStat | TeamGameStat]
@@ -113,6 +127,8 @@ async def _thresholds(
         name, subject = observed[0][1].full_name, f"player:{pid}"
         evidence = [tools.receipt(games[s.game_id], s, player) for s, player in observed]
     else:
+        if any(c.metric == "minutes" for c in limits):
+            return None
         rows = list(
             await tools.db.scalars(
                 select(TeamGameStat).where(
@@ -190,6 +206,50 @@ def window_followup(
     return scope, tuple(dict.fromkeys((*old.measures, *named)))
 
 
+def monthly_request(q: str) -> bool:
+    return bool(re.search(r"\b(?:by month|each month|monthly|month by month)\b", q))
+
+
+def _buckets(tools: AnalystTools, base: ResolvedQuery, unit: str) -> dict[str, list[int]]:
+    buckets: dict[str, list[int]] = defaultdict(list)
+    for game in tools.selected_games(base):
+        if game.status == "final" and game.home_score != game.away_score:
+            buckets[game.game_date.isoformat()[: 7 if unit == "month" else 10]].append(game.id)
+    return buckets
+
+
+async def monthly_selection(
+    tools: AnalystTools, base: ResolvedQuery, named: tuple[Measure, ...]
+) -> Selection | None:
+    if (
+        not named
+        or len(base.player_ids) > 1
+        or len(base.team_ids) > 1
+        or re.search(
+            r"\b(?:per[- ]?36|when|without|off the bench|starts?|as a reserve|in wins and losses|"
+            r"home and away|highest|lowest|most|fewest|best|worst)\b",
+            tools.question,
+            re.I,
+        )
+        or base.relative_game_count
+        or base.periods
+        or base.threshold
+        or base.operation_reason
+        or base.player_ids
+        and any(m.key in {"record", "points_allowed", "margin"} for m in named)
+        or not base.player_ids
+        and any(m.key in {"minutes", "plus_minus"} for m in named)
+    ):
+        return None
+    buckets = _buckets(tools, base, "month")
+    if not buckets:
+        return None
+    groups = [Population(label, base, frozenset(ids)) for label, ids in buckets.items()]
+    spec = MeasureSet(measures=named)
+    claims = await calculate(tools, spec, groups, base.player_ids)
+    return Selection(base, spec, claims, {"kind": "month", "groups": buckets})
+
+
 async def select_games(
     tools: AnalystTools,
     q: str,
@@ -203,8 +263,7 @@ async def select_games(
         return None
     if tools.scope and tools.scope.operation_reason not in {None, UNSUPPORTED_CUTOFF}:
         return None
-    if "%" in tools.question:
-        q = normalize_text(tools.question.replace("%", " percent "))
+    q = threshold_text(tools.question)
     if tools.scope and tools.scope.operation_reason and not _LIMIT.search(q):
         return None
     if not base.player_ids and (team := await team_selection(tools, q, base, prior, named, memory)):
@@ -236,20 +295,14 @@ async def select_games(
         allowed = points.model_copy(update={"key": "points_allowed"})
         spec = MeasureSet(measures=tuple(dict.fromkeys((*named, allowed))))
         return Selection(base, spec, await calculate(tools, spec, [Population("", base)], []), {})
-    limits = list(_LIMIT.finditer(q))
     if (
-        limits
-        and (kind == "filter" or len(limits) > 1 or any(m[4] != "points" for m in limits))
-        and re.search(r"\b(?:how many|how often|count)\b", q)
+        re.search(r"\b(?:how many|how often|count)\b", q)
+        and "allowed" not in q
+        and (parsed := conditions(q))
+        and (limits := parsed[1])
+        and (kind == "filter" or len(limits) > 1 or any(c.metric != "points" for c in limits))
     ):
-        if re.search(r"\b(?:or|attempted|opponents?|allowed|held|hold)\b", q):
-            return None
-        parsed = [c for m in limits if (c := _constraint(m))]
-        if len(parsed) != len(limits) or len(parsed) != len(
-            re.findall(r"\b(?:at least|at most|more than|fewer than|under|over)\b", q)
-        ):
-            return None
-        return await _thresholds(tools, base, parsed, memory if kind == "filter" else {})
+        return await _thresholds(tools, base, limits, memory if kind == "filter" else {})
     if kind == "filter" and re.search(r"\b(?:record|won|wins?|losses)\b", q):
         spec = MeasureSet(
             measures=(
@@ -273,37 +326,6 @@ async def select_games(
         if re.search(r"\b(?:full|whole|entire|overall)\b", q):
             groups.append(Population("overall", base))
         return Selection(base, spec, await calculate(tools, spec, groups, base.player_ids), memory)
-    if (
-        prior
-        and (before := _BEFORE.search(q))
-        and prior.relative_game_count
-        and prior.relative_game_position == "last"
-        and not explicit_phase(q)
-    ):
-        count = window_count(before[1] or before[2])
-        unrestricted = prior.model_copy(
-            update={"relative_game_count": None, "relative_game_position": None, "game_ids": []}
-        )
-        games = {g.id: g for g in tools.selected_games(unrestricted) if g.status == "final"}
-        ids = list(games)
-        if prior.player_window:
-            observed, _, _ = observed_appearances(tools, prior.player_ids[0], games)
-            ids = [s.game_id for s, _ in observed]
-        stop = max(0, len(ids) - prior.relative_game_count)
-        ids = ids[max(0, stop - count) : stop]
-        if not (named or old.measures):
-            return None
-        spec = MeasureSet(measures=named or old.measures)
-        label = f"preceding {count} {'appearances' if prior.player_window else 'games'}"
-        if ids:
-            label += f" ({games[ids[0]].game_date} to {games[ids[-1]].game_date})"
-        groups = [Population(label, unrestricted, frozenset(ids))]
-        return Selection(
-            unrestricted,
-            spec,
-            await calculate(tools, spec, groups, base.player_ids),
-            {"kind": "game", "groups": {label: ids}},
-        )
     if _ROUNDS.search(q) and (named or old.measures):
         spec = MeasureSet(
             measures=old.measures
@@ -343,10 +365,7 @@ async def select_games(
         return None
     metric = named[0].key
     spec = MeasureSet(measures=(Measure(key=metric, mode=mode_for(q) or "total"),))
-    buckets: dict[str, list[int]] = defaultdict(list)
-    for game in tools.selected_games(base):
-        if game.status == "final":
-            buckets[game.game_date.isoformat()[: 7 if unit == "month" else 10]].append(game.id)
+    buckets = _buckets(tools, base, unit)
     groups = [Population(label, base, frozenset(ids)) for label, ids in buckets.items()]
     claims = await calculate(tools, spec, groups, base.player_ids)
     field = f"{metric}:{spec.measures[0].mode}"

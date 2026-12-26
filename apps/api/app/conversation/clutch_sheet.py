@@ -14,7 +14,7 @@ from datetime import datetime
 
 from app.conversation.clutch import Play, SeasonClutch, Tally
 from app.conversation.season_facts import Record, SeasonFacts
-from app.conversation.stat_sheet import Line, Sheet
+from app.conversation.stat_sheet import Line, Sheet, unqualified
 from app.core.db import AsyncSessionLocal
 from app.core.logging import get_logger
 from app.models.game_event import GameEvent
@@ -35,8 +35,8 @@ minutes or overtime, with the score within five.
 changed more. Use the percentages for teams.
 - Those are two separate things. A player's shots are only about our offense. You can't see who \
 is getting beaten on defense, so never tie the defense to a player.
-- The samples cover different numbers of games. Compare accuracy, not totals. Makes and \
-attempts do not tell you how often a player takes shots or gets to the line per possession.
+- Compare accuracy, not volume. We have counts, not possessions. They cannot establish even \
+that the shot or free throw frequency stayed the same. We can't see fatigue or shot quality.
 - Never say it is or isn't luck. This many games can't settle that, so say it could be either.
 - Give a player's shots as makes and attempts, like 5 of 12. Never give him a percentage.
 - If a player is marked as too few shots, you can give his count but don't call him good or bad, \
@@ -61,11 +61,11 @@ _THEIRS = re.compile(
 _OURS = re.compile(r"\b(?:we|we're|we've|our|knicks|offense|ours)\b", re.I)
 _VERDICT = re.compile(
     r"\b(?:cold|hot|struggl\w*|shaky|chok\w*|reliable|dependable|automatic|money|great|good|bad|"
-    r"terrible|awful|brutal|elite|rough|disappear\w*|killer|killing|ice|unreal|perfect|awesome|"
-    r"problem|liability|lights out|solid|steady|(?<!in the )(?<!the )clutch)\b",
+    r"terrible|awful|brutal|elite|rough|disappear\w*|killer|killing|ice|unreal|perfect(?! \d)|"
+    r"awesome|problem|liability|lights out|solid|steady|"
+    r"(?:is|was|been|he's|call him) (?:really |very |clearly )?clutch)\b",
     re.I,
 )
-_HEDGE = re.compile(r"\b(?:only|small|few|tiny|barely|hardly|not enough|too early)\b", re.I)
 _LUCK = re.compile(
     r"\b(?:not|isn't|wasn't|more than|beyond|can't be|ain't)(?: \w+){0,2} "
     r"(?:luck|unlucky|noise|bounces|variance|fluke)\b|\bnot (?:luck|noise|bounces|variance)\b|"
@@ -76,14 +76,19 @@ _BACKWARDS = re.compile(r"\b(?:up|down) from [\d.]+%?(?: of \d+)?(?: \w+){0,2} t
 _BLAMED = re.compile(
     r"\b(?:defense|stops)\b.*\b(?:shows up|because of|starts with|down to)\b", re.I
 )
-_VOLUME = re.compile(
-    r"\b(?:attempts|volume|trips|looks)\b(?: \w+){0,3} (?:down|up|dropped|fell|fallen|dried)\b",
+# Neither tally has a possessions denominator. Stability is a frequency claim too.
+_FREQUENCY = re.compile(
+    r"\b(?:(?:more|less|as) (?:often|frequently|regularly)|"
+    r"(?:attempts|volume|trips|looks|shot rate|workload|frequency) (?:[\w']+ ){0,5}"
+    r"(?:down|up|dropped|fell|fallen|dried|risen|rose|stable|steady|same|unchanged|"
+    r"similar|there|normal|usual|flat|declined|increased|decreased|didn't|haven't|hasn't)|"
+    r"(?:usual|normal|same|steady|similar|fewer|more|less|as many|as much) (?:\w+ ){0,3}"
+    r"(?:attempts|shots|looks|trips|free throws|volume|load|rate|frequency)|"
+    r"(?:shots|attempts|trips|free throws) per possession)\b",
     re.I,
 )
 _LINE = re.compile(r"\b(?:line|stripe|free[- ]throws?)\b", re.I)
 _FIELD = re.compile(r"\b(?:from the (?:field|floor)|field goals?)\b", re.I)
-_FREQUENCY = re.compile(r"\b(?:more|less|as) (?:often|frequently)\b", re.I)
-_UNCERTAIN = re.compile(r"\b(?:can't|cannot|don't|doesn't) (?:tell|know|show|say)\b", re.I)
 _PRAISE = re.compile(r"\b(?:fine|held up|holding up|healthy|solid|steady|good|great)\b", re.I)
 _CLAUSE = re.compile(r"[,;]| (?:while|and|but|though|whereas) ", re.I)
 _WINDOW = re.compile(r"\b(?:last|final) (?:five|5)(?: minutes)?\b|\bwithin (?:five|5)\b", re.I)
@@ -183,10 +188,16 @@ class ClutchSheet(Sheet):
         else:
             tallies = [season.knicks, season.opponents]
         pair = (int(match[1]), int(match[2]))
+        if re.search(r"\bperfect $", left, re.I) and (not pair[0] or pair[0] != pair[1]):
+            return False
         label = right if _LINE.search(right) or _FIELD.search(right) else left
+        line = _LINE.search(label)
+        field = _FIELD.search(label) or (
+            not line and re.match(r"\s+(?:clutch )?shots?\b", right, re.I)
+        )
         return any(
-            (not _LINE.search(label) and pair == (t.made, t.shots))
-            or (not _FIELD.search(label) and pair == (t.free_made, t.free))
+            (not line and pair == (t.made, t.shots))
+            or (not field and pair == (t.free_made, t.free))
             for t in tallies
         )
 
@@ -233,20 +244,21 @@ class ClutchSheet(Sheet):
         """Nothing these few games can't show: luck, who fails on defense, or a rare shooter."""
         if _LUCK.search(sentence) or _BACKWARDS.search(sentence):
             return False
-        if (named and _BLAMED.search(sentence)) or _VOLUME.search(sentence):
+        if (named and unqualified(sentence, _BLAMED)) or unqualified(sentence, _FREQUENCY):
             return False
-        if _FREQUENCY.search(sentence) and not _UNCERTAIN.search(sentence):
+        if _LINE.search(sentence) and unqualified(sentence, _PRAISE) and self._line_fell(people):
             return False
-        if _LINE.search(sentence) and _PRAISE.search(sentence) and self._line_fell(people):
-            return False
-        if not self.now or _HEDGE.search(sentence):
+        if not self.now or not _VERDICT.search(sentence):
             return True
+        antecedent = tuple(people[:1]) if not named else ()
         for clause in _CLAUSE.split(sentence):
-            if not _VERDICT.search(clause):
-                continue
             who = self.named(clause)
-            if not who and not named and re.search(r"\b(?:he|he's|him|his)\b", clause, re.I):
-                who = tuple(people[:1])
+            if who:
+                antecedent = who[-1:]
+            elif re.search(r"\b(?:he|he's|him|his)\b", clause, re.I):
+                who = antecedent
+            if not who or not unqualified(clause, _VERDICT):
+                continue
             for name in who:
                 tally = self.now.players.get(name)
                 if not tally or tally.shots < FEW_SHOTS:

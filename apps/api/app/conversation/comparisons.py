@@ -39,7 +39,7 @@ Skip everything else: a number on its own, up or down from last season, above or
 average, advice, opinions, predictions, guesses, and anything not about the stats below. Skip it \
 if the reply doesn't say or clearly mean one of these stats. Most replies have no claims or one.
 
-- quote: the exact words from the reply.
+- quote: copy the exact ranking clause from the reply, including the player and stat if named.
 - who: a player's full name, or "team".
 - stat for a player: three_pct, threes (attempts), ts (true shooting), points, minutes, rebounds, \
 assists, plus_minus. For the team: record, close_record, blowout_record, home_record, road_record, \
@@ -82,7 +82,20 @@ def singles_out(text: str) -> bool:
 
 
 def needs_check(text: str) -> bool:
-    return bool(TRIGGER.search(text.replace("\u2019", "'")))
+    text = text.replace("\u2019", "'")
+    return bool(
+        TRIGGER.search(text)
+        and (
+            _METRIC.search(text)
+            or _STANDING.search(text)
+            or re.search(
+                r"\b(?:best|worst|highest|lowest|only one|most|least|hardest|leads?|"
+                r"ahead of|home|road|away|record|shooter|scorer|rebounder)\b",
+                text,
+                re.I,
+            )
+        )
+    )
 
 
 def request(reply: str, message: str, earlier: tuple[str, str] | None) -> list[dict[str, Any]]:
@@ -93,12 +106,19 @@ def request(reply: str, message: str, earlier: tuple[str, str] | None) -> list[d
     ]
 
 
-def claims_in(raw: str) -> list[dict[str, Any]]:
+def claims_in(raw: str) -> list[dict[str, Any]] | None:
+    """Malformed or incomplete extraction is not a finding of 'no rankings'."""
     try:
-        found = json.loads(raw[raw.index("{") : raw.rindex("}") + 1]).get("claims")
-    except (ValueError, AttributeError):
-        return []
-    return [claim for claim in found if isinstance(claim, dict)] if isinstance(found, list) else []
+        result = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    found = result.get("claims") if isinstance(result, dict) else None
+    if not isinstance(found, list) or not all(isinstance(c, dict) for c in found):
+        return None
+    return found
+
+
+_UNVERIFIED = "I can't verify that ranking. Describe the individual numbers instead."
 
 
 def _record(sheet: Sheet, stat: str, season: str) -> tuple[str, float] | None:
@@ -113,96 +133,205 @@ def _team_problem(sheet: Sheet, claim: dict[str, Any], quote: str) -> str | None
         or season not in ("now", "last")
         or relation not in ("above", "below")
     ):
-        return None
+        return _UNVERIFIED
     mine = _record(sheet, stat, season)
     if not mine or any(said != mine[0] for said in re.findall(r"\d+-\d+", quote)[:1]):
-        return None
+        return _UNVERIFIED
     if than == ".500":
         other = ("an even record", 0.5)
-    elif isinstance(than, str):
+    elif than in ("home_record", "road_record"):
         other = _record(sheet, than, season)
     else:
-        return None
-    if not other or mine[1] == other[1] or (mine[1] > other[1]) == (relation == "above"):
+        return _UNVERIFIED
+    if not other or mine[1] == other[1]:
+        return _UNVERIFIED
+    if (mine[1] > other[1]) == (relation == "above"):
         return None
     side = "better" if mine[1] > other[1] else "worse"
     return f"{mine[0]} is {side} than {other[0]}."
 
 
-def _player_problem(sheet: Sheet, claim: dict[str, Any], who: str) -> str | None:
+def _field(sheet: Sheet, than: Any, season: str) -> set[str]:
+    """Never shorten a comparison by dropping unrecognized or unmeasured people."""
+    if isinstance(than, list):
+        if not all(isinstance(n, str) and n in sheet.players for n in than):
+            return set()
+        return set(than)
+    if not isinstance(than, str) or than not in _GROUPS:
+        return set()
+    if season == "last" and len(sheet.seasons) > 1:
+        # The sheet is keyed by the current roster. It can't rank departed players.
+        if any(p.full_name not in sheet.players for p in sheet.seasons[1].players):
+            return set()
+    if than == "everyone":
+        return set(sheet.players)
+    return {
+        name
+        for name, lines in sheet.players.items()
+        if (p := lines[season == "last"].player) and p.starter == (than == "starters")
+    }
+
+
+def _player_problem(sheet: Sheet, claim: dict[str, Any], who: str, quote: str) -> str | None:
     stat, season, relation = (claim.get(k) for k in ("stat", "season", "relation"))
-    if stat not in STATS or season not in ("now", "last", "change") or relation not in _RELATIONS:
-        return None
-    if relation.startswith("only") and season != "change":
-        return None
-    than = claim.get("than")
-    than = [than] if isinstance(than, str) else than
-    if not isinstance(than, list):
-        return None
-    names = {n for n in than if isinstance(n, str) and n in sheet.players}
-    for group in than:
-        if isinstance(group, str) and group in _GROUPS:
-            for name in sheet.listed or sheet.players:
-                p = sheet.players[name][season == "last"].player
-                if group == "everyone" or (p and p.starter == (group == "starters")):
-                    names.add(name)
-    ahead = claim.get("except")
-    names -= {who, *(n for n in (ahead if isinstance(ahead, list) else []) if isinstance(n, str))}
+    if (
+        not isinstance(stat, str)
+        or stat not in STATS
+        or season not in ("now", "last", "change")
+        or not isinstance(relation, str)
+        or relation not in _RELATIONS
+        or (relation.startswith("only") and season != "change")
+    ):
+        return _UNVERIFIED
+    than, ahead = claim.get("than"), claim.get("except", [])
+    names = _field(sheet, than, season)
+    if isinstance(than, str) and who not in names:
+        return _UNVERIFIED
+    names.discard(who)
+    if (
+        not names
+        or not isinstance(ahead, list)
+        or not all(isinstance(n, str) and n in names for n in ahead)
+    ):
+        return _UNVERIFIED
+    if len(set(ahead)) != len(ahead):
+        return _UNVERIFIED
+    # An exclusion is itself a claim. Only a lower rank permits one.
+    rank = re.search(r"\b(second|third|next)\b", quote, re.I)
+    if rank:
+        position = rank[1].lower()
+        if relation not in ("highest", "lowest") or not ahead:
+            return _UNVERIFIED
+        if position != "next" and len(ahead) != (1 if position == "second" else 2):
+            return _UNVERIFIED
+    elif ahead:
+        return _UNVERIFIED
     mine = sheet.value(who, stat, season)
     field = {n: v for n in sorted(names) if (v := sheet.value(n, stat, season)) is not None}
-    if mine is None or not field:
-        return None
+    if mine is None or len(field) != len(names):
+        return _UNVERIFIED
     label = ("change in " if season == "change" else "") + STATS[stat]
     label += " last season" if season == "last" else ""
     if relation.startswith("only"):
         up = relation == "only_up"
         also = [n for n, v in field.items() if (v > 0 if up else v < 0)]
-        if (mine > 0 if up else mine < 0) and not also:
+        if not (mine > 0 if up else mine < 0):
+            return _UNVERIFIED
+        if not also:
             return None
-        return f"{', '.join(also) or who} also went {'up' if up else 'down'} in {STATS[stat]}."
+        return f"{', '.join(also)} also went {'up' if up else 'down'} in {STATS[stat]}."
     high = relation in ("highest", "above")
+    for name in ahead:
+        value = field.pop(name)
+        if not (value > mine if high else value < mine):
+            return _UNVERIFIED
+    if not field:
+        return None
     top = (max if high else min)(field, key=lambda n: field[n])
-    if mine >= field[top] if high else mine <= field[top]:
+    if mine == field[top]:
+        tied = re.search(r"\b(?:tied|share[sd]?|joint)\b", quote, re.I)
+        return None if tied and relation in ("highest", "lowest") else _UNVERIFIED
+    if (mine > field[top]) == high:
         return None
     side = "higher" if high else "lower"
     return f"{top} is {side} than {who} in {label}, {field[top]:g} against {mine:g}."
 
 
-def _words(text: str) -> set[str]:
-    return set(re.findall(r"[a-z]{3,}|\d+(?:\.\d+)?", text.lower())) - {
-        "the",
-        "and",
-        "his",
-        "has",
-        "that",
-    }
+# The broad trigger also sees "my best fit", "only a few games", and "better than last
+# season". Those don't require a ranking proof. A clear statistical rank still does even
+# if the extractor omits it, quotes a different sentence or returns malformed JSON.
+_RANK = re.compile(
+    r"\b(?:leads?|second|third|next|highest|lowest|biggest|smallest|hardest|worst|best|"
+    r"steepest|most|least|fewest|ahead|(?:more|less|fewer|higher|lower) [^.!?]*"
+    r"than(?! (?:last|a year ago|league average)))\b",
+    re.I,
+)
+_METRIC = re.compile(
+    r"\b(?:(?P<points>scor(?:ing|es?|ers?)|points|ppg)|(?P<rebounds>rebound(?:s|ing)?|boards)|"
+    r"(?P<assists>assists?)|(?P<minutes>minutes)|(?P<ts>true shooting)|"
+    r"(?P<threes>three[- ]point attempts|threes)|(?P<three_pct>from three|three[- ]point "
+    r"percentage)|(?P<plus_minus>plus[- ]minus))\b",
+    re.I,
+)
+_STANDING = re.compile(r"\b(winning|losing) (?:\w+ )?record\b", re.I)
+_PREFERENCE = re.compile(
+    r"\b(?:(?:best|worst) (?:fit|option)|(?:first|second|third) (?:choice|option))\b", re.I
+)
+_UNKNOWN = re.compile(
+    r"\b(?:(?:can't|cannot|don't) (?:tell|know|say|see|verify)|not sure|unclear)\b", re.I
+)
+
+
+def _requires_proof(text: str) -> bool:
+    for clause in re.split(r";|\b(?:but|however)\b", text):
+        if _UNKNOWN.search(clause):
+            continue
+        if _STANDING.search(clause):
+            return True
+        if _RANK.search(_PREFERENCE.sub("", clause)) and _METRIC.search(clause):
+            return True
+    return False
+
+
+def _problem(sheet: Sheet, claim: dict[str, Any], quote: str, sentence: str) -> str | None:
+    """Reject an extraction that changes the asserted subject, measure, direction or field."""
+    who, relation, than = (claim.get(k) for k in ("who", "relation", "than"))
+    if who == "team":
+        if standing := _STANDING.search(quote):
+            direction = "above" if standing[1] == "winning" else "below"
+            if relation != direction or than != ".500":
+                return _UNVERIFIED
+        elif _METRIC.search(quote):
+            return _UNVERIFIED
+        return _team_problem(sheet, claim, quote)
+    if not isinstance(who, str) or who not in sheet.players or _STANDING.search(quote):
+        return _UNVERIFIED
+    named = sheet.named(quote) or sheet.named(sentence)
+    if named and who not in named:
+        return _UNVERIFIED
+    if (metric := _METRIC.search(quote)) and metric.lastgroup != claim.get("stat"):
+        return _UNVERIFIED
+    if re.search(r"\bleads? (?:the (?:team|knicks)|us)\b", quote) and (
+        relation != "highest" or than != "everyone"
+    ):
+        return _UNVERIFIED
+    if direct := re.search(r"\b(more|less|fewer|higher|lower)\b[^.!?]*\bthan\b", quote):
+        others = sheet.named(quote[direct.end() :])
+        direction = "above" if direct[1] in ("more", "higher") else "below"
+        if relation != direction or any(
+            not isinstance(than, list) or name not in than for name in others
+        ):
+            return _UNVERIFIED
+    return _player_problem(sheet, claim, who, quote)
 
 
 def wrong_claims(
-    sheet: Sheet, claims: Sequence[dict[str, Any]], pieces: Sequence[tuple[str, bool]]
+    sheet: Sheet, claims: Sequence[dict[str, Any]] | None, pieces: Sequence[tuple[str, bool]]
 ) -> tuple[list[tuple[str, bool]], list[str]]:
-    """Block the sentence behind each false comparison, and say what is true instead."""
+    """A check can clear only the clause it actually quotes, never a nearby statement."""
     checked, notes = list(pieces), []
-    for claim in claims:
-        quote, who = claim.get("quote"), claim.get("who")
-        if not isinstance(quote, str) or not isinstance(who, str):
+    for i, (text, ok) in enumerate(pieces):
+        if not ok or not needs_check(text):
             continue
-        if not all(isinstance(claim.get(k), str) for k in ("stat", "season", "relation")):
-            continue
+        remaining = text.replace("\u2019", "'").casefold()
+        requires_proof = _requires_proof(remaining)
         problem = None
-        if who == "team":
-            problem = _team_problem(sheet, claim, quote)
-        elif who in sheet.players:
-            problem = _player_problem(sheet, claim, who)
-        if not problem:
-            continue
-        exact = [i for i, (text, _) in enumerate(checked) if quote.strip(" .") in text]
-        ranked = [i for i, (text, _) in enumerate(checked) if needs_check(text)]
-        said = _words(quote)
-        if not exact and not said & set().union(*(_words(text) for text, _ in checked)):
-            continue
-        choices = exact or ranked or range(len(checked))
-        worst = max(choices, key=lambda i: len(said & _words(checked[i][0])))
-        checked[worst] = (checked[worst][0], False)
-        notes.append(problem)
+        for claim in claims or ():
+            quote = claim.get("quote")
+            if not isinstance(quote, str):
+                continue
+            quote = quote.replace("\u2019", "'").strip(" .!?").casefold()
+            if not quote or quote not in remaining or not needs_check(quote):
+                continue
+            if requires_proof and not _requires_proof(quote):
+                continue
+            if problem := _problem(sheet, claim, quote, text):
+                break
+            remaining = remaining.replace(quote, " ", 1)
+        if not problem and _requires_proof(remaining):
+            problem = _UNVERIFIED
+        if problem:
+            checked[i] = (text, False)
+            if problem not in notes:
+                notes.append(problem)
     return checked, notes

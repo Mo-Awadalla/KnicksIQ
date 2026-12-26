@@ -6,10 +6,13 @@ from pathlib import Path
 from typing import Any
 
 from app.conversation.basketball import team_context
+from app.conversation.cohorts import cohort_answer
 from app.conversation.date_wording import spell_out_dates
+from app.conversation.derived import derived_answer
 from app.conversation.event_window import event_window
-from app.conversation.fact_projection import game_entities, project
+from app.conversation.fact_projection import project_result
 from app.conversation.fact_text import bounded, clarification_question, grouped_claim
+from app.conversation.inquiry import Request, unresolved
 from app.conversation.insights import (
     analysis_result,
     answer_refs,
@@ -20,6 +23,7 @@ from app.conversation.insights import (
 from app.conversation.measure_sets import measure_answer
 from app.conversation.metric_context import metric_followup
 from app.conversation.publication import PublishedClaim
+from app.conversation.result_math import ResultOperation
 from app.conversation.season_compare import compare_seasons
 from app.conversation.season_facts import PlayerSeason
 from app.conversation.season_request import (
@@ -32,10 +36,10 @@ from app.conversation.season_request import (
 from app.core.db import AsyncSessionLocal
 from app.core.logging import get_logger
 from app.models.dataset_release import DatasetRelease
-from app.services.analyst_citations import collection, priority, requested_sources
+from app.services.analyst_citations import requested_sources
 from app.services.analyst_dispatch import season_matches
 from app.services.analyst_tools import AnalystTools
-from app.services.evidence_contracts import Evidence, ToolCall, ToolResult
+from app.services.evidence_contracts import ToolCall, ToolResult
 from app.services.player_identity import player_aliases
 from app.services.query_operations import RANKING_OPERATIONS, normalize_text
 from app.services.team_aliases import TEAM_ALIASES
@@ -43,9 +47,6 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 MAX_QUESTION_CHARS = 300
-MAX_FACTS_PER_LOOKUP = 8
-MAX_NARRATIVE_FACTS = 3
-MAX_NARRATIVE_CHARS = 280
 PERSISTED_STATE_KEYS = (
     "scope",
     "scope_origin",
@@ -56,6 +57,7 @@ PERSISTED_STATE_KEYS = (
     "delivered_fact_ids",
     "last_subjects",
     "measure_set",
+    "derived",
     "game_selection",
     "measure_leader",
     "season_comparison",
@@ -186,7 +188,11 @@ class FactDesk:
             self.leader = leader
         return {"status": "found", "facts": [{"ref": ref, "text": claim.text}]}
 
-    async def lookup(self, question: str) -> dict[str, Any]:
+    def _clarify(self, message: str) -> dict[str, Any]:
+        self.clarification = message
+        return {"status": "ambiguous", "message": message}
+
+    async def lookup(self, question: str, *, request: Request | None = None) -> dict[str, Any]:
         question = spell_out_dates(" ".join(question.split())[:MAX_QUESTION_CHARS])
         if not question:
             return {"status": "error", "error": "invalid arguments: a question is required"}
@@ -195,20 +201,28 @@ class FactDesk:
             session, releases = await self._open()
             if not releases:
                 return UNAVAILABLE
-            plan = await lookup_seasons(session, releases, question, self.state)
+            operation = request if isinstance(request, ResultOperation) else None
+            plan = await lookup_seasons(
+                session, releases, question, self.state, operation=operation
+            )
             if not plan.releases:
-                self.clarification = plan.message
-                return {"status": "ambiguous", "message": plan.message}
+                return self._clarify(plan.message)
             if len(plan.releases) == 2:
+                if request and not operation:
+                    return self._clarify("Which season should I use for that calculation?")
                 result = await compare_seasons(
-                    session, plan.releases, plan.question, plan.state, self.request_id
+                    session,
+                    plan.releases,
+                    plan.question,
+                    plan.state,
+                    self.request_id,
+                    operation=operation,
                 )
                 if result is not None:
                     return self._direct(*result)
-                self.clarification = (
+                return self._clarify(
                     "Which player or team stat should I compare across those seasons?"
                 )
-                return {"status": "ambiguous", "message": self.clarification}
             release = plan.releases[0]
             self.season = release.season
             question = plan.question
@@ -226,8 +240,26 @@ class FactDesk:
             for player in players.values():
                 for alias in player_aliases(player.full_name):
                     self._alias(alias, f"player:{player.id}")
-            if answer := await measure_answer(tools, self.state):
+            if request == "event":
+                result = await lookup_result(tools, request_id=self.request_id)
+                return await self._publishable(tools, result)
+            if request == "cohort":
+                if answer := await cohort_answer(tools, self.state):
+                    return self._direct(answer.claim, answer.anchor)
+                # A cutoff count or team-game window can use the regular calculator.
+                request = None
+            if request == "derived":
+                answer = await derived_answer(tools, self.state)
+            else:
+                answer = await measure_answer(tools, self.state, operation=operation)
+            if answer:
                 return self._direct(answer.claim, answer.anchor, answer.leader)
+            if request:
+                scope = tools.scope
+                prompt = (
+                    scope.clarification_question if scope and scope.requires_clarification else ""
+                )
+                return self._clarify(prompt or unresolved(request))
             followup = await metric_followup(tools, self.state)
             if isinstance(followup, ToolResult):
                 return self._outcome(tools, followup)
@@ -237,28 +269,35 @@ class FactDesk:
             result = await followup_comparison(tools, self.state)
             if result is None:
                 result = await lookup_result(tools, request_id=self.request_id)
-            grouped = grouped_claim(tools, result, self.state)
-            outcome = self._outcome(tools, result, grouped)
-            if outcome["status"] == "ambiguous" and self.lookups == 1:
-                self.clarification = await clarification_question(tools, result)
-            if outcome["status"] == "found":
-                for fact in outcome["facts"]:
-                    claim = self.facts[fact["ref"]]
-                    self._anchors[claim.authority] = discussion_anchor(tools, result, claim)
-                refs = [fact["ref"] for fact in outcome["facts"]]
-                self.state = self._anchors[self.facts[refs[0]].authority]
-                if self.lookups == 1:
-                    self.answer_refs = answer_refs(tools, result, self.facts, grouped)
-                    if len(result.claims) == 1 and result.claims[0].metric_id.endswith(":leader"):
-                        leader = result.claims[0].value
-                        if isinstance(leader, dict):
-                            self.leader = leader["name"]
-            return outcome
+            return await self._publishable(tools, result)
         except Exception as exc:
             logger.warning("conversation.lookup_failed", error_type=type(exc).__name__)
             await self.close()
             self._releases = None
             return UNAVAILABLE
+
+    async def _publishable(self, tools: AnalystTools, result: ToolResult) -> dict[str, Any]:
+        grouped = grouped_claim(tools, result, self.state)
+        outcome = self._outcome(tools, result, grouped)
+        if outcome["status"] == "ambiguous" and self.lookups == 1:
+            self.clarification = await clarification_question(tools, result)
+        if outcome["status"] != "found":
+            return outcome
+        for fact in outcome["facts"]:
+            claim = self.facts[fact["ref"]]
+            self._anchors[claim.authority] = discussion_anchor(tools, result, claim)
+        refs = [fact["ref"] for fact in outcome["facts"]]
+        self.state = self._anchors[self.facts[refs[0]].authority]
+        if self.lookups == 1:
+            if result.scope.get("event_window", {}).get("event") and len(refs) == 1:
+                self.answer_refs = refs
+            else:
+                self.answer_refs = answer_refs(tools, result, self.facts, grouped)
+            if len(result.claims) == 1 and result.claims[0].metric_id.endswith(":leader"):
+                leader = result.claims[0].value
+                if isinstance(leader, dict):
+                    self.leader = leader["name"]
+        return outcome
 
     @staticmethod
     def _call(tools: AnalystTools, question: str) -> ToolCall:
@@ -287,60 +326,7 @@ class FactDesk:
         self, tools: AnalystTools, result: ToolResult, grouped: PublishedClaim | None = None
     ) -> dict[str, Any]:
         status = _STATUS[result.status]
-        event_window = any(claim.metric_id == "event_window" for claim in result.claims)
-        numeric = (
-            [grouped]
-            if grouped
-            else [
-                project(tools, claim)
-                for claim in result.claims
-                if claim.metric_id != "event_window"
-            ]
-        )
-        narrative = [
-            item
-            for item in result.evidence
-            if collection(item) in {"reports", "possessions"}
-            and (not event_window or isinstance(item.metadata.get("event_sequence"), int))
-        ]
-        reserved_count = 0
-        coverage_note = ""
-        if event_window:
-            total_events = len(narrative)
-            complete_events = [item for item in narrative if len(item.text) <= MAX_NARRATIVE_CHARS]
-            window = result.scope.get("event_window", {}) if result.scope else {}
-            selection = window.get("selection") if isinstance(window, dict) else None
-            if selection == "last":
-                narrative = complete_events[-MAX_NARRATIVE_FACTS:]
-                direction = "final"
-            else:
-                narrative = complete_events[:MAX_NARRATIVE_FACTS]
-                direction = "first"
-            omitted = total_events - len(narrative)
-            if omitted:
-                coverage_note = (
-                    f"Only the {direction} {len(narrative)} complete plays are checked; "
-                    f"{omitted} other matching events are not shown."
-                )
-            if not narrative and total_events:
-                coverage_note = (
-                    "The matching play is too long to include as one complete checked event."
-                )
-        else:
-            reserved = priority(tools.question, narrative)
-            narrative = reserved + [item for item in narrative if item not in reserved]
-            reserved_count = min(len(reserved), len(narrative))
-            narrative = narrative[:MAX_NARRATIVE_FACTS]
-        descriptions = [
-            self._evidence_claim(tools, item, event_atom=event_window) for item in narrative
-        ]
-        slots = MAX_FACTS_PER_LOOKUP - len(descriptions)
-        if event_window:
-            statements = descriptions + numeric[:slots]
-        else:
-            statements = (
-                descriptions[:reserved_count] + numeric[:slots] + descriptions[reserved_count:]
-            )
+        statements, coverage_note, missing_event = project_result(tools, result, grouped)
         facts = []
         for claim in statements:
             ref = self._register(claim)
@@ -356,7 +342,7 @@ class FactDesk:
                 body["message"] = " ".join(messages)[:200]
             return body
         if status == "found":
-            status = "limit" if statements or (event_window and narrative == []) else "not_found"
+            status = "limit" if statements or missing_event else "not_found"
         return_body: dict[str, Any] = {
             "status": status,
             "message": bounded(coverage_note or result.message, 200),
@@ -364,32 +350,6 @@ class FactDesk:
         if result.choices:
             return_body["choices"] = [bounded(choice, 60) for choice in result.choices[:8]]
         return return_body
-
-    def _evidence_claim(
-        self, tools: AnalystTools, item: Evidence, *, event_atom: bool = False
-    ) -> PublishedClaim:
-        game_ids = frozenset({item.game_id}) if item.game_id is not None else frozenset()
-        player_id = item.metadata.get("player_id")
-        return PublishedClaim(
-            authority=item.evidence_id,
-            text=(
-                item.text
-                if event_atom and isinstance(item.metadata.get("event_sequence"), int)
-                else self._narrative(tools, item.text, item.game_id)
-            ),
-            subject=f"player:{player_id}" if isinstance(player_id, int) else None,
-            game_ids=game_ids,
-            game_entities=game_entities(tools, game_ids),
-        )
-
-    def _narrative(self, tools: AnalystTools, text: str, game_id: int | None) -> str:
-        game = next((item for item in tools.games if item.id == game_id), None)
-        where = (
-            f"the {game.game_date} {game.away_team_id} at {game.home_team_id} game"
-            if game is not None
-            else f"a {tools.release.season} game"
-        )
-        return f"From {where}: {bounded(text, MAX_NARRATIVE_CHARS)}"
 
 
 async def lookup_result(tools: AnalystTools, *, request_id: str) -> ToolResult:

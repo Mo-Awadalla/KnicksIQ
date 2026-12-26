@@ -9,11 +9,10 @@ from datetime import date
 from pathlib import Path
 
 import asyncpg
+from basketball_core import RECONCILED_BOX_SOURCE
 
 from tools.radar.chat_boxes import STAT_COLUMNS, GameBox, archive_boxes
 from tools.radar.chat_events import stage_events
-
-_SOURCE = "kaggle-nba-box-scores"
 
 
 def _json(value: object) -> str:
@@ -33,7 +32,7 @@ def _manifest(
     return {
         "version": f"{season}.{content_hash[:48]}",
         "season": season,
-        "source": _SOURCE,
+        "source": RECONCILED_BOX_SOURCE,
         "content_sha256": content_hash,
         "through": boxes[-1].game.day,
         "expected_game_ids": [box.game.nba_id for box in boxes],
@@ -90,7 +89,7 @@ async def _store_games(
                 g.away_score,
                 "final",
                 "summary_only",
-                _SOURCE,
+                RECONCILED_BOX_SOURCE,
                 g.nba_id,
             )
             for g, _, _ in boxes
@@ -132,7 +131,7 @@ async def stage_archive(
                ON CONFLICT (version) DO NOTHING RETURNING id""",
             version,
             season,
-            _SOURCE,
+            RECONCILED_BOX_SOURCE,
             manifest_sha256,
             manifest_json,
         )

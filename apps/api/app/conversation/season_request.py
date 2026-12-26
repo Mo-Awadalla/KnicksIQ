@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.conversation.publication import PublishedClaim
+from app.conversation.result_math import ResultOperation, result_operation, result_reference
 from app.models.dataset_release import DatasetRelease
 from app.models.game import Game
 from app.models.game_event import GameEvent
@@ -90,6 +91,7 @@ def asks_season(question: str, state: dict[str, Any]) -> bool:
         or (
             state.get("season_comparison") and re.search(r"\b(?:both seasons|same comparison)\b", q)
         )
+        or ((operation := result_operation(question)) and operation.kind == "change")
     )
 
 
@@ -141,11 +143,16 @@ async def published(db: AsyncSession) -> tuple[DatasetRelease, ...]:
 
 
 async def lookup_seasons(
-    db: AsyncSession, releases: tuple[DatasetRelease, ...], question: str, state: dict[str, Any]
+    db: AsyncSession,
+    releases: tuple[DatasetRelease, ...],
+    question: str,
+    state: dict[str, Any],
+    *,
+    operation: ResultOperation | None = None,
 ) -> SeasonRequest:
     change = _TITLE_CHANGE.fullmatch(normalize_text(question))
     if not change:
-        return resolve_seasons(releases, question, state)
+        return resolve_seasons(releases, question, state, operation=operation)
     champions = await db.scalars(
         select(Game.release_id)
         .where(
@@ -173,7 +180,11 @@ async def lookup_seasons(
 
 
 def resolve_seasons(
-    releases: tuple[DatasetRelease, ...], question: str, state: dict[str, Any]
+    releases: tuple[DatasetRelease, ...],
+    question: str,
+    state: dict[str, Any],
+    *,
+    operation: ResultOperation | None = None,
 ) -> SeasonRequest:
     if not releases:
         return SeasonRequest((), question, {})
@@ -198,17 +209,23 @@ def resolve_seasons(
     ) or "year over year" in q:
         years.add(current)
         years.add(last)
+    operation = operation or result_operation(question)
+    follow_result = operation and result_reference(q)
     if (
         not years
         and state.get("season_comparison")
-        and re.search(r"\b(?:both seasons|same comparison)\b", q)
+        and (follow_result or re.search(r"\b(?:both seasons|same comparison)\b", q))
     ):
         versions = state["season_comparison"]["releases"]
         years.update(r.season for r in releases if r.version in versions)
         if len(years) != 2:
             return SeasonRequest((), question, {}, "Which two seasons should I compare?")
     previous = next((r for r in releases if r.version == state.get("release")), None)
-    follow = bool(_FOLLOW.search(q) or phase_only(q))
+    if operation and operation.kind == "change" and (not years or years == {current}):
+        years.update((current, last))
+    if operation and operation.kind == "gap" and follow_result and previous and years:
+        years.add(previous.season)
+    follow = bool(_FOLLOW.search(q) or phase_only(q) or follow_result)
     if not years:
         years.add(previous.season if follow and previous else current)
     chosen = tuple(
@@ -421,7 +438,8 @@ def measure_request(question: str, state: dict[str, Any]) -> bool:
     if re.search(r"\b(?:should|would|could|opinion|take on|what if)\b", question):
         return False
     return bool(
-        re.search(
+        (state.get("scope") and result_operation(question))
+        or re.search(
             r"\b(?:per game leader|games played|points per game|minutes per game|"
             r"percentages?|records?|field goals?|free throws?|makes and attempts|"
             r"(?:who|which team) did .{1,35} (?:play|face)|"

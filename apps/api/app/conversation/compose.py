@@ -59,9 +59,7 @@ async def compose(
         if team_talk.garbled(said):
             quality.violations.append("garbled")
             continue
-        style = team_talk.style_problems(said)
-        if sheet and sheet.rules and earlier:
-            style += team_talk.repeats(said, earlier, turn.attempt.message)
+        style = team_talk.repeats(said, earlier, turn.attempt.message) if earlier else []
         if comparisons.singles_out(said):
             style.append(comparisons.ALONE_NOTE)
         pieces = turn.publication.review(said)
@@ -83,6 +81,9 @@ async def compose(
                 pieces = _plain(turn, pieces)
             blocked = sum(not ok for _, ok in pieces)
         reply = team_talk.finished(pieces)
+        if blocked and sheet and reply and (requested := sheet.named(turn.attempt.message)):
+            if not set(requested).intersection(sheet.named(reply)) and sheet.fallback(requested):
+                reply = ""
         # Check what would actually be sent, after invalid sentences have been removed.
         if previous and normalize_text(reply) == previous:
             reply = ""
@@ -95,10 +96,9 @@ async def compose(
         if not retry:
             break
         quality.continuations += 1
-        messages += [
-            {"role": "assistant", "content": said or "(empty)"},
-            team_talk.rewrite_note(unusable, style, corrections),
-        ]
+        # An unpublished answer isn't conversation history. Replaying it as an
+        # assistant turn makes the writer apologize for things the fan never saw.
+        messages.append(team_talk.rewrite_note(unusable, style, corrections))
     if best or not sheet:
         return best
     fallback = sheet.fallback(turn.publication.subjects)
@@ -126,10 +126,12 @@ async def _compared(
 ) -> tuple[Pieces, list[str]]:
     """Check who the reply ranks above whom. With no call left, drop what can't be checked."""
     reply, sheet = team_talk.finished(pieces), turn.publication.sheet
-    if not sheet or not _to_check(turn, reply):
+    if not sheet or not any(ok and _to_check(turn, text) for text, ok in pieces):
         return pieces, []
     past = turn.attempt.history[-1] if turn.attempt.history else None
     earlier = (past.message, past.reply.text or "") if past else None
     request = comparisons.request(reply, turn.attempt.message, earlier)
-    _, raw, _ = await turn.call(client, config, request, False, private=True, exact=True)
+    completion, raw, _ = await turn.call(client, config, request, False, private=True, exact=True)
+    if completion.finish != "stop" or completion.tool_calls:
+        raw = ""
     return comparisons.wrong_claims(sheet, comparisons.claims_in(raw), pieces)

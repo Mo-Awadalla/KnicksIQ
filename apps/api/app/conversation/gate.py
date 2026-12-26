@@ -181,13 +181,48 @@ ViolationReason = Literal[
     "tool_markup",
     "unsupported_quote",
     "unsupported_transaction",
+    "unsupported_inference",
     "unsupported_game",
 ]
 
+_EXCHANGES = r"(?:baskets|buckets|shots|leads|runs|threes|wins|blows)"
+_ROSTER = re.compile(
+    rf"\b(?:trad(?:es?|ed|ing)(?!\s+{_EXCHANGES}\b)|deals?(?! with\b)|"
+    r"sign(?! of\b)|signed|signings?|acquire[ds]?|waive[ds]?|salar(?:y|ies)|"
+    r"contracts?|asking price|free agents?)\b",
+    re.I,
+)
 _ROSTER_MOVE = re.compile(
-    r"\b(?:traded(?!\s+(?:baskets|buckets|shots|leads|runs|threes|wins|blows)\b)|"
-    r"waived|signed (?:with|by|a contract)|acquired (?:him|them|[A-Z]\w+)|"
+    rf"\b(?:traded(?!\s+{_EXCHANGES}\b)|waived|signed(?! (?:up|off)\b)|acquired \w+|"
     r"(?:instead of|after|before|since|by) trading (?:for|away))\b",
+    re.I,
+)
+_MARKET_CLAIM = re.compile(
+    r"\b(?:on the trade block|up for trade|available (?:for|via) (?:a )?trade|"
+    r"being shopped|(?:are|is|were|was|been) (?:actively )?shopping|"
+    r"(?:asking price|price tag|cap hit) (?:is|was)|"
+    r"(?:has|on|with) (?:an? )?(?:expiring contract|no[- ]trade clause|player option)|"
+    r"(?:salaries|contracts) (?:don't |do not |would )?(?:match|work)(?:ed)?|"
+    r"(?:is|are|provides?) (?:the |a )?(?:salary|contract) match\b|"
+    r"(?:trade|deal) (?:is|would be) (?:legal|cap[- ]legal)|"
+    r"(?:deal|trade) (?:works|fits|would work|would fit) "
+    r"(?:financially|under the (?:salary )?cap))\b",
+    re.I,
+)
+# In a play, a pass can be available and the big can be on the block.
+_TRADE_CONTEXT_CLAIM = re.compile(
+    r"(?:\b(?:is|are|was|were|remains?|made)|['’](?:s|re)) "
+    r"(?:(?:reportedly|now|still|currently|not|already) )*"
+    r"(?:unavailable|available|on the block|open to (?:a trade|offers)|a free agent|"
+    r"asking for|willing to (?:trade|move|accept))\b|"
+    r"\b(?:we|they|the knicks) can (?:get|land|acquire) .{1,50} for\b|"
+    r"\b(?:they|his team|the \w+) (?:want|demand|would accept|will take) "
+    r".{1,50}\b(?:picks?|for|in return)\b",
+    re.I,
+)
+_MOVE_PREMISE = re.compile(
+    r"\b(?:if|unless|whether|imagine|suppose|assuming|provided|hypothetically)\b"
+    r"(?:(?!\b(?:because|since|but|given that)\b)[^,;:.!?\u2014])*$",
     re.I,
 )
 _COUNTERFACTUAL = re.compile(
@@ -232,11 +267,28 @@ def unsupported_benchmark(text: str, margin: int | None) -> bool:
     return False
 
 
-def unverified_move(text: str) -> bool:
+def roster_question(text: str) -> bool:
+    return bool(_ROSTER.search(text))
+
+
+def unverified_move(text: str, question: str = "") -> bool:
     for match in _ROSTER_MOVE.finditer(text):
         before = text[: match.start()]
-        if not _COUNTERFACTUAL.search(before) or match[0].lower().startswith("instead of"):
+        if (
+            not _COUNTERFACTUAL.search(before)
+            or _MEMORY_HEDGE.search(before)
+            or match[0].lower().startswith("instead of")
+        ):
             return True
+    for pattern in (_MARKET_CLAIM, _TRADE_CONTEXT_CLAIM):
+        for match in pattern.finditer(text):
+            if pattern is _TRADE_CONTEXT_CLAIM and not (
+                roster_question(question) or roster_question(text)
+            ):
+                continue
+            before = text[: match.start()]
+            if not _MOVE_PREMISE.search(before) or _MEMORY_HEDGE.search(before):
+                return True
     return False
 
 

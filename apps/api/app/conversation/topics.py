@@ -14,6 +14,13 @@ from app.conversation.compose import Stop
 from app.conversation.domain import Exchange
 from app.conversation.facts import FactDesk
 from app.conversation.gate import team_ids_in_text
+from app.conversation.inquiry import (
+    Interpreter,
+    calculation,
+    interpret_comparison,
+    pending_comparison,
+    unresolved,
+)
 from app.conversation.insights import explains_comparison, wants_facts
 from app.conversation.play_state import Play
 from app.conversation.publication import Publication
@@ -212,6 +219,7 @@ async def plan(
     publication: Publication,
     budget: int,
     checking: Callable[[], None],
+    interpret: Interpreter,
 ) -> str | Plan:
     """Return a checked reply directly, or all inputs for exactly one generation path."""
     message, history, state = attempt.message, attempt.history, attempt.facts_state
@@ -241,12 +249,53 @@ async def plan(
 
     request = fan_request(message)
     question = request.question
-    previous = state.get("play") if history and history[-1].reply.status == "complete" else None
+    last = history[-1] if history and history[-1].reply.status == "complete" else None
+    previous = state.get("play") if last else None
+    intent = None if request.premise else calculation(question, state)
+    live_clutch = _CLUTCH.search(message) and not _ONE_GAME.search(message)
+    if live_clutch and intent != "event":
+        intent = None
     subject, sheet = (
-        ("open", None) if request.premise else await _subject(message, history, bool(previous))
+        ("open", None)
+        if request.premise or intent
+        else await _subject(message, history, bool(previous))
     )
+    if (
+        last
+        and not previous
+        and not request.premise
+        and not intent
+        and subject in {"stat", "open"}
+        and not (sheet and sheet.named(question))
+        and pending_comparison(question, state)
+        and persona.discussion_kind(question, history) in {None, "strategy"}
+    ):
+        checking()
+        choice = await interpret_comparison(interpret, last, question)
+        if choice == "clarify":
+            return "Do you want the difference, the order, or a different comparison?"
+        intent = choice
+    if intent:
+        checking()
+        outcome = await desk.lookup(question, request=intent)
+        if desk.answer_refs:
+            return publication.checked(desk.facts[ref] for ref in desk.answer_refs)
+        if outcome["status"] == "unavailable":
+            raise Stop("unavailable")
+        if intent == "event" and outcome["status"] in {"ambiguous", "not_found"}:
+            return desk.clarification or outcome.get("message") or unresolved(intent)
+        return desk.clarification or unresolved(intent)
     if subject == "lesson":
         previous = None
+    if (
+        subject == "stat"
+        and not measure_request(normalized, state)
+        and re.search(
+            r"\b(?:sell me on|convince me|(?:just|pretty|look|looks|seem|seems) average)\b",
+            normalized,
+        )
+    ):
+        subject, sheet = "team", await latest_sheet()
     brief = []
     if subject == "clutch" and sheet:
         sheet = await clutch_sheet(sheet)
@@ -258,7 +307,8 @@ async def plan(
             brief = await brief_facts(desk, question)
         kind = "opinion" if brief else persona.discussion_kind(question, history)
 
-    measure = not kind and (measure_request(normalized, state) or asks_season(question, state))
+    explicit_measure = not kind and measure_request(normalized, state)
+    measure = explicit_measure or (not kind and subject != "team" and asks_season(question, state))
     factual = measure or (not kind and wants_facts(question, state))
     team = subject in ("team", "clutch")
     tactical = (
@@ -274,7 +324,7 @@ async def plan(
         and (
             explains_comparison(message, state, history[-1].reply.id if history else "")
             or (kind == "interpret" and (state.get("sample") or state.get("short_average")))
-            or (factual and not tactical)
+            or (factual and not tactical and (not team or measure))
         )
     ):
         checking()
@@ -285,6 +335,8 @@ async def plan(
                 "I can't verify live updates or unpublished results."
             )
 
+    if desk.answer_refs and explicit_measure:
+        return publication.checked(desk.facts[ref] for ref in desk.answer_refs)
     if sheet and (
         team or (subject == "open" and not (tactical or found or brief) and kind != "lesson")
     ):

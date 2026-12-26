@@ -74,7 +74,7 @@ GAME_SUMMARY_METRICS = frozenset(f"{stat}:game" for stat in GAME_SUMMARY_STATS)
 GAME_SCORE_METRIC = "game_score"
 
 ThresholdSubject = Literal["own_points", "opponent_points", "margin", "deficit"]
-ThresholdComparator = Literal[">=", ">", "<", "<="]
+ThresholdComparator = Literal[">=", ">", "<", "<=", "="]
 RequestedAggregation = Literal["average", "total"]
 
 
@@ -93,6 +93,8 @@ class RequestedMeasure(BaseModel):
 
 
 _COMPARATOR_WORDS: dict[str, ThresholdComparator] = {
+    "exactly": "=",
+    "equal to": "=",
     "at least": ">=",
     "at most": "<=",
     "more than": ">",
@@ -104,6 +106,7 @@ _COMPARATOR_WORDS: dict[str, ThresholdComparator] = {
     "below": "<",
 }
 _COMPARATOR_PHRASES: dict[ThresholdComparator, str] = {
+    "=": "exactly",
     ">=": "at least",
     ">": "more than",
     "<": "fewer than",
@@ -127,6 +130,8 @@ class ThresholdSpec(BaseModel):
     value: int
 
     def accepts(self, measured: float) -> bool:
+        if self.comparator == "=":
+            return measured == self.value
         if self.comparator == ">=":
             return measured >= self.value
         if self.comparator == ">":
@@ -173,7 +178,7 @@ _OPPONENT_SUBJECT = re.compile(
     r"\b(?:allow(?:ed|ing)?|gave up|give up|conced(?:e|ed|ing)|"
     r"(?:hold|held|holding|keep|kept)\s+[\w ]+|opponents?(?:\s+(?:score|scored))?)\s*$"
 )
-_SCORE_PREDICATE = re.compile(r"\b(?:score|scored|scoring|put up)\s*$")
+_SCORE_PREDICATE = re.compile(r"\b(?:scores?|scored|scoring|put up)\s*$")
 _CUTOFF_CONTEXT = re.compile(
     r"\b(?:in|for|per|at|on|during|against|over|from|by|and|or|this|last)\b"
 )
@@ -264,6 +269,37 @@ def normalize_text(value: str) -> str:
     decomposed = unicodedata.normalize("NFKD", value.translate(_WORD_BOUNDARIES))
     ascii_value = decomposed.encode("ascii", "ignore").decode()
     return re.sub(r"[^a-z0-9]+", " ", ascii_value.lower()).strip()
+
+
+_SYMBOLS: dict[str, ThresholdComparator] = {
+    ">=": ">=",
+    "<=": "<=",
+    "=": "=",
+    "==": "=",
+    ">": ">",
+    "<": "<",
+    "≥": ">=",
+    "≤": "<=",
+}
+_PREFIX = re.compile(r"(?<!\d)(>=|<=|==|[=><≥≤])\s*(?=\d)")
+_POSTFIX = re.compile(
+    r"\b(\d{1,3})(?:([+-])(?=\s|$|[?.!,])|"
+    r"( (?:points?|pts|assists?|rebounds?|steals?|blocks?|minutes?|threes|turnovers?))?"
+    r" or (more|less|fewer)\b)",
+    re.I,
+)
+
+
+def threshold_text(question: str) -> str:
+    """Keep comparison signs before punctuation and spacing are normalized away."""
+
+    def postfix(m: re.Match[str]) -> str:
+        comparison = "at least" if m[2] == "+" or (m[4] or "").lower() == "more" else "at most"
+        return f"{comparison} {m[1]}{m[3] or ''}"
+
+    question = _POSTFIX.sub(postfix, question)
+    question = _PREFIX.sub(lambda m: f" {_COMPARATOR_PHRASES[_SYMBOLS[m[1]]]} ", question)
+    return normalize_text(question.replace("%", " percent "))
 
 
 _TRACKING = re.compile(
