@@ -22,6 +22,21 @@ from app.tests.support.chat_client import (
 __all__ = ["runtime"]
 
 
+async def test_readiness_reports_chat_loss_separately_from_data(runtime):
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=10
+    ) as client:
+        healthy = await client.get("/health/ready")
+        assert healthy.json()["chat"] == {"store": "ok", "provider": "configured"}
+        await runtime.proxy.stop()
+        unavailable = await client.get("/health/ready")
+        assert unavailable.status_code == 200
+        assert unavailable.json()["data_version"] == healthy.json()["data_version"]
+        assert unavailable.json()["chat"]["store"] == "unavailable"
+        assert (await client.get("/health/live")).status_code == 200
+    assert not (await state(runtime))["requests"]
+
+
 @pytest.mark.parametrize(
     ("delay", "status", "reason"),
     [(0.4, "complete", None), (1.5, "interrupted", "unavailable")],

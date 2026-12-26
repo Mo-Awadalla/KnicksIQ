@@ -157,7 +157,7 @@ async def test_without_plays_only_the_close_game_record_is_given(runtime):
 
 async def test_when_no_draft_is_true_the_fan_still_gets_the_real_numbers(runtime):
     [reply], requests = await ask(runtime, [text_call("Brunson is 3 of 50 late.")] * 3)
-    assert len(requests) == 3
+    assert len(requests) <= 2
     assert "1-7" in reply and "18 of 32" in reply and "17 of 17" in reply
 
 
@@ -172,9 +172,16 @@ async def test_a_short_how_many_is_about_the_clutch_shots_just_mentioned(runtime
 @pytest.mark.parametrize("echo", [GOOD, GOOD.upper(), GOOD + " Brunson is 3 of 50 late."])
 async def test_challenging_an_answer_gets_a_fresh_explanation(runtime, echo):
     clearer = "The record is real, but it doesn't tell us who was at fault."
-    calls = [text_call(s) for s in (GOOD, echo, echo, clearer)]
+    calls = [text_call(s) for s in (GOOD, echo, clearer)]
     replies, _ = await ask(runtime, calls, QUESTION, "you sure?")
     assert replies == [GOOD, clearer]
+
+
+async def test_a_failed_correction_never_publishes_an_echo(runtime):
+    replies, requests = await ask(runtime, [text_call(GOOD)] * 4, QUESTION, "you sure?")
+    assert replies[0] == GOOD and replies[1] != GOOD
+    assert "18 of 32" in replies[1]
+    assert len(requests) <= 3
 
 
 async def test_repeated_drafts_cannot_replay_the_fallback(runtime):
