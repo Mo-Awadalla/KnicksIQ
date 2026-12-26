@@ -1,28 +1,23 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
 from app.conversation.domain import Exchange
 from app.conversation.publication import EntityNames
-from app.models.box_score import PlayerGameStat
+from app.conversation.season_facts import PlayerSeason, season_facts
 from app.models.dataset_release import DatasetRelease
 from app.models.game import Game
-from app.models.player import Player
+from app.services.player_identity import (
+    NICKNAMES,
+    display_names,
+    mentions,
+    player_ids,
+)
 from app.services.query_operations import normalize_text
-from app.services.query_players import resolve_player_mentions
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-_FAN_NAMES = {
-    "kat": "Karl-Anthony Towns",
-    "mitch": "Mitchell Robinson",
-    "deuce": "Miles McBride",
-    "jb": "Jalen Brunson",
-    "og": "OG Anunoby",
-}
 
 
 @dataclass(frozen=True)
@@ -107,22 +102,16 @@ def compares_total_to_average(question: str, history: tuple[Exchange, ...]) -> b
     )
 
 
-def roster_aliases(names: list[str]) -> dict[str, str]:
-    labels = set(names)
-    return {
-        alias: label
-        for alias, full_name in _FAN_NAMES.items()
-        if (label := full_name if full_name in labels else full_name.rsplit(" ", 1)[-1]) in labels
-    }
-
-
 def with_roster_names(text: str, names: list[str]) -> str:
-    """The same words with each nickname or full name as the roster writes it."""
-    labels = roster_aliases(names)
-    full = {_FAN_NAMES[alias]: label for alias, label in labels.items()}
-    for said, label in (full | labels).items():
-        text = re.sub(rf"\b{re.escape(said)}\b", label, text, flags=re.I)
-    return text
+    """Write each unambiguous mention as the tactical roster labels it."""
+    labels = dict(zip(names, display_names(names), strict=True))
+    parts = []
+    start = 0
+    for match in mentions(names, text):
+        if len(match.choices) == 1:
+            parts.extend((text[start : match.start], labels[match.choices[0]]))
+            start = match.end
+    return "".join(parts) + text[start:] if parts else text
 
 
 _QUIZZES = tuple(
@@ -298,33 +287,12 @@ def quiz_verdict(guess: str, subject: str | None, names: EntityNames) -> str:
 
 async def team_context(
     db: AsyncSession, release: DatasetRelease, message: str
-) -> tuple[str, dict[str, Any], list[str]]:
+) -> tuple[str, dict[str, Any], tuple[PlayerSeason, ...]]:
     release_id = release.id
-    players = await db.execute(
-        select(
-            Player,
-            func.sum(PlayerGameStat.three_pointers_attempted),
-            func.sum(PlayerGameStat.field_goals_attempted),
-        )
-        .join(PlayerGameStat, PlayerGameStat.player_id == Player.id)
-        .join(Game, PlayerGameStat.game_id == Game.id)
-        .where(
-            PlayerGameStat.release_id == release_id,
-            Game.release_id == release_id,
-            Game.season_type == "regular",
-            Game.status == "final",
-            PlayerGameStat.team_id == "NYK",
-            PlayerGameStat.minutes > 0,
-        )
-        .group_by(Player.id)
-        .order_by(func.sum(PlayerGameStat.minutes).desc(), Player.id)
-    )
-    roster = []
+    roster = (await season_facts(db, release)).players
     names = []
-    for player, threes, attempts in players:
-        roster.append(player)
-        if len(names) == 10:
-            continue
+    for player in roster[:10]:
+        threes, attempts = player.three_attempts, player.fga
         role = player.full_name
         if player.position:
             role += f" ({player.position})"
@@ -337,14 +305,10 @@ async def team_context(
                 role += " inside and outside the arc"
         names.append(role)
     if not names:
-        return "", {"scope": {}}, []
-    aliases = roster_aliases([player.full_name for player in roster])
-    resolved_message = message
-    for alias, full_name in aliases.items():
-        resolved_message = re.sub(rf"\b{alias}\b", full_name, resolved_message, flags=re.I)
-    subjects, ambiguous = resolve_player_mentions(
-        resolved_message, roster, typo_threshold=1.0, allow_fuzzy=False
-    )
+        return "", {"scope": {}}, ()
+    full_names = [player.full_name for player in roster]
+    aliases = {alias: name for alias, name in NICKNAMES.items() if name in full_names}
+    subjects = player_ids(((p.id, p.full_name) for p in roster), message)
     context = (
         "Some Knicks teammates and where they took shots in the regular season:\n"
         + "\n".join(names)
@@ -373,13 +337,5 @@ async def team_context(
         )
         if wins == 16:
             context += " The Knicks won the championship that season."
-    scope = {"player_ids": subjects} if subjects and not ambiguous else {}
-    surnames = [
-        re.sub(r" (?:Jr\.?|Sr\.?|II|III|IV)$", "", p.full_name).rsplit(" ", 1)[-1] for p in roster
-    ]
-    counts = Counter(surnames)
-    labels = [
-        short if counts[short] == 1 else p.full_name
-        for short, p in zip(surnames, roster, strict=True)
-    ]
-    return context, {"scope": scope, "release": release.version}, labels
+    scope = {"player_ids": subjects.ids} if subjects.ids and not subjects.ambiguous else {}
+    return context, {"scope": scope, "release": release.version}, roster

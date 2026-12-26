@@ -2,20 +2,16 @@
 
 from __future__ import annotations
 
-from datetime import date
-
 from app.models.box_score import PlayerGameStat
 from app.models.game import Game
 from app.models.player import Player
-from app.services.player_analytics import answer_player_question
+from app.tests.support.analytics_workflows import ask, claims, player_archive, query_in_release
+from app.tests.support.factual_queries import text
 from app.tests.support.player_archive import _seed_release_stats
-from basketball_core.analytics import AnalyticsOperation
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 
 async def test_totals_and_averages_use_observed_appearances(client, monkeypatch):
-    from app.tests.support.analytics_workflows import ask, claims, player_archive
-
     version, ids = await player_archive(monkeypatch)
     total = await ask(client, "How many points did JB score this season?", version)
     average = await ask(client, "What did JB average per game in points this season?", version)
@@ -29,27 +25,9 @@ async def test_totals_and_averages_use_observed_appearances(client, monkeypatch)
     assert total_claim["release_id"] == average_claim["release_id"] == version
 
 
-async def test_association_operation_precedes_outcome_filters_and_parses_plus(db_session) -> None:
-    await _seed_release_stats(db_session)
-    answer = await answer_player_question(
-        db_session,
-        question="Did JB scoring 30 plus points cause the Knicks to win?",
-        season="2025-26",
-    )
-    assert answer is not None
-    plan = answer.analytics["plan"]
-    assert plan["operations"] == [AnalyticsOperation.OUTCOME_ASSOCIATION.value]
-    assert "outcome" not in plan["filters"]
-    result = answer.analytics["results"][0]
-    assert result["threshold"] == 30
-    assert any("not causation" in warning for warning in result["warnings"])
-
-
-async def test_default_leaderboard_is_knicks_only_and_false_team_premise_is_limited(
-    db_session,
-) -> None:
+async def test_default_leaderboard_excludes_opponents(db_session):
     release, _ = await _seed_release_stats(db_session)
-    game = (await db_session.execute(select(Game).order_by(Game.id).limit(1))).scalar_one()
+    game = await db_session.scalar(select(Game).where(Game.release_id == release.id))
     opponent = Player(
         nba_player_id=999001,
         full_name="Kevin Durant",
@@ -72,116 +50,11 @@ async def test_default_leaderboard_is_knicks_only_and_false_team_premise_is_limi
     )
     await db_session.commit()
 
-    leaders = await answer_player_question(
-        db_session,
-        question="Who led players in points this season?",
-        season="2025-26",
-    )
-    assert leaders is not None
-    entries = leaders.analytics["results"][0]["entries"]
-    assert {entry["player_name"] for entry in entries} <= {
-        "Jalen Brunson",
-        "Karl-Anthony Towns",
-    }
-
-    false_premise = await answer_player_question(
-        db_session,
-        question="What did Knicks player Kevin Durant average in points?",
-        season="2025-26",
-    )
-    assert false_premise is not None
-    assert false_premise.analytics["status"] == "limited"
-    assert false_premise.analytics["results"] == []
-
-
-async def test_hardest_opposing_player_ranks_cumulative_plus_minus(db_session) -> None:
-    release, _ = await _seed_release_stats(db_session)
-    games = list(
-        (
-            await db_session.execute(
-                select(Game).where(Game.release_id == release.id).order_by(Game.game_date)
-            )
-        ).scalars()
-    )
-    tatum = Player(
-        nba_player_id=999101,
-        full_name="Jayson Tatum",
-        team_id="BOS",
-        position="F",
-        jersey_number="0",
-    )
-    brown = Player(
-        nba_player_id=999102,
-        full_name="Jaylen Brown",
-        team_id="BOS",
-        position="F",
-        jersey_number="7",
-    )
-    db_session.add_all([tatum, brown])
-    await db_session.flush()
-    for game, tatum_plus_minus, brown_plus_minus in zip(
-        games,
-        (None, 12, 5),
-        (15, 1, -4),
-        strict=True,
-    ):
-        stats = [
-            PlayerGameStat(
-                release_id=release.id,
-                game_id=game.id,
-                player_id=brown.id,
-                team_id="BOS",
-                minutes=36,
-                plus_minus=brown_plus_minus,
-            )
-        ]
-        if tatum_plus_minus is not None:
-            stats.append(
-                PlayerGameStat(
-                    release_id=release.id,
-                    game_id=game.id,
-                    player_id=tatum.id,
-                    team_id="BOS",
-                    minutes=38,
-                    plus_minus=tatum_plus_minus,
-                )
-            )
-        db_session.add_all(stats)
-    await db_session.commit()
-
-    answer = await answer_player_question(
-        db_session,
-        question=(
-            "Which player gave the Knicks the hardest time when he was on the court all season?"
-        ),
-        season="2025-26",
-    )
-
-    assert answer is not None
-    result = answer.analytics["results"][0]
-    assert result["entries"][0]["player_name"] == "Jayson Tatum"
-    assert result["entries"][0]["raw_values"]["plus_minus"] == 17
-    assert result["entries"][0]["sample_size"] == 2
-    assert {citation["game_id"] for citation in answer.citations} == set(
-        result["entries"][0]["source_game_ids"]
-    )
-    assert "cumulative plus-minus" in answer.answer.lower()
-
-    explicit = await answer_player_question(
-        db_session,
-        question="Which opposing player had the most cumulative +/- against the Knicks?",
-        season="2025-26",
-    )
-
-    assert explicit is not None
-    explicit_leader = explicit.analytics["results"][0]["entries"][0]
-    assert explicit_leader["player_name"] == "Jayson Tatum"
-    assert explicit_leader["raw_values"]["plus_minus"] == 17
+    leaders, _ = await query_in_release("Who led the Knicks in points?", release.version)
+    assert claims(leaders)["points:leader"]["value"] == {"name": "Karl-Anthony Towns", "total": 51}
 
 
 async def test_leader_totals_and_explicit_average_rank_different_players(client, monkeypatch):
-    from app.tests.support.analytics_workflows import ask, claims, player_archive
-
     version, _ = await player_archive(monkeypatch)
     total = claims(await ask(client, "Who led the Knicks in points?", version))["points:leader"]
     average = claims(await ask(client, "Who led the Knicks in average points?", version))[
@@ -192,96 +65,45 @@ async def test_leader_totals_and_explicit_average_rank_different_players(client,
     assert total["release_id"] == average["release_id"] == version
 
 
-async def test_starts_returns_count_instead_of_scoring_average(db_session):
+async def test_starts_exclude_zero_minute_rows(db_session):
     release, player = await _seed_release_stats(db_session)
-    rows = (
-        (
-            await db_session.execute(
-                select(PlayerGameStat).where(
-                    PlayerGameStat.release_id == release.id, PlayerGameStat.player_id == player.id
-                )
-            )
-        )
-        .scalars()
-        .all()
+    await db_session.execute(
+        update(PlayerGameStat)
+        .where(PlayerGameStat.release_id == release.id, PlayerGameStat.player_id == player.id)
+        .values(starter=True)
     )
-    for row in rows:
-        row.starter = True
     await db_session.commit()
-    answer = await answer_player_question(
-        db_session, question="How many games did Jalen Brunson start?", season="2025-26"
-    )
-    assert answer is not None
-    assert answer.analytics["plan"]["stats"] == ["starts"]
-    assert answer.analytics["results"][0]["raw_values"] == {"starts": 2}
-    assert "games started 2 total" in answer.answer
+    result, _ = await query_in_release("How many games did Jalen Brunson start?", release.version)
+    starts = claims(result)["starts"]
+    assert starts["value"] == starts["sample_size"] == 2
 
 
-async def test_player_period_comparisons_keep_both_sides_and_full_season_baseline(db_session):
+async def test_biggest_win_selects_game_within_opponent_filter(db_session):
     release, _ = await _seed_release_stats(db_session)
-    last = (
-        await db_session.execute(
-            select(Game).where(Game.release_id == release.id, Game.nba_game_id == "analytics-3")
-        )
-    ).scalar_one()
-    last.game_date = date(2026, 2, 20)
+    await db_session.execute(
+        update(Game)
+        .where(Game.release_id == release.id, Game.nba_game_id == "analytics-1")
+        .values(home_score=150, away_team_id="TOR")
+    )
     await db_session.commit()
-    compare = await answer_player_question(
-        db_session,
-        question="Compare Brunson's last 1 game with his season average",
-        season="2025-26",
+    result, _ = await query_in_release(
+        "What did Towns do in the biggest win against BOS?", release.version
     )
-    assert compare is not None
-    groups = compare.analytics["results"][0]["groups"]
-    assert groups[0]["raw_values"]["points"] == 30
-    assert groups[1]["raw_values"]["points"] == 25
-    assert groups[1]["sample_size"] == 2
-    split = await answer_player_question(
-        db_session,
-        question="Compare Brunson scoring before and after the All-Star break",
-        season="2025-26",
-    )
-    assert split is not None
-    groups = split.analytics["results"][0]["groups"]
-    assert [r["raw_values"]["points"] for r in groups] == [20, 30]
+    assert claims(result)["points:game"]["value"] == 18
+    assert claims(result)["game_score"]["value"]["home_score"] == 113
 
 
-async def test_biggest_win_selects_canonical_game_before_player_aggregation(db_session):
-    release, _ = await _seed_release_stats(db_session)
-    games = list(
-        (
-            await db_session.execute(
-                select(Game).where(Game.release_id == release.id).order_by(Game.id)
-            )
-        ).scalars()
+async def test_shooting_percentage_answer_does_not_claim_per_appearance(db_session):
+    release, player = await _seed_release_stats(db_session)
+    await db_session.execute(
+        update(PlayerGameStat)
+        .where(PlayerGameStat.player_id == player.id, PlayerGameStat.minutes > 0)
+        .values(field_goals_made=4)
     )
-    games[0].home_score = 150
-    games[0].away_team_id = "TOR"
     await db_session.commit()
-    answer = await answer_player_question(
-        db_session, question="What did Towns do in the biggest win?", season="2025-26"
+    result, _ = await query_in_release(
+        "What was JB's field goal percentage this season?", release.version
     )
-    assert answer is not None
-    result = answer.analytics["results"][0]
-    assert result["raw_values"] == {"points": 16, "rebounds": 10, "assists": 3}
-    assert result["source_game_ids"] == [games[0].id]
-    assert "2026-01-01 NYK 150-100 TOR" in answer.answer
-    boston = await answer_player_question(
-        db_session, question="What did Towns do in the biggest win against BOS?", season="2025-26"
-    )
-    assert boston is not None
-    assert boston.analytics["results"][0]["raw_values"]["points"] == 18
-    assert boston.analytics["results"][0]["source_game_ids"] == [games[2].id]
-
-
-async def test_shooting_percentage_answer_does_not_claim_per_appearance(db_session) -> None:
-    await _seed_release_stats(db_session)
-    answer = await answer_player_question(
-        db_session,
-        question="What was JB's field goal percentage this season?",
-        season="2025-26",
-    )
-    assert answer is not None
-    assert "field goal percentage" in answer.answer.lower()
-    assert "per appearance" not in answer.answer
-    assert "total" not in answer.answer
+    assert claims(result)["field_goal_percentage"]["value"] == 40
+    assert "per appearance" not in text(result).lower()
+    assert "total" not in text(result).lower()

@@ -56,13 +56,13 @@ os.environ.update(
     }
 )
 for _secret in (
+    "ADMIN_API_KEY",
     "SENTRY_DSN",
     "REDIS_URL",
     "OPENROUTER_API_KEY",
     "AI_API_KEY",
     "QDRANT_URL",
     "QDRANT_API_KEY",
-    "ADMIN_API_KEY",
 ):
     os.environ.pop(_secret, None)
 

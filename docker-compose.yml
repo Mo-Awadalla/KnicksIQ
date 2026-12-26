@@ -51,8 +51,6 @@ services:
       RAG_QDRANT_ENABLED: "true"
       RAG_QDRANT_CLOUD_INFERENCE: ${RAG_QDRANT_CLOUD_INFERENCE:-false}
       RAG_HYBRID_ENABLED: "true"
-      RAG_RERANKER_ENABLED: "false"
-      RAG_LLM_PLANNER_ENABLED: "true"
       AI_PROVIDER: openrouter
       AI_BASE_URL: https://openrouter.ai/api/v1
       AI_API_KEY: ${AI_API_KEY:-}

@@ -75,6 +75,16 @@ async def test_changed_primary_assignment_is_not_an_at_screen_switch(runtime):
     assert "guard" in answer.split(".")[0] and "Brunson" in answer
 
 
+async def test_named_off_ball_screen_keeps_the_requested_shooter(runtime):
+    await plan(runtime, [text_call(action("roll", "other", handler="Brunson", screener="Towns"))])
+    async with connect(runtime) as client:
+        headers = token()
+        reply, rev = await exchange(client, headers, "Get KAT a shot off a screen from Brunson", 0)
+        assert "Brunson screen for Towns" in reply and "catch" in reply
+        answer, _ = await exchange(client, headers, "If they switch do we still do it?", rev)
+        assert "Towns" in answer and "Brunson" in answer and "switch" in answer
+
+
 async def test_denying_an_off_ball_catch_opens_a_backdoor_not_an_on_ball_roll(runtime):
     on_ball = text_call(action("roll", "other", handler="Brunson", screener="Towns"))
     async with connect(runtime) as client:

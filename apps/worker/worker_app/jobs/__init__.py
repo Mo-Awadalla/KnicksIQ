@@ -1,12 +1,9 @@
-"""Job data access — read/write Job rows for the API to surface status.
-
-The worker mutates Job rows; the API reads them. Both use the same
-SQLAlchemy models and database connection.
-"""
+"""Register and track offline CLI jobs."""
 
 from __future__ import annotations
 
 import json
+import uuid
 from datetime import UTC, datetime
 from typing import Any
 
@@ -14,27 +11,23 @@ from app.models.job import Job
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from worker_app.core.db import AsyncSessionLocal
 
-async def create_job(
-    db: AsyncSession,
-    *,
-    job_id: str,
-    job_type: str,
-    payload: dict[str, Any],
-    queue: str = "default",
-    enqueued_by: str | None = None,
-) -> Job:
-    job = Job(
-        id=job_id,
-        job_type=job_type,
-        status="queued",
-        queue=queue,
-        enqueued_by=enqueued_by,
-        payload_json=json.dumps(payload),
-    )
-    db.add(job)
-    await db.commit()
-    return job
+
+async def create_job(job_type: str, **payload: Any) -> str:
+    job_id = uuid.uuid4().hex
+    async with AsyncSessionLocal() as db:
+        db.add(
+            Job(
+                id=job_id,
+                job_type=job_type,
+                status="queued",
+                enqueued_by="cli",
+                payload_json=json.dumps(payload),
+            )
+        )
+        await db.commit()
+    return job_id
 
 
 async def _job_in_state(db: AsyncSession, job_id: str, expected: str) -> Job:

@@ -339,12 +339,14 @@ def conversation_store() -> ConversationStore:
         url = get_settings().redis_url
         if not url:
             raise StoreUnavailable()
-        _store = ConversationStore(
-            Redis.from_url(
+        try:
+            redis = Redis.from_url(
                 url,
                 socket_connect_timeout=1.0,
                 socket_timeout=5.0,
                 retry=Retry(NoBackoff(), 0),
             )
-        )
+        except ValueError as exc:
+            raise StoreUnavailable() from exc
+        _store = ConversationStore(redis)
     return _store

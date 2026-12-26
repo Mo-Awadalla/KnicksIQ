@@ -17,7 +17,7 @@ test('first network-aborted message survives refresh without expiry or generatio
   request,
 }) => {
   await plan(request, [
-    { steps: [packet('Only after your explicit send.'), ...done] },
+    { steps: [packet('You sent it explicitly.'), ...done] },
   ])
   await page.goto('/')
   await page.route(
@@ -40,7 +40,7 @@ test('first network-aborted message survives refresh without expiry or generatio
   ).toContainText(message)
   expect((await state(request)).requests).toHaveLength(0)
   await button(page, 'Send unsent message').click()
-  await expect(page.getByText('Only after your explicit send.')).toBeVisible()
+  await expect(page.getByText('You sent it explicitly.')).toBeVisible()
   await expect(textbox(page)).toHaveValue('A different next draft')
   await expect(
     page.getByRole('region', { name: 'Unsent message' })

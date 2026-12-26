@@ -69,7 +69,7 @@ def redact(text: str) -> str:
 
 
 def inherited_environment() -> dict[str, str]:
-    blocked = PROXY_VARIABLES | TLS_VARIABLES
+    blocked = PROXY_VARIABLES | TLS_VARIABLES | {"ADMIN_API_KEY"}
     return {key: value for key, value in os.environ.items() if key.upper() not in blocked}
 
 
@@ -154,11 +154,9 @@ def scenario_environment(
         "QDRANT_URL": "",
         "QDRANT_API_KEY": "",
         "QDRANT_HOST": "localhost",
-        "ADMIN_API_KEY": "",
         "SENTRY_DSN": "",
         "RAG_QDRANT_ENABLED": "false",
         "RAG_HYBRID_ENABLED": "false",
-        "RAG_LLM_PLANNER_ENABLED": "false",
         "IP_HASH_SECRET": f"isolated-e2e-{identity}",
         "PUBLIC_WEB_ORIGIN": web_url,
         "CORS_ORIGINS": json.dumps([web_url]),

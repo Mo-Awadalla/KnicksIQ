@@ -10,7 +10,6 @@ from app.models.box_score import PlayerGameStat
 from app.models.dataset_release import DatasetRelease
 from app.models.game import Game
 from app.models.game_event import GameEvent
-from app.models.player import Player
 from app.services.query_comparison_specs import (
     MONTH_LABELS,
     MONTH_NAMES,
@@ -34,7 +33,7 @@ from app.services.query_operations import (
     requested_aggregation,
     result_filter,
 )
-from app.services.query_players import name_candidates, resolve_player_mentions
+from app.services.query_players import resolve_release_players
 from app.services.query_scope_parsing import (
     INTERVAL_WORDING,
     _metric,
@@ -55,7 +54,7 @@ from app.services.season_scope import (
 from app.services.team_aliases import team_ids_in_text
 from app.services.team_scope import best_defensive_game, closest_games
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -170,41 +169,9 @@ async def resolve_query(
     games = list((await db.execute(game_stmt.order_by(Game.game_date, Game.id))).scalars().all())
     game_ids = [game.id for game in games]
 
-    player_stmt = select(Player).order_by(Player.full_name)
-    if release_id is not None:
-        player_stmt = (
-            player_stmt.join(PlayerGameStat, PlayerGameStat.player_id == Player.id)
-            .where(PlayerGameStat.release_id == release_id)
-            .distinct()
-        )
-    players = list((await db.execute(player_stmt)).scalars().all())
-    postgres = bool(db.bind and db.bind.dialect.name == "postgresql")
-    player_ids, ambiguous_players = resolve_player_mentions(
-        question,
-        players,
-        typo_threshold=typo_threshold,
-        allow_fuzzy=not postgres,
+    player_ids, ambiguous_players, absent = await resolve_release_players(
+        db, release_id, question, typo_threshold
     )
-    if not player_ids and not ambiguous_players and postgres:
-        eligible = {p.id for p in players}
-        proposed: dict[int, Player] = {}
-        for candidate in name_candidates(question):
-            similarity = func.word_similarity(candidate, func.lower(Player.full_name))
-            proposal_stmt = (
-                select(Player)
-                .where(Player.id.in_(eligible), similarity >= 0.3)
-                .order_by(similarity.desc(), Player.id)
-                .limit(5)
-            )
-            for player in (await db.execute(proposal_stmt)).scalars():
-                proposed[player.id] = player
-        if proposed:
-            player_ids, ambiguous_players = resolve_player_mentions(
-                question,
-                list(proposed.values()),
-                typo_threshold=typo_threshold,
-            )
-
     q = normalize_text(question)
     team_ids = sorted(team_ids_in_text(question) - {"NYK"})
     opponent_id = team_ids[0] if len(team_ids) == 1 else None
@@ -394,6 +361,11 @@ async def resolve_query(
     clarification_options = ambiguous_players
     clarification_reason = "ambiguous_player" if ambiguous_players else None
     clarification_question = "Which Knicks player did you mean?" if ambiguous_players else None
+    if absent:
+        clarification_reason = "missing_player"
+        clarification_question = (
+            f"I don't have a box score for {absent} in that season. Which player did you mean?"
+        )
     decision = classify_operation(
         question,
         has_player=bool(player_ids),

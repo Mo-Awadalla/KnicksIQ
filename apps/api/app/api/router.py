@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api import chat, health, jobs
+from app.api import chat, health
 from app.core.config import get_settings
 
 PUBLIC_HEALTH_PATHS = {"/health/live", "/health/ready"}
@@ -21,7 +21,6 @@ def build_api_router(*, production: bool) -> APIRouter:
 
     router.include_router(health.router)
     router.include_router(chat.router)
-    router.include_router(jobs.router)
     return router
 
 

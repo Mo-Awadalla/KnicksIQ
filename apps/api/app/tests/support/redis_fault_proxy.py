@@ -128,7 +128,10 @@ class RedisFaultProxy:
         self.release()
         if self.server is not None:
             self.server.close()
-            await self.server.wait_closed()
-        for task in list(self.connections):
+        # wait_closed waits for pooled clients too. Close them before joining the listener.
+        clients = tuple(self.connections)
+        for task in clients:
             task.cancel()
-        await asyncio.gather(*list(self.connections), return_exceptions=True)
+        await asyncio.gather(*clients, return_exceptions=True)
+        if self.server is not None:
+            await self.server.wait_closed()

@@ -5,6 +5,7 @@ from app.services.deploy_release import deploy, ready_version, smoke
 
 LIVE = "2026-27.before"
 READY = "https://api.example/health/ready"
+CHAT = {"store": "ok", "provider": "configured"}
 
 
 def test_failed_second_service_restores_both_attempted_services():
@@ -125,7 +126,7 @@ def _hosted(overrides=None):
         "https://api.example/health/ready": (
             200,
             "application/json",
-            b'{"status":"ready","data_version":"2026-27.after"}',
+            json.dumps({"status": "ready", "data_version": "2026-27.after", "chat": CHAT}).encode(),
         ),
         "https://web.example/": (200, "text/html; charset=utf-8", b"<!doctype html><div id=root>"),
         **{
@@ -158,6 +159,17 @@ def test_smoke_covers_api_readiness_retired_routes_and_the_web_app():
     "overrides",
     [
         {READY: (200, "application/json", b'{"data_version":null}')},
+        {READY: (200, "application/json", b'{"data_version":"2026-27.after"}')},
+        *[
+            {
+                READY: (
+                    200,
+                    "application/json",
+                    json.dumps({"data_version": LIVE, "chat": chat}).encode(),
+                )
+            }
+            for chat in ({**CHAT, "store": "unavailable"}, {**CHAT, "provider": "disabled"})
+        ],
         {"https://web.example/": (503, "text/html", b"unavailable")},
         {"https://web.example/": (200, "application/json", b"{}")},
         {"https://api.example/health/live": (503, "application/json", b'{"status":"unavailable"}')},
@@ -193,7 +205,7 @@ def _rollout(record, version):
             "https://api.example/health/ready": (
                 200,
                 "application/json",
-                json.dumps({"data_version": version}).encode(),
+                json.dumps({"data_version": version, "chat": CHAT}).encode(),
             )
         }
     )

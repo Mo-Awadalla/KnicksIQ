@@ -23,13 +23,13 @@ API_ROOT = REPO / "apps" / "api"
 # A developer `.env` carries live provider keys, a Sentry DSN and a remote database
 # URL. None of it may reach a verifier that only reads one explicit local database.
 for _secret in (
+    "ADMIN_API_KEY",
     "SENTRY_DSN",
     "REDIS_URL",
     "OPENROUTER_API_KEY",
     "AI_API_KEY",
     "QDRANT_URL",
     "QDRANT_API_KEY",
-    "ADMIN_API_KEY",
 ):
     os.environ.pop(_secret, None)
 if str(API_ROOT) not in sys.path:

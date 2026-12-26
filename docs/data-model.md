@@ -116,7 +116,7 @@ Index: `(game_id, period)` for run queries.
 | id             | varchar(64)  | Primary key (uuid4 hex)              |
 | job_type       | varchar(64)  | ingest_games / detect_runs / etc.    |
 | status         | enum         | queued / started / finished / failed |
-| queue          | varchar(64)  | RQ queue name                        |
+| queue          | varchar(64)  | Historical queue; CLI uses `default` |
 | enqueued_by    | varchar(64)  | User/system id, nullable             |
 | payload_json   | text         | Job input parameters                 |
 | result_json    | text         | Job output, nullable                 |
@@ -175,5 +175,4 @@ jobs (no FK; references games/game_id by id stored in payload_json)
   with their parent. The exception is `jobs`, which has no FK — it
   is a log of work, not a domain entity.
 - The `payload_json` and `result_json` columns are denormalized on
-  purpose: they let the API serve job status without joining tables
-  and they survive schema evolution.
+  purpose: offline jobs retain their inputs and results across schema changes.

@@ -1,80 +1,36 @@
-"""Tests for /jobs endpoints."""
+"""Offline ingestion remains auditable, but cannot be started through the API."""
 
 from __future__ import annotations
 
-import asyncio
-from concurrent.futures import ThreadPoolExecutor
-from importlib import import_module
-
 import pytest
+from app.models.job import Job
+from sqlalchemy import select
 
 
-@pytest.fixture
-def immediate_queue(monkeypatch):
-    """An external queue transport that delivers before enqueue returns."""
-    from worker_app import job_queue
-    from worker_app.core.config import get_settings
-
-    monkeypatch.setattr(get_settings(), "data_source", "static")
-
-    class ImmediateQueue:
-        def enqueue(self, target, *, kwargs, job_id):
-            module, name = target.rsplit(".", 1)
-            run = getattr(import_module(module), name)
-            with ThreadPoolExecutor(max_workers=1) as executor:
-                return executor.submit(lambda: asyncio.run(run(**kwargs))).result()
-
-    queue = ImmediateQueue()
-    monkeypatch.setattr(job_queue, "_get_queue", lambda: queue)
-    return queue
+async def test_development_api_cannot_start_or_inspect_ingestion(client):
+    routes = (await client.get("/openapi.json")).json()["paths"]
+    assert not any(path.startswith("/jobs/") for path in routes)
+    assert (await client.post("/jobs/ingest/games")).status_code == 404
+    assert (await client.post("/jobs/ingest/game/1")).status_code == 404
 
 
-async def test_get_job_not_found(client):
-    response = await client.get("/jobs/nonexistent")
-    assert response.status_code == 404
-
-
-@pytest.mark.parametrize(
-    ("url", "payload", "job_type"),
-    [
-        ("/jobs/ingest/games", {"season": "2025-26", "include_playoffs": True}, "ingest_games"),
-        ("/jobs/ingest/game/1", None, "ingest_game_detail"),
-    ],
-)
-async def test_immediate_worker_completion_is_visible_from_job_status(
-    client, immediate_queue, url, payload, job_type
-):
-    # A fast delivery must see its queued row, and publication must not overwrite completion.
-    response = await client.post(url, json=payload)
-    assert response.status_code == 202
-    status = await client.get(f"/jobs/{response.json()['job_id']}")
-    assert status.status_code == 200
-    body = status.json()
-    assert body["job_type"] == job_type
-    assert body["status"] == "finished"
-    assert body["error_message"] is None
-    if payload:
-        assert body["payload"] == payload
-
-
-async def test_finished_job_cannot_be_restarted_or_overwritten(client, monkeypatch):
-    from app.core.db import AsyncSessionLocal
+async def test_finished_job_cannot_be_restarted_or_overwritten(db_session, monkeypatch):
     from worker_app.core.config import get_settings
     from worker_app.jobs import create_job
     from worker_app.jobs.ingest_games import ingest_games
 
     monkeypatch.setattr(get_settings(), "data_source", "static")
-    async with AsyncSessionLocal() as db:
-        await create_job(db, job_id="terminal-job", job_type="ingest_games", payload={})
-    await ingest_games(job_id="terminal-job", season="2025-26")
-    before = (await client.get("/jobs/terminal-job")).json()
-    assert before["status"] == "finished"
-    with pytest.raises(ValueError):
-        await ingest_games(job_id="terminal-job", season="2025-26")
-    assert (await client.get("/jobs/terminal-job")).json() == before
+    job_id = await create_job("ingest_games", season="2025-26")
+    await ingest_games(job_id=job_id, season="2025-26")
+    snapshot = select(Job.__table__).where(Job.id == job_id)
+    before = (await db_session.execute(snapshot)).one()
+    assert before.status == "finished"
+    with pytest.raises(ValueError, match="not finished"):
+        await ingest_games(job_id=job_id, season="2025-26")
+    assert (await db_session.execute(snapshot)).one() == before
 
 
-async def test_reingest_invalidates_analysis_derived_from_previous_events(client, monkeypatch):
+async def test_reingest_invalidates_analysis_derived_from_previous_events(db_session, monkeypatch):
     from types import SimpleNamespace
 
     from app.core.db import AsyncSessionLocal
@@ -131,12 +87,10 @@ async def test_reingest_invalidates_analysis_derived_from_previous_events(client
             )
         )
         await db.commit()
-        await create_job(db, job_id="revised-events", job_type="ingest_game_detail", payload={})
-    await detail.ingest_game_detail(job_id="revised-events", game_db_id=1)
+    job_id = await create_job("ingest_game_detail", game_id=1)
+    await detail.ingest_game_detail(job_id=job_id, game_db_id=1)
     # The revised feed has only six unanswered NYK points: neither an impactful
     # eight-point run nor an opponent bad stretch qualifies.
-    from sqlalchemy import select
-
     async with AsyncSessionLocal() as db:
         assert (
             not (await db.execute(select(ScoringRun).where(ScoringRun.game_id == 1)))

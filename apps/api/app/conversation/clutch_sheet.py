@@ -6,17 +6,17 @@ so the usual number check already stops them from being used to explain close ga
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
+from datetime import datetime
 
 from app.conversation.clutch import Play, SeasonClutch, Tally
-from app.conversation.season_request import published
-from app.conversation.stat_sheet import Sheet
+from app.conversation.season_facts import Record, SeasonFacts
+from app.conversation.stat_sheet import Line, Sheet
 from app.core.db import AsyncSessionLocal
 from app.core.logging import get_logger
-from app.models.dataset_release import DatasetRelease
-from app.models.game import Game
 from app.models.game_event import GameEvent
 from app.models.player import Player
 from sqlalchemy import func, select
@@ -35,7 +35,8 @@ minutes or overtime, with the score within five.
 changed more. Use the percentages for teams.
 - Those are two separate things. A player's shots are only about our offense. You can't see who \
 is getting beaten on defense, so never tie the defense to a player.
-- Last season had more of these games, so never compare totals across seasons.
+- The samples cover different numbers of games. Compare accuracy, not totals. Makes and \
+attempts do not tell you how often a player takes shots or gets to the line per possession.
 - Never say it is or isn't luck. This many games can't settle that, so say it could be either.
 - Give a player's shots as makes and attempts, like 5 of 12. Never give him a percentage.
 - If a player is marked as too few shots, you can give his count but don't call him good or bad, \
@@ -80,12 +81,15 @@ _VOLUME = re.compile(
     re.I,
 )
 _LINE = re.compile(r"\b(?:line|stripe|free[- ]throws?)\b", re.I)
+_FIELD = re.compile(r"\b(?:from the (?:field|floor)|field goals?)\b", re.I)
+_FREQUENCY = re.compile(r"\b(?:more|less|as) (?:often|frequently)\b", re.I)
+_UNCERTAIN = re.compile(r"\b(?:can't|cannot|don't|doesn't) (?:tell|know|show|say)\b", re.I)
 _PRAISE = re.compile(r"\b(?:fine|held up|holding up|healthy|solid|steady|good|great)\b", re.I)
 _CLAUSE = re.compile(r"[,;]| (?:while|and|but|though|whereas) ", re.I)
 _WINDOW = re.compile(r"\b(?:last|final) (?:five|5)(?: minutes)?\b|\bwithin (?:five|5)\b", re.I)
 
 
-def _team_line(season: SeasonClutch, opening: str, when: str) -> str:
+def _team_line(season: SeasonClutch, opening: str, when: str) -> Line:
     ours, theirs = season.knicks, season.opponents
     line = (
         f"{opening} {season.won}-{season.lost} in {season.games} games. They hit {ours.rate}% of "
@@ -100,14 +104,30 @@ def _team_line(season: SeasonClutch, opening: str, when: str) -> str:
     if season.rejected:
         count = "1 game" if season.rejected == 1 else f"{season.rejected} games"
         line += f" {count} {when} have no usable play-by-play and aren't counted."
-    return line
+    values: dict[str, float] = {"games": season.games, "missing": season.rejected}
+    for key, tally in (("fg_pct", ours), ("opponent_fg_pct", theirs)):
+        if tally.rate is not None:
+            values[key] = tally.rate
+    if when == "this season":
+        values.update(points=ours.points, allowed=theirs.points)
+    return Line(line, values, records={"record": Record(season.won, season.lost)})
 
 
-def _player_line(tally: Tally | None) -> str:
+def _player_line(tally: Tally | None) -> Line:
     if not tally or not (tally.shots or tally.free):
-        return ""
+        return Line("no shots")
     line = f"{tally.made} of {tally.shots} shots, {tally.free_made} of {tally.free} at the line"
-    return line + (" (too few shots to judge)" if tally.shots < FEW_SHOTS else "")
+    if tally.shots < FEW_SHOTS:
+        line += " (too few shots to judge)"
+    return Line(
+        line,
+        {
+            "attempts": tally.shots,
+            "made": tally.made,
+            "free": tally.free,
+            "free_made": tally.free_made,
+        },
+    )
 
 
 def _bigger_change(now: SeasonClutch, last: SeasonClutch) -> str:
@@ -140,21 +160,35 @@ class ClutchSheet(Sheet):
     now: SeasonClutch | None = None
     last: SeasonClutch | None = None
 
-    def _pairs(self, name: str | None, theirs: bool, past: bool) -> set[tuple[str, str]]:
-        found = set()
-        for season in (self.now, self.last) if past else (self.now,):
-            if not season:
-                continue
-            if name:
-                tally = season.players.get(name)
-            else:
-                tally = season.opponents if theirs else season.knicks
-            if tally:
-                found |= {
-                    (str(tally.made), str(tally.shots)),
-                    (str(tally.free_made), str(tally.free)),
-                }
-        return found
+    def _shot(self, match: re.Match[str], subjects: Sequence[str]) -> bool:
+        """Bind a make/attempt pair to its owner, period of comparison and type of shot."""
+        sentence = match.string
+        before, after = sentence[: match.start()], sentence[match.end() :]
+        left = _CLAUSE.split(before)[-1]
+        right = _PAIR.split(_CLAUSE.split(after, maxsplit=1)[0], maxsplit=1)[0]
+        past = _PAST.search(left + " " + right) or re.search(
+            r"\b(?:after|from|versus|against) $", left, re.I
+        )
+        season = self.last if past else self.now
+        if not season:
+            return False
+        names = self.named(left)[-1:] or self.named(right)[:1]
+        owner = self._owner(left + " " + right, len(left))
+        if not names and not owner:
+            names = self.named(before)[-1:] or tuple(subjects)
+        if names:
+            tallies = [season.players[n] for n in names if n in season.players]
+        elif owner:
+            tallies = [season.opponents if owner == "theirs" else season.knicks]
+        else:
+            tallies = [season.knicks, season.opponents]
+        pair = (int(match[1]), int(match[2]))
+        label = right if _LINE.search(right) or _FIELD.search(right) else left
+        return any(
+            (not _LINE.search(label) and pair == (t.made, t.shots))
+            or (not _FIELD.search(label) and pair == (t.free_made, t.free))
+            for t in tallies
+        )
 
     @staticmethod
     def _owner(clause: str, at: int) -> str | None:
@@ -167,26 +201,10 @@ class ClutchSheet(Sheet):
 
     def supports(self, sentence: str, subjects: Sequence[str], known: Sequence[str] = ()) -> bool:
         sentence = sentence.replace("\u2212", "-").replace("\u2013", "-").replace("\u2019", "'")
-        past = bool(_PAST.search(sentence)) or bool(re.search(r"\b(?:from|after)\b", sentence))
         named = self.named(sentence)
         people = named or tuple(subjects)
-        for match in _PAIR.finditer(sentence):
-            pair = (match[1], match[2])
-            before = self.named(sentence[: match.start()])
-            who = before[-1:] or named[:1]
-            owner = self._owner(sentence, match.start())
-            allowed: set[tuple[str, str]] = set()
-            if who:
-                allowed |= self._pairs(who[0], False, past)
-            elif not owner:
-                for name in people:
-                    allowed |= self._pairs(name, False, past)
-            if owner:
-                allowed |= self._pairs(None, owner == "theirs", past)
-            if not allowed and not owner:
-                allowed = self._pairs(None, False, past) | self._pairs(None, True, past)
-            if pair not in allowed:
-                return False
+        if any(not self._shot(m, subjects) for m in _PAIR.finditer(sentence)):
+            return False
         if not self._percents(sentence, bool(named)) or not self._fair(sentence, people, named):
             return False
         rest = _WINDOW.sub(" ", _PAIR.sub(" ", sentence))
@@ -216,6 +234,8 @@ class ClutchSheet(Sheet):
         if _LUCK.search(sentence) or _BACKWARDS.search(sentence):
             return False
         if (named and _BLAMED.search(sentence)) or _VOLUME.search(sentence):
+            return False
+        if _FREQUENCY.search(sentence) and not _UNCERTAIN.search(sentence):
             return False
         if _LINE.search(sentence) and _PRAISE.search(sentence) and self._line_fell(people):
             return False
@@ -247,13 +267,34 @@ class ClutchSheet(Sheet):
         tally = source.players.get(name) if source and season != "change" else None
         return float(tally.points) if tally and stat == "points" else None
 
-    def _window(self, sentence: str, match: re.Match[str]) -> bool:
-        return True
-
-    def fallback(self) -> str:
+    def qualification(self) -> str:
         if not self.now:
-            return super().fallback()
+            return "I can check the final margin, but not what happened down the stretch."
+        games = self.now.games
+        sample = "one game" if games == 1 else f"{games} games"
+        return (
+            f"That's based on {sample} in the clutch. The results are real, "
+            "but they don't tell us who was at fault."
+        )
+
+    def fallback(self, subjects: Sequence[str]) -> str:
+        if not self.now:
+            return super().fallback(subjects)
         now, last = self.now, self.last
+        if len(subjects) == 1:
+            name = subjects[0]
+            tally = now.players.get(name)
+            if not tally or not (tally.shots or tally.free):
+                return f"I don't have any recorded clutch shots for {name} this season."
+            makes = []
+            if tally.shots:
+                makes.append(f"{tally.made} of {tally.shots} from the field")
+            if tally.free:
+                makes.append(f"{tally.free_made} of {tally.free} at the line")
+            reply = f"{name} in the clutch this season: {' and '.join(makes)}."
+            if tally.shots < FEW_SHOTS:
+                reply += " That's too few shots to judge him."
+            return reply
         reply = f"We're {now.won}-{now.lost} in the clutch this season"
         reply += f", after going {last.won}-{last.lost} last season. " if last else ". "
         return reply + (
@@ -262,19 +303,8 @@ class ClutchSheet(Sheet):
         )
 
 
-async def _season(db: AsyncSession, release: DatasetRelease) -> SeasonClutch:
-    games = list(
-        await db.scalars(
-            select(Game).where(
-                Game.release_id == release.id,
-                Game.status == "final",
-                Game.season_type == "regular",
-                Game.home_score.is_not(None),
-                (Game.home_team_id == "NYK") | (Game.away_team_id == "NYK"),
-            )
-        )
-    )
-    ids = [game.id for game in games]
+async def _season(db: AsyncSession, facts: SeasonFacts) -> SeasonClutch:
+    ids = [game.id for game in facts.games]
     e = GameEvent
     entering = {
         game: (home, away)
@@ -310,67 +340,77 @@ async def _season(db: AsyncSession, release: DatasetRelease) -> SeasonClutch:
     for row in rows.tuples():
         plays.setdefault(row[0], []).append(Play._make(row[1:]))
     season = SeasonClutch()
-    for game in games:
-        final = (game.home_score or 0, game.away_score or 0)
-        season.add(plays.get(game.id, []), final, game.home_team_id == "NYK")
+    for game in facts.games:
+        season.add(plays.get(game.id, []), (game.home_score, game.away_score), game.home)
     return season
 
 
 # A release never changes once it is published, so each one is only read once.
-_read: dict[tuple[int, str], SeasonClutch] = {}
+_read: dict[tuple[int, str, datetime | None], SeasonClutch] = {}
 
 
-async def _seasons() -> list[SeasonClutch]:
-    async with AsyncSessionLocal() as db:
-        releases = sorted(await published(db), key=lambda r: r.season, reverse=True)[:2]
-        keys = [(release.id, release.version) for release in releases]
+_loading = asyncio.Lock()
+
+
+async def _seasons(facts: tuple[SeasonFacts, ...]) -> list[SeasonClutch]:
+    keys = [(s.release_id, s.version, s.roster_revision) for s in facts]
+    async with _loading:
         for old in set(_read) - set(keys):
-            _read.pop(old, None)
-        for key, release in zip(keys, releases, strict=True):
+            del _read[old]
+        for key, season in zip(keys, facts, strict=True):
             if key not in _read:
-                _read[key] = await _season(db, release)
+                async with AsyncSessionLocal() as db:
+                    _read[key] = await _season(db, season)
         return [_read[key] for key in keys]
 
 
 def _limited(sheet: Sheet) -> Sheet:
-    records = []
-    for line, opening in zip(sheet.team, ("This season", "Last season"), strict=True):
-        found = re.search(r"\d+-\d+ in games decided by five or fewer", line)
-        records.append(f"{opening} the Knicks are {found[0]}." if found else "")
-    return replace(sheet, team=(records[0], records[1]), league="", players={}, listed=())
+    def close(line: Line, opening: str) -> Line:
+        if record := line.records.get("close_record"):
+            return Line(
+                f"{opening} the Knicks are {record} in games decided by five or fewer.",
+                records={"close_record": record},
+            )
+        return Line()
+
+    team = (close(sheet.team[0], "This season"), close(sheet.team[1], "Last season"))
+    return Sheet(team, Line(), {}, rules=LIMITED, seasons=sheet.seasons)
 
 
 async def clutch_sheet(sheet: Sheet) -> Sheet:
     """Clutch stats, or only the close-game record when the plays can't be read."""
     try:
-        seasons = await _seasons()
+        seasons = await _seasons(sheet.seasons)
     except SQLAlchemyError as exc:
         logger.warning("conversation.clutch_unavailable", error_type=type(exc).__name__)
         seasons = []
     if not seasons or not seasons[0].games or not seasons[0].opponents.shots:
-        return replace(_limited(sheet), rules=LIMITED)
+        return _limited(sheet)
     now = seasons[0]
     last = seasons[1] if len(seasons) > 1 and seasons[1].games else None
     team = _team_line(now, "This season in the clutch the Knicks are", "this season")
     before = (
-        _team_line(last, "Last season in the clutch they finished", "last season") if last else ""
+        _team_line(last, "Last season in the clutch they finished", "last season")
+        if last
+        else Line()
     )
     names = sorted(now.players, key=lambda name: -now.players[name].shots)
     # Everyone on the season sheet stays known, so a claim about a player with no shots is caught.
     everyone = dict.fromkeys([*names, *sheet.players])
     players = {
         name: (
-            _player_line(now.players.get(name)) or "no shots",
-            _player_line(last.players.get(name)) if last else "",
+            _player_line(now.players.get(name)),
+            _player_line(last.players.get(name)) if last else Line(),
         )
         for name in everyone
     }
     return ClutchSheet(
         team=(team, before),
-        league=_bigger_change(now, last) if last else "",
+        league=Line(_bigger_change(now, last) if last else ""),
         players=players,
         listed=tuple(names[:LISTED]),
         rules=RULES,
+        seasons=sheet.seasons,
         now=now,
         last=last,
     )

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import uuid
 from pathlib import Path
 
 import pytest
@@ -17,7 +19,7 @@ from app.services.release_bundle import (
     validate_bundle,
 )
 from basketball_core.analytics import FactCandidate, fact_fingerprint, score_fact_candidate
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 
 def _payload() -> dict:
@@ -149,6 +151,131 @@ async def test_loader_is_transactional_and_idempotent(db_session, tmp_path: Path
     assert (
         await db_session.execute(select(func.count()).select_from(DatasetRelease))
     ).scalar_one() == 1
+
+
+async def test_reactivation_uses_current_validation_and_status(db_session, tmp_path: Path) -> None:
+    bundle = tmp_path / "first.json.gz"
+    build_bundle(_payload(), bundle)
+    first = await load_release_bundle(db_session, bundle, activate=True)
+    cached = await db_session.get(DatasetRelease, first.release_id)
+    assert cached.status == "active"
+
+    # Simulate a different publisher superseding this release behind the identity map.
+    await db_session.execute(
+        update(DatasetRelease)
+        .values(status="superseded")
+        .execution_options(synchronize_session=False)
+    )
+    await db_session.commit()
+    result = await load_release_bundle(db_session, bundle, activate=True)
+    assert result.activated and not result.inserted
+    assert await db_session.scalar(select(DatasetRelease.status)) == "active"
+
+    await db_session.execute(
+        update(DatasetRelease)
+        .values(validation_passed=False)
+        .execution_options(synchronize_session=False)
+    )
+    await db_session.commit()
+    with pytest.raises(ValueError, match="validated"):
+        await load_release_bundle(db_session, bundle, activate=True)
+
+
+async def test_nightly_cutover_and_manual_rollback(tmp_path: Path) -> None:
+    """Use the two real writers against the same disposable database, never the base DB."""
+    import asyncpg
+    from app.core.seed_loader import seed_players, seed_teams
+    from app.models import Base
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    url = os.getenv("READINESS_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("requires an explicitly authorized local disposable PostgreSQL server")
+    base = make_url(url)
+    assert base.drivername == "postgresql" and base.host in {"127.0.0.1", "localhost", "::1"}
+
+    name = "knicksiq_rehaul_" + uuid.uuid4().hex
+    admin = await asyncpg.connect(url)
+    try:
+        await admin.execute(f'CREATE DATABASE "{name}"')
+        target = base.set(database=name)
+        engine = create_async_engine(target.set(drivername="postgresql+asyncpg"))
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+                await seed_teams(session)
+                await seed_players(session)
+                first, second = tmp_path / "first.gz", tmp_path / "second.gz"
+                payload = _payload()
+                build_bundle(payload, first)
+                payload["manifest"]["version"] = "2025-26.test.2"
+                build_bundle(payload, second)
+                old = await load_release_bundle(session, first, activate=True)
+                new = await load_release_bundle(session, second)
+                db = await asyncpg.connect(target.render_as_string(hide_password=False))
+                try:
+                    await _exercise_nightly(db, old, new)
+                    restored = await load_release_bundle(session, first, activate=True)
+                    assert restored.activated and not restored.inserted
+                    versions = await db.fetch(
+                        "SELECT version FROM dataset_releases WHERE status='active'"
+                    )
+                    assert [row["version"] for row in versions] == [old.version]
+                finally:
+                    await db.close()
+        finally:
+            await engine.dispose()
+            await admin.execute(f'DROP DATABASE "{name}"')
+    finally:
+        await admin.close()
+
+
+async def _exercise_nightly(db, old, new):
+    from tools.radar.publish import _activate_chat
+
+    rows = [
+        dict(
+            game_id="test-release-game",
+            game_date="2026-01-01",
+            phase="regular",
+            entity_type="team",
+            team_id=team,
+            opponent_team_id=opponent,
+            points=points,
+        )
+        for team, opponent, points in (("NYK", "BOS", 3), ("BOS", "NYK", 2))
+    ]
+    rows.append(
+        {
+            **rows[0],
+            "entity_type": "player",
+            "entity_id": "1628973",
+            "minutes": 12,
+            **dict.fromkeys("fga fgm fg3a fg3m fta ftm oreb dreb ast tov stl blk pf".split(), 0),
+        }
+    )
+    active = "SELECT version FROM dataset_releases WHERE status='active'"
+    async with db.transaction():
+        with pytest.raises(ValueError, match="season regression"):
+            await _activate_chat(db, "2024-25", new.version, rows)
+    with pytest.raises(ValueError, match="disappeared"):
+        async with db.transaction():
+            await db.execute(
+                "UPDATE games SET data_status='events_ready' WHERE release_id=$1", old.release_id
+            )
+            await _activate_chat(db, "2025-26", new.version, rows)
+    with pytest.raises(ValueError, match="disagree"):
+        async with db.transaction():
+            await _activate_chat(db, "2025-26", new.version, rows[:-1])
+    assert await db.fetchval(active) == old.version
+    async with db.transaction():
+        assert await _activate_chat(db, "2025-26", new.version, rows)
+        assert not await _activate_chat(db, "2025-26", new.version, rows)
+        with pytest.raises(ValueError, match="retired"):
+            await _activate_chat(db, "2025-26", old.version, rows)
+    assert await db.fetchval(active) == new.version
 
 
 async def test_loader_rejects_unreconciled_release(db_session, tmp_path: Path) -> None:

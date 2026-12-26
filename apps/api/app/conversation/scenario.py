@@ -4,7 +4,7 @@ import re
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
-from app.conversation.basketball import compares_total_to_average, roster_aliases
+from app.conversation.basketball import compares_total_to_average
 from app.conversation.domain import Exchange
 from app.conversation.play_state import Play
 from app.services.query_operations import normalize_text
@@ -405,10 +405,6 @@ def scenario(
         or (not fixed and q.count(" and ") > 1)
     ):
         return None
-    aliases = roster_aliases(names)
-    for alias, name in aliases.items():
-        question = re.sub(rf"\b{alias}\b", name, question, flags=re.I)
-        prior = re.sub(rf"\b{alias}\b", name, prior, flags=re.I)
     parts = tuple(filter(None, (s.strip() for s in re.split(r"[?!.;]+\s*", question))))
     if not parts:
         return None

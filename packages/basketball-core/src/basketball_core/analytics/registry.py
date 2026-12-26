@@ -197,13 +197,3 @@ def resolve_stat(value: str) -> str | None:
     return _ALIASES.get(value.strip().lower().replace("-", " ")) or _ALIASES.get(
         value.strip().lower()
     )
-
-
-def stat_keys_in_text(text: str) -> list[str]:
-    lowered = text.lower()
-    found: list[tuple[int, int, str]] = []
-    for alias, key in _ALIASES.items():
-        position = lowered.find(alias)
-        if position >= 0:
-            found.append((position, -len(alias), key))
-    return list(dict.fromkeys(key for _, _, key in sorted(found)))

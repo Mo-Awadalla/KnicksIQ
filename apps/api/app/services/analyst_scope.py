@@ -160,7 +160,7 @@ def apply_inherited_scope(
     games: list[Game],
 ) -> ResolvedQuery:
     """Fill an unresolved follow-up scope from committed state, then gate references."""
-    if scope.operation_reason is not None:
+    if scope.operation_reason is not None or scope.clarification_reason == "missing_player":
         return scope
     if scope.comparison is None and followup and prior:
         known_games = {game.id for game in games}

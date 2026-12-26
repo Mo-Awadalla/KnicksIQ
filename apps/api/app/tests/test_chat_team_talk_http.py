@@ -49,7 +49,7 @@ async def test_the_chat_is_told_both_seasons_and_every_kind_of_record(runtime):
     briefing = request["messages"][0]["content"]
     for fact in (
         "This season (2026-27) the Knicks are 9-11. 1-7 in games decided by five or fewer",
-        "Last season they finished 15-5. 6-2 in games decided by five or fewer",
+        "Last season they went 15-5. 6-2 in games decided by five or fewer",
         "9-11 at home, 0-0 on the road",
         "Mikal Bridges: this season 25.0% from three on 4.0 threes a game",
         "last season 40.0% from three on 5.0 threes a game",
@@ -62,6 +62,19 @@ async def test_the_chat_is_told_both_seasons_and_every_kind_of_record(runtime):
     "false",
     [
         "Bridges is shooting 44.0% from three.",
+        "Bridges is averaging 28.0 points.",  # his minutes, not his scoring
+        "Bridges is at 25.0% true shooting.",  # his three-point percentage
+        "Bridges has a plus-minus of -1.0.",  # correct magnitude, wrong sign
+        "Hart averages 10.0 points and Bridges averages 8.0 points.",  # switched players
+        "They're 9-11 on the road.",  # the overall record
+        "This is a full season of it now.",
+        "Bridges has played 82 games this season.",
+        "Bridges averaged 10.0 points last season.",  # current figure
+        "Bridges averaged 10.0 points in 2024-25.",  # not a season on the sheet
+        "In 2024-25 the Knicks were below .500.",
+        "Compare 2026-29 with 2025-26.",  # not a season label
+        "Last season the Knicks were below .500.",
+        "The Knicks are above .500 on the road.",  # no away games
         "Hart is at 25.0% from three.",
         "This season they're 6-2 in games decided by five or fewer.",
         "They're 8-4 in games decided by five or fewer.",
@@ -82,6 +95,35 @@ async def test_a_false_sentence_is_rewritten_before_anything_is_shown(runtime, f
     assert len(requests) == 2
 
 
+async def test_same_numbers_are_valid_for_the_right_metrics_and_players(runtime):
+    draft = (
+        "Bridges is at 25.0% from three in 28.0 minutes a game. "
+        "Hart averages 8.0 points and Bridges averages 10.0 points."
+    )
+    [reply], _ = await talk(runtime, [text_call(draft)])
+    assert reply == draft
+
+
+async def test_partial_season_can_be_described_but_not_called_complete(runtime):
+    draft = "It's not a full season yet. We've played 20 games."
+    [reply], _ = await talk(runtime, [text_call(draft)], "Are we contenders?")
+    assert reply == draft
+
+
+async def test_current_standing_uses_the_published_record_without_an_extra_lookup(runtime):
+    draft = "The Knicks are below .500."
+    [reply], _ = await talk(runtime, [text_call(draft)])
+    assert reply == draft
+
+
+async def test_opponent_points_and_last_seasons_standing_use_the_right_split(runtime):
+    draft = (
+        "Last season the Knicks were above .500. This season they allowed 110.0 points per game."
+    )
+    [reply], _ = await talk(runtime, [text_call(draft)])
+    assert reply == draft
+
+
 async def test_a_wrong_ranking_is_corrected_with_the_real_numbers(runtime):
     draft = "Bridges has dropped the hardest in scoring."
     [reply], requests = await talk(
@@ -100,9 +142,29 @@ async def test_a_true_ranking_is_shown(runtime):
 
 async def test_a_reply_that_never_comes_right_loses_only_its_bad_sentence(runtime):
     draft = text_call(f"{OPINION} Bridges is shooting 44.0% from three.")
-    [reply], requests = await talk(runtime, [draft] * 3)
+    [reply], requests = await talk(runtime, [draft, draft, text_call(REWRITE)])
     assert reply == OPINION
-    assert len(requests) == 3
+    assert len(requests) <= 2
+
+
+async def test_an_unoffered_lookup_cannot_extend_a_rewrite(runtime):
+    call = {
+        "index": 0,
+        "id": "bad",
+        "type": "function",
+        "function": {"name": "lookup", "arguments": '{"question":"Who scored?"}'},
+    }
+    extra = {
+        "steps": [
+            {"data": packet(tool_calls=[call])},
+            {"data": packet(finish="tool_calls")},
+            {"data": "[DONE]"},
+        ]
+    }
+    draft = text_call(f"{OPINION} Bridges is shooting 44.0% from three.")
+    [reply], requests = await talk(runtime, [draft, extra, text_call(REWRITE)])
+    assert reply == OPINION
+    assert len(requests) <= 2
 
 
 async def test_a_failed_rewrite_still_shows_the_checked_part(runtime):
@@ -151,6 +213,30 @@ async def test_mentioning_last_year_does_not_swap_the_season(runtime):
     )
     assert replies == [REWRITE, OPINION]
     assert "This season (2026-27) the Knicks are 9-11" in requests[1]["messages"][0]["content"]
+
+
+async def test_role_followup_keeps_the_fans_subject_not_the_other_player_in_the_reply(runtime):
+    first = "Shamet averages 12.0 points. Bridges is at 10.0."
+    wrong = "Shamet is averaging 12.0 points off the bench."
+    replies, requests = await talk(
+        runtime,
+        [text_call(first), text_call(wrong), text_call(wrong)],
+        "Is Shamet carrying the bench?",
+        "Is that as a reserve?",
+    )
+    assert replies[0] == first
+    assert "Shamet" in replies[1] and "5 starts" in replies[1] and "15" in replies[1]
+    assert "Bridges" not in replies[1] and "12.0 points off the bench" not in replies[1]
+    assert len(requests) == 1  # The scope is already known.
+
+
+async def test_started_and_reserve_counts_are_checked_separately(runtime):
+    wrong = "Shamet made 15 starts."
+    right = "Shamet made 5 starts and came off the bench 15 times."
+    replies, _ = await talk(
+        runtime, [text_call(wrong), text_call(right)], "What do you make of Shamet?"
+    )
+    assert replies == [right]
 
 
 async def test_a_stat_question_after_an_opinion_is_about_the_same_player(runtime):

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -15,7 +14,7 @@ _END = re.compile(r"[.!?\u2026]+[\"'\u201d\u2019)\]]*(?=\s|$)|\n")
 _DECIMAL_START = re.compile(r"(?<![\w.!?\u2026])\.$")
 _LIST_MARKER_ONLY = re.compile(r"\s*\d{1,2}[.)]")
 _LIST_MARKER = re.compile(r"^[ \t]*(?:\d{1,2}[.)]|[-*\u2022])[ \t]+", re.MULTILINE)
-_SEASON = re.compile(r"\b(?:2025[-\u2013/](?:20)?26|2026[-\u2013/](?:20)?27)\b")
+_SEASON = re.compile(r"\b(20\d\d)[-\u2013/](?:20)?(\d\d)\b")
 _ERA = re.compile(r"(?<!\w)(?:['’‘]\d0s|(?:19|20)\d0s)\b", re.IGNORECASE)
 _ELISION = re.compile(
     r"['’‘](?:(?:em|cause|cuz|til|bout|round|tis|twas|melo|\d0s)\b(?!['’])|n['’](?=\s))",
@@ -82,9 +81,6 @@ _BENCHMARK = re.compile(
     re.IGNORECASE,
 )
 _NEGATED = re.compile(r"(?:n['’]t|\bnot|\bnever)\b[^,;:.!?\u2014]*$", re.IGNORECASE)
-_TEAM_RECORD = re.compile(
-    r"\b(\d+)(?: wins? and (\d+) loss(?:es)?\b|-(\d+), (?:above|below|at) \.500)"
-)
 _SHOOTING = re.compile(
     r"\b(?:shot|shots|shoot\w*|hit|hits|hitting|percent\w*|rates?|efficien\w*|field|"
     r"threes?|free throws?|fg|ft|ts|efg|deep|arc|line|points?|average\w*|averaging)\b",
@@ -215,28 +211,22 @@ def unverified_game(text: str) -> bool:
     return bool(team_ids_in_text(text[match.end() :]) - {"NYK"})
 
 
-def unsupported_benchmark(text: str, facts: Iterable[str]) -> bool:
+def unsupported_benchmark(text: str, margin: int | None) -> bool:
     """A side of .500 is a claim about the record, so a checked Knicks record must agree."""
     claims = [m for m in _BENCHMARK.finditer(text) if not text[m.end() :].lstrip().startswith("?")]
     if not claims:
         return False
-    if team_ids_in_text(text) - {"NYK"}:
+    if margin is None or team_ids_in_text(text) - {"NYK"}:
         return True
-    margins = [
-        int(m[1]) - int(m[2] or m[3])
-        for fact in facts
-        if "Knicks" in fact
-        for m in _TEAM_RECORD.finditer(fact)
-    ]
     for claim in claims:
         word = claim[0].lower()
         negated = bool(_NEGATED.search(text[: claim.start()]))
         if word.startswith(("above", "over")):
-            agrees = any((margin > 0) != negated for margin in margins)
+            agrees = (margin > 0) != negated
         elif word.startswith(("under", "below", "sub")):
-            agrees = any((margin < 0) != negated for margin in margins)
+            agrees = (margin < 0) != negated
         else:
-            agrees = any((abs(margin) <= 1) != negated for margin in margins)
+            agrees = (abs(margin) <= 1) != negated
         if not agrees:
             return True
     return False

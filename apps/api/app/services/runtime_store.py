@@ -1,44 +1,8 @@
-"""Optional Redis limits and privacy-preserving response cache."""
+"""Shared Redis rate windows, in addition to the local per-client limits."""
 
 from __future__ import annotations
 
-import hashlib
-import hmac
-import json
-from typing import Any
-
 from app.core.config import get_settings
-
-ANSWER_CACHE_SCHEMA_VERSION = "v3"
-
-
-def answer_cache_key(
-    question: str,
-    data_version: str,
-    model_version: str,
-    *,
-    season: str,
-    answer_mode: str,
-    prompt_version: str,
-    index_version: str,
-) -> str:
-    normalized = " ".join(question.lower().split())
-    payload = "|".join(
-        (
-            ANSWER_CACHE_SCHEMA_VERSION,
-            normalized,
-            season,
-            data_version,
-            index_version,
-            model_version,
-            answer_mode,
-            prompt_version,
-        )
-    )
-    digest = hmac.new(
-        get_settings().ip_hash_secret.encode(), payload.encode(), hashlib.sha256
-    ).hexdigest()
-    return f"answer:{digest}"
 
 
 async def _redis():
@@ -52,7 +16,11 @@ async def _redis():
 
 async def enforce_redis_limits(client_hash: str) -> bool:
     """Return True when Redis is degraded; raise ValueError when a limit is hit."""
-    redis = await _redis()
+    try:
+        redis = await _redis()
+    except ValueError:
+        # A malformed URL isn't a quota denial. Session admission still fails closed.
+        return True
     if redis is None:
         return True
     settings = get_settings()
@@ -76,41 +44,3 @@ async def enforce_redis_limits(client_hash: str) -> bool:
         return True
     finally:
         await redis.aclose()
-
-
-async def get_cached_answer(key: str) -> dict[str, Any] | None:
-    redis = await _redis()
-    if redis is None:
-        return None
-    try:
-        value = await redis.get(key)
-        return json.loads(value) if value else None
-    except Exception:  # noqa: BLE001
-        return None
-    finally:
-        await redis.aclose()
-
-
-async def set_cached_answer(key: str, value: dict[str, Any], ttl_seconds: int = 86_400) -> None:
-    redis = await _redis()
-    if redis is None:
-        return
-    try:
-        await redis.set(key, json.dumps(value, separators=(",", ":")), ex=ttl_seconds)
-    except Exception:  # noqa: BLE001
-        pass
-    finally:
-        await redis.aclose()
-
-
-async def reserve_ai_budget(estimated_cost_usd: float = 0.01) -> bool:
-    """Fail closed when Redis is absent or the application cutoff is reached."""
-    settings = get_settings()
-    if settings.test_mode:
-        return True
-    from app.services.analyst_budget import BudgetReservation, BudgetStoreUnavailable
-
-    try:
-        return await BudgetReservation.reserve(estimated_cost_usd) is not None
-    except BudgetStoreUnavailable:
-        return False

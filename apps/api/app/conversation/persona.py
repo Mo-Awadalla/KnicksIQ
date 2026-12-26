@@ -97,10 +97,13 @@ _EXPLICIT_EVIDENCE = re.compile(
     r"who \w+ the (?:most|fewest) (?:points|assists|rebounds|blocks|steals|minutes|threes))\b",
     re.I,
 )
-_LESSON = re.compile(
+_DEFINITION = re.compile(
     r"\b(?:what(?:['’]s|(?: exactly)? is) (?:a|an|the difference|the point of)|"
-    r"what does .{1,50} mean|explain (?:the difference between|what .{1,45} means?)|"
-    r"(?:is|are) .{1,55} the same as|how (?:can|do) i (?:tell|know)|"
+    r"what does .{1,50} mean|explain (?:the difference between|what .{1,45} means?))\b",
+    re.I,
+)
+_LESSON = re.compile(
+    _DEFINITION.pattern + r"|\b(?:(?:is|are) .{1,55} the same as|how (?:can|do) i (?:tell|know)|"
     r"who are (?:they|people|fans) talking about|how is .{1,36} (?:game|role|style) different|"
     r"what (?:should|can) i (?:watch|look (?:at|for)|notice)|"
     r"what happens (?:if|when|after|to)|"
@@ -167,6 +170,10 @@ def missing_context(message: str, history: tuple[Exchange, ...]) -> str | None:
             "and I'll talk through the fit."
         )
     return None
+
+
+def definition(message: str) -> bool:
+    return bool(_DEFINITION.search(message) and not _EXPLICIT_EVIDENCE.search(message))
 
 
 def discussion_kind(message: str, history: tuple[Exchange, ...]) -> Discussion | None:

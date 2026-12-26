@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import secrets
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
@@ -10,6 +11,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.conversation.provider import provider_config
+from app.conversation.store import StoreUnavailable, conversation_store
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.models.dataset_release import DatasetRelease
@@ -26,6 +29,16 @@ async def live() -> dict[str, str]:
 @router.get("/health")
 async def health() -> dict[str, str]:
     return await live()
+
+
+async def _store_status() -> str:
+    # A random, nonexistent session exercises the same Redis script as chat recovery.
+    try:
+        async with asyncio.timeout(1):
+            await conversation_store().current(secrets.token_urlsafe(32))
+    except (StoreUnavailable, TimeoutError):
+        return "unavailable"
+    return "ok"
 
 
 @router.get("/health/ready")
@@ -70,6 +83,10 @@ async def ready(db: Annotated[AsyncSession, Depends(get_db)]):
         "status": "ready" if not failures else "not_ready",
         "data_version": release.version if release else None,
         "required_failures": failures,
+        "chat": {
+            "store": await _store_status() if settings.redis_url else "disabled",
+            "provider": "configured" if provider_config(settings) else "disabled",
+        },
         "optional_dependencies": optional,
     }
     return JSONResponse(status_code=200 if not failures else 503, content=body)

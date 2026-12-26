@@ -396,17 +396,18 @@ def verified_play(
     if any(k in supplied and supplied[k] != value for k, value in fixed.items()):
         raise ValueError("Do not replace locked fields")
     play = Play.model_validate({"coverage": "other", **fixed, **supplied})
+    roles = play.roles
+    assigned = set(roles.values())
+    if len(assigned) != len(roles) or not assigned.issubset(names):
+        raise ValueError("Assign distinct players by exact roster name")
     if play.action == "post" and play.wing and "wing" not in fixed:
         asked = normalize_text(question)
         if not play.handler or normalize_text(play.handler) not in asked:
-            # The man posting up has the ball.
             coverage = "other" if play.coverage in {"help", "tag"} else play.coverage
             play = play.model_copy(
                 update={"handler": play.wing, "wing": None, "coverage": coverage}
             )
-    roles = play.roles
-    if len(set(roles.values())) != len(roles) or not set(roles.values()).issubset(names):
-        raise ValueError("Assign distinct players by exact roster name")
+            roles = play.roles
     if play.action in {"roll", "pop", "screen"} and not (play.handler and play.screener):
         raise ValueError("Name both handler and screener")
     if play.action == "drive" and not play.handler:

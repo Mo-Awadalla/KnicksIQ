@@ -1,20 +1,33 @@
-"""What the talk is about, worked out from the fan's messages in one place.
-
-Each message either names a topic, or leaves it where it was. It doesn't matter whether the last
-reply finished: the fan still asked. Only code that quotes a reply needs that reply to be complete.
-"""
+"""Choose one answer path from bounded fan history and the last committed evidence."""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
-from typing import Literal
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Literal
 
+from app.conversation import named_play, persona, tactics, team_talk
+from app.conversation.basketball import fan_request, quiz_turn, quiz_verdict
+from app.conversation.clutch_sheet import clutch_sheet
+from app.conversation.compose import Stop
 from app.conversation.domain import Exchange
+from app.conversation.facts import FactDesk
 from app.conversation.gate import team_ids_in_text
+from app.conversation.insights import explains_comparison, wants_facts
+from app.conversation.play_state import Play
+from app.conversation.publication import Publication
+from app.conversation.scenario import rule_answer
+from app.conversation.season_brief import JUDGMENT_NOTE, brief_facts, judgment
+from app.conversation.season_facts import PlayerSeason
+from app.conversation.season_request import asks_season, measure_request
+from app.conversation.season_sheet import latest_sheet
 from app.conversation.stat_sheet import Sheet
+from app.conversation.store import Attempt
+from app.services.query_operation_decisions import UNSUPPORTED_LIVE
+from app.services.query_operations import normalize_text, tracking_limit
 
-Topic = Literal["clutch", "team", "play", "stat", "open"]
+Topic = Literal["clutch", "team", "play", "stat", "lesson", "open"]
 LONG = 12
 
 _PLAY = re.compile(
@@ -107,54 +120,225 @@ _VERDICT = re.compile(
 _SAME_FOR = re.compile(r"^(?:what about|how about|and)\b", re.I)
 
 
-def _next(now: Topic, message: str, names_knick: Callable[[str], bool]) -> Topic:
-    """The topic after one more message from the fan."""
-    message = message.replace("\u2019", "'")
-    long, knick = len(message.split()) > LONG, names_knick(message)
-    stat = bool(_STAT_ASK.search(message))
-    one_game = bool(_ONE_GAME.search(message) or team_ids_in_text(message) - {"NYK"})
-    if _PLAY.search(message):
+def _transition(now: Topic | None, message: str, sheet: Sheet | None) -> Topic | None:
+    """None means the answer depends on history or the roster we haven't loaded yet."""
+    if persona.definition(message):
+        return "lesson"
+    if _PLAY.search(message) or named_play.SET_REQUEST.fullmatch(normalize_text(message)):
         return "play"
+    opponent = team_ids_in_text(message) - {"NYK"}
+    one_game = opponent or _ONE_GAME.search(message)
     if not one_game and _CLUTCH.search(message):
         return "clutch"
-    if now == "clutch" and not (
-        one_game or long or _MOVED_ON.search(message) or (stat and _SEASON_STAT.search(message))
+    words = len(message.split())
+    stat = _STAT_ASK.search(message)
+    if now in (None, "clutch") and not (
+        one_game
+        or words > LONG
+        or _MOVED_ON.search(message)
+        or (stat and _SEASON_STAT.search(message))
     ):
-        return "clutch"
+        return now
     if stat:
         return "stat"
-    if team_ids_in_text(message) - {"NYK"}:
+    if opponent:
         return "open"
-    if now == "stat" and _SAME_FOR.search(message) and len(message.split()) <= 4:
+    if not sheet or not now:
+        return None
+    if now == "stat" and words <= 4 and _SAME_FOR.search(message):
         return now
-    if now in ("play", "stat") and not _VERDICT.search(message):
-        if now == "play" or (_LEANS_ON_LAST.search(message) and not knick):
-            return now
-    if _TEAM.search(message) or knick or _VERDICT.search(message):
+    verdict = _VERDICT.search(message)
+    knick = sheet.named(message)
+    if not verdict and (
+        now == "play"
+        or (now in {"stat", "lesson"} and _LEANS_ON_LAST.search(message) and not knick)
+    ):
+        return now
+    if _TEAM.search(message) or knick or verdict:
         return "team"
-    if long:
+    if words > LONG:
         return "open"
     return "team" if now == "clutch" else now
 
 
-def topic(
-    message: str, history: Sequence[Exchange], sheet: Sheet | None
-) -> Literal["clutch", "team", "open", "other"]:
-    """Which path answers this. A play, lesson or lookup is "other"."""
+async def _subject(
+    message: str, history: tuple[Exchange, ...], has_play: bool
+) -> tuple[Topic, Sheet | None]:
+    message = message.replace("\u2019", "'")
+    subject = _transition(None if history else "open", message, None)
+    if subject in ("play", "stat", "lesson"):
+        return subject, None
+    sheet = await latest_sheet()
     if not sheet:
-        return "other"
+        return "open", None
+    if subject:
+        return subject, sheet
 
-    def names_knick(text: str) -> bool:
-        return bool(sheet.named(text))
-
-    now: Topic = "open"
+    # An interrupted question still changes the subject. Its reply isn't evidence.
+    now: Topic | None = "open"
     for past in history:
-        now = _next(now, past.message, names_knick)
-    now = _next(now, message, names_knick)
-    if now in ("play", "stat"):
-        return "other"
-    if now == "open" and len(message.split()) <= LONG and not team_ids_in_text(message) - {"NYK"}:
-        # A short message that names nothing is about whoever the last replies were about.
-        if any(names_knick(past.reply.text or "") for past in history[-3:]):
-            return "team"
-    return now
+        text = past.message.replace("\u2019", "'")
+        now = "lesson" if rule_answer(text, ()) else _transition(now, text, sheet)
+    # A completed example (e.g. a rebound) can be the basis for the next decision.
+    # A new definition has already returned above, without inheriting any assignments.
+    if now == "lesson" and has_play:
+        now = "play"
+    now = _transition(now, message, sheet)
+    assert now is not None
+    if (
+        now == "open"
+        and len(message.split()) <= LONG
+        and not team_ids_in_text(message) - {"NYK"}
+        and any(
+            past.reply.status == "complete" and sheet.named(past.reply.text)
+            for past in history[-3:]
+        )
+    ):
+        now = "team"
+    return now, sheet
+
+
+@dataclass
+class Plan:
+    route: Literal["team", "play", "clarification", "discussion", "conversation"]
+    messages: list[dict[str, Any]]
+    roster: tuple[PlayerSeason, ...] = ()
+    previous: Play | None = None
+
+
+async def plan(
+    attempt: Attempt,
+    desk: FactDesk,
+    publication: Publication,
+    budget: int,
+    checking: Callable[[], None],
+) -> str | Plan:
+    """Return a checked reply directly, or all inputs for exactly one generation path."""
+    message, history, state = attempt.message, attempt.history, attempt.facts_state
+    normalized = normalize_text(message)
+    if limit := tracking_limit(normalized):
+        await desk.season_context(message)
+        return limit
+    if limit := (
+        persona.missing_context(message, history)
+        or tactics.historical_scheme(message)
+        or rule_answer(message, history)
+    ):
+        return limit
+
+    if quiz := quiz_turn(history, message):
+        checking()
+        result = await desk.lookup(quiz[0])
+        if not desk.leader or len(desk.answer_refs) != 1:
+            if result["status"] == "unavailable":
+                raise Stop("unavailable")
+            return "I couldn't verify a single leader for that quiz question."
+        if not quiz[1]:
+            return quiz[0]
+        fact = desk.facts[desk.answer_refs[0]]
+        verdict = quiz_verdict(message, fact.subject, desk.lexicon)
+        return f"{verdict} {publication.checked([fact])}"
+
+    request = fan_request(message)
+    question = request.question
+    previous = state.get("play") if history and history[-1].reply.status == "complete" else None
+    subject, sheet = (
+        ("open", None) if request.premise else await _subject(message, history, bool(previous))
+    )
+    if subject == "lesson":
+        previous = None
+    brief = []
+    if subject == "clutch" and sheet:
+        sheet = await clutch_sheet(sheet)
+        kind = "opinion"
+    elif request.premise:
+        kind = "opinion"
+    else:
+        if judgment(question, history):
+            brief = await brief_facts(desk, question)
+        kind = "opinion" if brief else persona.discussion_kind(question, history)
+
+    measure = not kind and (measure_request(normalized, state) or asks_season(question, state))
+    factual = measure or (not kind and wants_facts(question, state))
+    team = subject in ("team", "clutch")
+    tactical = (
+        not team
+        and not measure
+        and kind not in {"interpret", "opinion"}
+        and tactics.tactical(message, bool(previous), factual)
+    )
+    found = None
+    if (
+        not brief
+        and subject != "clutch"
+        and (
+            explains_comparison(message, state, history[-1].reply.id if history else "")
+            or (kind == "interpret" and (state.get("sample") or state.get("short_average")))
+            or (factual and not tactical)
+        )
+    ):
+        checking()
+        found = await desk.lookup(question)
+        if found["status"] == "unsupported" and found.get("message") == UNSUPPORTED_LIVE:
+            return (
+                f"I can check the Knicks' {desk.season} archive. "
+                "I can't verify live updates or unpublished results."
+            )
+
+    if sheet and (
+        team or (subject == "open" and not (tactical or found or brief) and kind != "lesson")
+    ):
+        if sheet.named(message):
+            await desk.season_context(message)
+        publication.sheet = sheet
+        publication.subjects = team_talk.last_subjects(sheet, history, message)
+        if history and history[-1].reply.status == "complete":
+            if basis := sheet.role_basis(message, publication.subjects):
+                return basis
+        checked = found if found and found["status"] == "found" else None
+        return Plan("team", team_talk.conversation(sheet, history, message, checked))
+
+    if found and found["status"] == "ambiguous":
+        return desk.clarification or Plan(
+            "clarification", persona.clarification_request(history, message, found)
+        )
+    if desk.answer_refs:
+        return publication.checked(desk.facts[ref] for ref in desk.answer_refs)
+
+    context = ""
+    discussion = None
+    roster: tuple[PlayerSeason, ...] = ()
+    if not found:
+        if tactical:
+            kind = kind or "strategy"
+        if kind or persona.talking_hoops(message) or state.get("scope"):
+            context, roster = await desk.season_context(message)
+        if tactical and (
+            limit := named_play.missing_play_target(
+                message, [p.full_name for p in roster], desk.season
+            )
+        ):
+            return limit
+        if request.premise:
+            context += team_talk.PREMISE_NOTE
+        discussion = persona.discussion(history, message, context, kind, tactical=tactical)
+        if tactical and discussion:
+            play = (
+                Play.model_validate(previous)
+                if previous
+                and roster
+                and desk.persisted_state(set()).get("release") == state.get("release")
+                else None
+            )
+            return Plan("play", discussion, roster, play)
+
+    messages = discussion or persona.conversation(history, message, budget)
+    if context and not discussion:
+        messages[0]["content"] += "\n" + context
+    if brief:
+        messages.insert(-1, persona.facts_note(brief, JUDGMENT_NOTE))
+    elif found and found["status"] == "found":
+        messages.insert(-1, persona.facts_note(found["facts"], found.get("message")))
+    elif found:
+        messages.insert(-1, persona.lookup_note(found))
+    return Plan("discussion" if discussion else "conversation", messages)

@@ -6,14 +6,12 @@ import sys
 from types import SimpleNamespace
 
 from app.services import qdrant_client
-from app.services.possession_chunks import PossessionChunk
 from app.services.qdrant_client import (
     ensure_collections,
     qdrant_point_id,
     search_collection_batch,
     upsert_points,
 )
-from app.services.reranker import rerank_candidates
 
 
 class _FakeModels:
@@ -187,27 +185,3 @@ def test_qdrant_collection_queries_are_batched_per_collection():
     assert len(calls) == 1
     assert len(calls[0][1]) == 2
     assert [[item.id for item in ranking] for ranking in results] == [["1"], ["2"]]
-
-
-def test_reranker_reorders_and_respects_top_n():
-    candidates = [
-        PossessionChunk("a", 1, "first", {}, []),
-        PossessionChunk("b", 1, "second", {}, []),
-        PossessionChunk("c", 1, "third", {}, []),
-    ]
-    model = SimpleNamespace(predict=lambda _pairs: [0.2, 0.9, 0.1])
-    ranked = rerank_candidates("query", candidates, top_n=2, model=model)
-    assert [item.chunk_id for item in ranked] == ["b", "a"]
-
-
-def test_reranker_failure_falls_back_to_fused_order():
-    candidates = [
-        PossessionChunk("a", 1, "first", {}, []),
-        PossessionChunk("b", 1, "second", {}, []),
-    ]
-
-    def fail(_pairs):
-        raise RuntimeError("reranker unavailable")
-
-    model = SimpleNamespace(predict=fail)
-    assert rerank_candidates("query", candidates, top_n=1, model=model) == candidates[:1]

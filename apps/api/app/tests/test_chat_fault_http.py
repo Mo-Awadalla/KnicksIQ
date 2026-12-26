@@ -18,8 +18,42 @@ from app.tests.support.chat_client import (
     token,
     turn,
 )
+from app.tests.support.conversation_runtime import ConversationRuntime
 
 __all__ = ["runtime"]
+
+
+async def test_invalid_store_configuration_does_not_hide_archive_readiness(tmp_path):
+    service = ConversationRuntime(tmp_path, overrides={"REDIS_URL": "missing-scheme"})
+    try:
+        await service.start()
+        async with httpx.AsyncClient(
+            base_url=service.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
+        ) as client:
+            ready = await client.get("/health/ready")
+            assert ready.status_code == 200 and ready.json()["data_version"]
+            assert ready.json()["chat"]["store"] == "unavailable"
+            assert (await client.get("/chat/current", headers=token())).status_code == 503
+            response = await client.post("/chat/turns", headers=token(), json=message())
+            assert response.status_code == 503
+    finally:
+        await service.stop()
+
+
+async def test_readiness_reports_chat_loss_separately_from_data(runtime):
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=10
+    ) as client:
+        healthy = await client.get("/health/ready")
+        assert healthy.json()["chat"] == {"store": "ok", "provider": "configured"}
+        async with asyncio.timeout(5):
+            await runtime.proxy.stop()
+        unavailable = await client.get("/health/ready")
+        assert unavailable.status_code == 200
+        assert unavailable.json()["data_version"] == healthy.json()["data_version"]
+        assert unavailable.json()["chat"]["store"] == "unavailable"
+        assert (await client.get("/health/live")).status_code == 200
+    assert not (await state(runtime))["requests"]
 
 
 @pytest.mark.parametrize(

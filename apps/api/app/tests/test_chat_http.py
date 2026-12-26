@@ -338,13 +338,16 @@ async def test_fragmented_tool_call_and_usage_only_packet(runtime):
         public_only(items)
 
 
-async def test_missing_credentials_are_not_mock_success(tmp_path):
-    runtime = ConversationRuntime(tmp_path, overrides={"AI_API_KEY": ""})
+@pytest.mark.parametrize("overrides", [{"AI_API_KEY": ""}, {"AI_BASE_URL": ""}])
+async def test_missing_credentials_are_not_mock_success(tmp_path, overrides):
+    runtime = ConversationRuntime(tmp_path, overrides=overrides)
     try:
         await runtime.start()
         async with httpx.AsyncClient(
             base_url=runtime.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
         ) as client:
+            ready = await client.get("/health/ready")
+            assert ready.json()["chat"]["provider"] == "disabled"
             response = await client.post("/chat/turns", headers=token(), json=message())
             assert (
                 response.status_code >= 400

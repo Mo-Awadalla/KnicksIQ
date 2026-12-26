@@ -3,24 +3,26 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 
 from app.conversation.gate import _unbound_number
+from app.conversation.season_facts import PlayerSeason, Record, SeasonFacts
+from app.services.player_identity import named_players
 
 MIN_THREES = 50
-# What each stat is called, and how it is written in a player's line.
 STATS = {
-    "three_pct": ("three-point percentage", r"([\d.]+)% from three"),
-    "threes": ("three-point attempts", r"on ([\d.]+) threes"),
-    "ts": ("true shooting", r"([\d.]+)% true shooting"),
-    "points": ("points a game", r"([\d.]+) points"),
-    "minutes": ("minutes a game", r"([\d.]+) minutes"),
-    "rebounds": ("rebounds a game", r"([\d.]+) rebounds"),
-    "assists": ("assists a game", r"([\d.]+) assists"),
-    "plus_minus": ("plus-minus", r"plus-minus ([+-][\d.]+)"),
-    "games": ("games", r"in (\d+) games"),
+    "three_pct": "three-point percentage",
+    "threes": "three-point attempts",
+    "ts": "true shooting",
+    "points": "points a game",
+    "minutes": "minutes a game",
+    "rebounds": "rebounds a game",
+    "assists": "assists a game",
+    "plus_minus": "plus-minus",
+    "games": "games",
 }
+_RATES = {"three_pct", "ts", "fg_pct", "opponent_fg_pct"}
 _NUMBER = re.compile(
     r"(?<![\w.])(?P<sign>[+-])?(?P<value>\d+(?:\.\d+)?)(?![\w]|\.\d)(?P<percent>%)?"
 )
@@ -31,16 +33,30 @@ _PAST = re.compile(
     re.I,
 )
 _LAST_ONLY = re.compile(r"\b(?:shot|had|averaged|was at|were at)\b.*\blast (?:season|year)\b", re.I)
+_COMPLETE = re.compile(
+    r"\b(?:is|was|has been|have had|played|it's|that's) (?:a |the )?(?:full|complete|entire) "
+    r"(?:regular )?season\b",
+    re.I,
+)
 _TREND = re.compile(r"(?P<now>\d+\.\d+)%?[^.;\d]*?\b(?P<way>up|down) from (?P<last>\d+\.\d+)", re.I)
 _CLOSE = re.compile(r"\b(?:close|tight|five|5) ?(?:games|points|or fewer|or less)\b", re.I)
 _WIDE = re.compile(r"\b(?:ten|10) (?:points )?or more\b|\bblowouts?\b", re.I)
 _LABELS = re.compile(r"\b(?:last|their|by) (?:10|5)\b|\b(?:10|5) (?:games|points|or)\b", re.I)
-_NICKNAMES = {
-    "kat": "Karl-Anthony Towns",
-    "deuce": "Miles McBride",
-    "mitch": "Mitchell Robinson",
-    "jb": "Jalen Brunson",
+_WINDOWS = {
+    "close_record": _CLOSE,
+    "blowout_record": _WIDE,
+    "home_record": re.compile(r"\bat home\b", re.I),
+    "road_record": re.compile(r"\b(?:on the road|away from home)\b", re.I),
+    "last10_record": re.compile(r"\blast (?:10|ten)\b", re.I),
+    "winning_teams_record": re.compile(r"\bagainst teams with winning records\b", re.I),
 }
+_UNIT = re.compile(
+    r"\s+(?:(?P<three_pct>from (?:three|deep|3))|(?P<ts>true shooting|TS)|"
+    r"(?P<minutes>minutes?)|(?P<points>points?|ppg)|(?P<rebounds>rebounds?|boards?)|"
+    r"(?P<assists>assists?)|(?P<games>games?)|(?P<starts>starts?)|(?P<threes>threes))\b",
+    re.I,
+)
+_PLUS_MINUS = re.compile(r"\bplus[- ]minus(?: (?:is|of|at))? $", re.I)
 
 
 _THREE_TALK = re.compile(
@@ -57,7 +73,8 @@ _HEADCOUNT = re.compile(
     r"(?! (?:points?|rebounds?|boards?|assists?|steals?|blocks?|threes?|wins?|losses|games?))",
     re.I,
 )
-_BENCH_ONLY = re.compile(r"\b(?:off the bench|as a reserve|bench minutes)\b", re.I)
+_ROLE = re.compile(r"\b(?:off the bench|as a (?:reserve|starter)|bench minutes)\b", re.I)
+_ROLE_COUNT = re.compile(r"\b(?:\d+ starts?|off the bench \d+ times?)\b", re.I)
 _FORMER = re.compile(r"\b(?:thibs|thibodeau)\b", re.I)  # models still think he coaches here
 _MAKES = re.compile(r"\bmak(?:es|ing) (?:\w+ )?(?:fewer|more|less)\b", re.I)
 _MOVED = re.compile(
@@ -79,36 +96,89 @@ _MOVED_STAT = {
 
 
 @dataclass(frozen=True)
-class Sheet:
-    """What the chat knows. Each pair is this season, then last season."""
+class Line:
+    """The writer sees text. Verification uses the original measurements, never the text."""
 
-    team: tuple[str, str]
-    league: str
-    players: dict[str, tuple[str, str]]
+    text: str = ""
+    values: Mapping[str, float] = field(default_factory=dict)
+    records: Mapping[str, Record] = field(default_factory=dict)
+    player: PlayerSeason | None = None
+
+    def matches(self, match: re.Match[str], metric: str | None) -> bool:
+        value = float((match["sign"] or "") + match["value"])
+        rounding = 0.5 if "." not in match["value"] else 0
+        if self.player and metric == "starts":
+            return value == self.player.starts
+        if self.player and metric == "bench_games":
+            return value == self.player.games - self.player.starts
+        return any(
+            (not metric or key == metric)
+            and (not match["percent"] or key in _RATES)
+            and abs(actual - value) <= rounding
+            for key, actual in self.values.items()
+        )
+
+
+@dataclass(frozen=True)
+class Sheet:
+    """Each pair is this season, then last season."""
+
+    team: tuple[Line, Line]
+    league: Line
+    players: dict[str, tuple[Line, Line]]
     listed: tuple[str, ...] = ()
     rules: str = ""
+    seasons: tuple[SeasonFacts, ...] = ()
 
-    def fallback(self) -> str:
+    def qualification(self) -> str:
+        return "I wouldn't treat my last take as a fact. I can't back it up any further."
+
+    def fallback(self, subjects: Sequence[str]) -> str:
         """A plain true reply for when no draft can be shown."""
         return ""
 
     @property
     def text(self) -> str:
-        lines = [line for line in (*self.team, self.league) if line]
+        lines = [line.text for line in (*self.team, self.league) if line.text]
         for name in self.listed:
             now, last = self.players[name]
             lines.append(
-                f"{name}: this season {now}" + (f"; last season {last}" if last else "") + "."
+                f"{name}: this season {now.text}"
+                + (f"; last season {last.text}" if last.text else "")
+                + "."
             )
         return "\n".join(lines)
 
     def named(self, text: str) -> tuple[str, ...]:
-        names = {k: v for k, v in _NICKNAMES.items() if v in self.players}
-        for full in self.players:
-            first, _, last = full.lower().partition(" ")
-            names |= {first: full, last: full}
-        words = re.findall(r"[\w-]+", re.sub(r"['\u2019]s?\b", " ", text.lower()))
-        return tuple(dict.fromkeys(names[word] for word in words if word in names))
+        return named_players(self.players, text)
+
+    def role_basis(self, message: str, subjects: Sequence[str]) -> str | None:
+        """Explain an existing average without passing it off as a role-specific split."""
+        if len(subjects) != 1 or not re.fullmatch(
+            r"(?:is|are|was|were) (?:that|this|those|these)(?: numbers| stats)? "
+            r"(?:just |only )?(?:as a (?:starter|reserve)|off the bench)[?.!]*",
+            message.strip(),
+            re.I,
+        ):
+            return None
+        player = self.players[subjects[0]][0].player
+        if not player or not 0 < player.starts < player.games:
+            return None
+        return (
+            f"The {self.seasons[0].season} averages for {player.full_name} cover all "
+            f"{player.games} appearances: "
+            f"{player.starts} {'start' if player.starts == 1 else 'starts'} and "
+            f"{player.games - player.starts} off the bench. It's not a role-specific average."
+        )
+
+    def record_margin(self, sentence: str) -> int | None:
+        windows = [key for key, pattern in _WINDOWS.items() if pattern.search(sentence)]
+        past = bool(re.search(r"\b(?:last (?:season|year)|a year ago)\b", sentence, re.I))
+        if len(windows) > 1 or (past and re.search(r"\bthis (?:season|year)\b", sentence, re.I)):
+            return None
+        records = self.team[past].records
+        record = records.get(windows[0] if windows else "record")
+        return record.won - record.lost if record and record.games else None
 
     def supports(self, sentence: str, subjects: Sequence[str], known: Sequence[str] = ()) -> bool:
         """Every number is one we gave for someone this sentence is about, in the right season."""
@@ -118,31 +188,60 @@ class Sheet:
             named = (*named, *subjects)
         if _FORMER.search(sentence) or _MAKES.search(sentence) or not self._moved(sentence, named):
             return False
-        people = [self.players[name] for name in named]
-        sources = [self.team, *people]
-        now = " ".join([source[0] for source in sources] + [self.league])
-        last = " ".join(source[1] for source in sources)
-        given = set(re.findall(r"\d+(?:\.\d+)?", " ".join(known)))
         past = bool(_PAST.search(sentence))
-        both = now if not past else last if _LAST_ONLY.search(sentence) else f"{now} {last}"
-        for match in _RECORD.finditer(sentence):
-            if match[0] not in _RECORD.findall(both) and not set(match[0].split("-")) <= given:
+        if _COMPLETE.search(sentence):
+            if len(self.seasons) <= int(past) or not self.seasons[past].complete:
                 return False
-            if not self._window(sentence, match):
+        periods = (0,) if not past else (1,) if _LAST_ONLY.search(sentence) else (0, 1)
+        records = [self.team[i].records for i in periods]
+        for match in _RECORD.finditer(sentence):
+            after = re.split(r"\d+-\d+|[,;]| and ", sentence[match.end() :])[0]
+            kind = next((key for key, pattern in _WINDOWS.items() if pattern.search(after)), None)
+            if not any(
+                str(record) == match[0] and (not kind or key == kind)
+                for window in records
+                for key, record in window.items()
+            ):
                 return False
         rest = _LABELS.sub(" ", _RECORD.sub(" ", sentence))
-        allowed = [m for m in _NUMBER.finditer(_RECORD.sub(" ", both))]
-        results = {n for record in _RECORD.findall(both) for n in record.split("-")}
         for match in _NUMBER.finditer(rest):
-            value, whole = float(match["value"]), "." not in match["value"]
-            if match["value"] in given or (whole and not match["percent"] and value in (48, 82)):
+            unit = _UNIT.match(rest, match.end())
+            metric = unit.lastgroup if unit else None
+            before = rest[: match.start()]
+            if _PLUS_MINUS.search(before):
+                metric = "plus_minus"
+            elif before.lower().endswith("started "):
+                metric = "starts"
+            elif before.lower().endswith("off the bench "):
+                metric = "bench_games"
+            elif metric == "points" and re.search(
+                r"\b(?:allow(?:ed|ing)?|gave up|giving up) $", before, re.I
+            ):
+                metric = "allowed"
+            elif metric == "games" and re.match(
+                r" games? (?:have|has|with) no usable", rest[match.end() :], re.I
+            ):
+                metric = "missing"
+            if not metric and not match["percent"] and match["value"].isdigit():
+                value = int(match["value"])
+                if (
+                    value <= 3
+                    or value == 48
+                    or any(value in record for window in records for record in window.values())
+                ):
+                    continue
+            people = () if metric in {"allowed", "missing"} else named
+            if len(people) > 1:
+                people = self.named(rest[: match.start()])[-1:] or named[:1]
+            sources = [self.players[name][i] for name in people for i in periods]
+            if not people or not metric:
+                sources.extend(self.team[i] for i in periods)
+                if 0 in periods:
+                    sources.append(self.league)
+            if any(source.matches(match, metric) for source in sources):
                 continue
-            if whole and not match["percent"] and (value <= 3 or match["value"] in results):
-                continue
-            if not any(
-                float(m["value"]) == value or (whole and abs(float(m["value"]) - value) <= 0.5)
-                for m in allowed
-                if bool(m["percent"]) == bool(match["percent"]) or not match["percent"]
+            if metric or not any(
+                match[0] == other[0] for line in known for other in _NUMBER.finditer(line)
             ):
                 return False
         words = _HEADCOUNT.sub(" ", _THREE_TALK.sub(" ", _NUMBER.sub(" ", rest)))
@@ -159,35 +258,22 @@ class Sheet:
             return None if now is None or last is None else round(now - last, 1)
         line = self.players[name][season == "last"]
 
-        def one(key: str) -> float:
-            match = re.search(STATS[key][1], line)
-            return float(match[1]) if match else 0.0
-
-        if not re.search(STATS[stat][1], line):
+        if stat == "three_pct" and line.player and line.player.three_attempts < MIN_THREES:
             return None
-        if stat == "three_pct" and one("threes") * one("games") < MIN_THREES:
-            return None
-        return one(stat)
+        return line.values.get(stat)
 
     def _moved(self, sentence: str, named: Sequence[str]) -> bool:
         """Words like down or squeezed have to match the change, when it's clear who they mean."""
         if len(set(named)) != 1:
             return True
         name = named[0]
-        if _BENCH_ONLY.search(sentence) and re.search(r"\d", sentence):
-            if ", with " in self.players[name][0]:
+        if _ROLE.search(sentence) and re.search(r"\d", _ROLE_COUNT.sub(" ", sentence)):
+            player = self.players[name][0].player
+            if player and 0 < player.starts < player.games:
                 return False
         for match in _MOVED.finditer(sentence):
             stat = match["stat"].lower()
             change = self.value(name, _MOVED_STAT.get(stat, stat), "change")
             if change and (change > 0) != bool(match["up"]):
                 return False
-        return True
-
-    def _window(self, sentence: str, match: re.Match[str]) -> bool:
-        """A record followed by its kind of game has to be the record for that kind."""
-        after = re.split(r"\d+-\d+|[,;]| and ", sentence[match.end() :])[0]
-        for said, label in ((_CLOSE, "five or fewer"), (_WIDE, "ten or more")):
-            if said.search(after):
-                return any(f"{match[0]} in games decided by {label}" in line for line in self.team)
         return True

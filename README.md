@@ -13,7 +13,7 @@ game records, reports, receipts and source panels are not public browsing surfac
 - `apps/web`: one fixed-light React chat built with Vercel UI SDK.
 - `apps/api`: conversation streaming, recovery, health and private read-only factual tools.
 - Neon Free Postgres: authoritative factual data and active release metadata.
-- Render Free Key Value: ephemeral shared rate limits, response caching, and AI budget state. A lost monthly ledger restarts at zero under a recorded owner decision. The `$2` application cutoff applies while that ledger survives. Repeated losses can reopen spending, so a verified provider-side limit must bound total monthly charges.
+- Render Free Key Value: ephemeral conversation state, shared rate limits and AI spending reservations. A lost monthly ledger restarts at zero under a recorded owner decision. The `$2` application cutoff applies while that ledger survives. Repeated losses can reopen spending, so a verified provider-side limit must bound total monthly charges.
 - Qdrant Cloud provides optional hybrid retrieval; Postgres/lexical retrieval remains authoritative when it is unavailable.
 - OpenRouter: conversational replies and bounded internal fact lookup. Missing credentials produce honest unavailability, not a mock or stat-only answer.
 - Sentry: optional scrubbed monitoring. The browser does not enable session replay or performance tracing.
@@ -225,7 +225,7 @@ check report text, provider answers, session behavior, or deployment readiness.
 Use `--local-https-proxy` only with this direct local origin to supply the HTTPS
 header. It does not support inspecting an API behind a separate proxy process.
 
-Local embedding and reranking dependencies are an explicit offline extra:
+Local embedding dependencies are an explicit offline extra:
 
 ```bash
 uv sync --package knicksiq-api --extra local-rag

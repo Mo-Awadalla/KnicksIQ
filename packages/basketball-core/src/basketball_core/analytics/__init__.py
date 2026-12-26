@@ -16,24 +16,12 @@ from basketball_core.analytics.discovery import (
     score_fact_candidate,
 )
 from basketball_core.analytics.registry import STAT_REGISTRY, StatDefinition, resolve_stat
-from basketball_core.analytics.types import (
-    AnalyticsOperation,
-    AnalyticsPlan,
-    OutputType,
-    ResolvedPlayer,
-    Timeframe,
-)
 
 __all__ = [
-    "AnalyticsOperation",
-    "AnalyticsPlan",
     "DETECTOR_VERSION",
     "FactCandidate",
-    "OutputType",
-    "ResolvedPlayer",
     "STAT_REGISTRY",
     "StatDefinition",
-    "Timeframe",
     "aggregate_rows",
     "build_fact_catalog",
     "count_double_doubles",

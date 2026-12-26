@@ -11,7 +11,9 @@ body cap, per-client rate limits and the security headers, and allows the
 - `GET /health/live`: process liveness.
 - `GET /health/ready`: Postgres and active-release readiness plus optional
   dependency status. Returns 503 without a validated active release. The
-  release smoke reads `data_version` here; no paid question is sent.
+  release smoke also requires `data_version`, `chat.store` equal to `ok` and
+  `chat.provider` equal to `configured`. This verifies a session read and the
+  provider configuration, not a paid model response.
   Qdrant reports `checking` while its first probe is pending, `ok` or `degraded`
   after a probe completes, and `disabled` when off. A pending refresh keeps the
   last completed result.
@@ -117,10 +119,11 @@ listing or delete endpoint. New chat abandons the capability.
 
 ## Development-only routes
 
-The development router adds `GET /health`, `GET /health/rag` and the admin job
-routes. Postgame reports are generated offline with
-`python -m app.services.report_generator GAME_ID`. Production data is loaded
-only through the validated release CLI.
+The development router adds `GET /health` and `GET /health/rag`. Run ingestion
+offline with `uv run --package knicksiq-worker knicksiq-cache-season`.
+Postgame reports are generated offline with
+`python -m app.services.report_generator GAME_ID`. Production data is published
+through validated release bundles or the nightly Radar refresh.
 
 ## Errors and tracing
 

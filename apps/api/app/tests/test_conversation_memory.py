@@ -1,8 +1,5 @@
-"""Transcript bounds and independently reviewed follow-up suggestions."""
+"""Independently reviewed follow-up suggestions."""
 
-import json
-
-from app.services.conversation_memory import HISTORY_BYTES, bounded_history
 from app.services.evidence_contracts import (
     AnswerReview,
     AssertionReview,
@@ -12,21 +9,6 @@ from app.services.evidence_contracts import (
     accepted_follow_ups,
     validate_review,
 )
-
-
-def test_ten_previous_messages_keep_order_and_all_excerpts():
-    assert bounded_history([]) == []
-    messages = [
-        {"role": "user" if i % 2 == 0 else "assistant", "content": f"{i}:" + "é" * 2000}
-        for i in range(11)
-    ]
-    retained = bounded_history(messages)
-    assert len(retained) == 10
-    assert [item["content"].split(":")[0] for item in retained] == [str(i) for i in range(1, 11)]
-    assert all(item["content"].startswith(f"{i}:") for i, item in enumerate(retained, 1))
-    serialized = json.dumps(retained, ensure_ascii=False, separators=(",", ":"))
-    assert len(serialized.encode()) <= HISTORY_BYTES
-    assert len(retained[-1]["content"]) > len(retained[0]["content"])
 
 
 def test_follow_up_rejection_does_not_reject_valid_answer():

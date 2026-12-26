@@ -4,10 +4,12 @@ Use the [versioned release record](release-evidence/release-record.json) and
 [generated owner review view](release-evidence/release-record.md) as the source of
 release status. Historical local preflight results do not establish current deployment readiness.
 
-Generate the view and run the fail-closed gate from the repository root:
+Generate the view and run the same gate as deployment from the evidence checkout.
+Use `--tested-root` for the separate clean checkout at the commit being released:
 
 ```sh
-uv run --package knicksiq-api python -m app.services.release_evidence docs/release-evidence/release-record.json --render
+uv run --project ../tested --package knicksiq-api python -m app.services.release_evidence \
+  docs/release-evidence/release-record.json --tested-root ../tested --render
 ```
 
 The launch configuration is the streamed season conversation on the allowlisted model. Automatic
@@ -93,7 +95,7 @@ Verify these checks against the deployment and save the results with the release
 - The runtime database role holds only `SELECT` on application tables and views.
 - The deployed container reports healthy through its own health probe, and
   `/health/ready` returns 200 with the expected data version. Liveness alone is not a
-  go-live gate.
+  go-live gate. Verify `chat.store` is `ok` and `chat.provider` is `configured`.
 - Send `GET` to `/games`, `/players`, `/teams`, `/reports`, `/analysis`,
   `/api/games`, and `/api/reports` on the hosted API. Each must return `404`,
   `405`, or `410` without serving records.

@@ -39,12 +39,6 @@ class Settings(BaseSettings):
 
     db_url: str = "postgresql+asyncpg://knicksiq:knicksiq@localhost:5432/knicksiq"
 
-    redis_url: str = "redis://localhost:6379/0"
-    redis_db: int = 0
-
-    default_queue: str = "default"
-    job_timeout: int = 300  # seconds
-
     data_source: Literal["static", "nba_api"] = Field(
         default="static", validation_alias=AliasChoices("NBA_DATA_SOURCE", "data_source")
     )

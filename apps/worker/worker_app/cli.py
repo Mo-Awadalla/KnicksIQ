@@ -6,7 +6,6 @@ import argparse
 import asyncio
 import json
 import sys
-import uuid
 from pathlib import Path
 from typing import Any
 
@@ -62,15 +61,7 @@ async def _mark_analysis_ready(game_id: int) -> None:
 
 
 async def _run_detect_features(game_id: int, season: str) -> dict[str, Any]:
-    detect_job_id = uuid.uuid4().hex
-    async with AsyncSessionLocal() as db:
-        await create_job(
-            db,
-            job_id=detect_job_id,
-            job_type="cache_season_detect_features",
-            payload={"game_id": game_id, "season": season},
-            enqueued_by="cli",
-        )
+    detect_job_id = await create_job("cache_season_detect_features", game_id=game_id, season=season)
     result = await detect_game_features(job_id=detect_job_id, game_db_id=game_id)
     if result.get("events_processed", 0) <= 0:
         raise ValueError(f"Game {game_id} has no events to analyze")
@@ -94,32 +85,20 @@ async def _cache_season(
     if demo_ready and not settings.test_mode and settings.data_source != "nba_api":
         raise ValueError("Demo-ready caching requires NBA_DATA_SOURCE=nba_api")
 
-    games_job_id = uuid.uuid4().hex
-    async with AsyncSessionLocal() as db:
-        await create_job(
-            db,
-            job_id=games_job_id,
-            job_type="cache_season_games",
-            payload={
-                "team": team,
-                "season": season,
-                "include_playoffs": include_playoffs,
-            },
-            enqueued_by="cli",
-        )
-
+    games_job_id = await create_job(
+        "cache_season_games", team=team, season=season, include_playoffs=include_playoffs
+    )
     games_result = await ingest_games(
         job_id=games_job_id,
         season=season,
         include_playoffs=include_playoffs,
     )
     games = await _team_games(team, season)
-    game_ids = [game.id for game in games]
 
     detail_results = []
-    for game_id in game_ids:
-        game = next((row for row in games if row.id == game_id), None)
-        if demo_ready and game and game.data_status == "analysis_ready":
+    for game in games:
+        game_id = game.id
+        if demo_ready and game.data_status == "analysis_ready":
             detail_results.append(
                 {
                     "game_id": game_id,
@@ -132,20 +111,12 @@ async def _cache_season(
             detail_results.append(
                 {
                     "game_id": game_id,
-                    "nba_game_id": game.nba_game_id if game else None,
+                    "nba_game_id": game.nba_game_id,
                     "skipped": "events_already_cached",
                 }
             )
             continue
-        detail_job_id = uuid.uuid4().hex
-        async with AsyncSessionLocal() as db:
-            await create_job(
-                db,
-                job_id=detail_job_id,
-                job_type="cache_season_game_detail",
-                payload={"game_id": game_id, "season": season},
-                enqueued_by="cli",
-            )
+        detail_job_id = await create_job("cache_season_game_detail", game_id=game_id, season=season)
         try:
             detail_results.append(
                 await ingest_game_detail(job_id=detail_job_id, game_db_id=game_id)
@@ -285,15 +256,7 @@ def cache_season_main() -> None:
 
 
 async def _cache_rosters(season: str) -> dict:
-    job_id = uuid.uuid4().hex
-    async with AsyncSessionLocal() as db:
-        await create_job(
-            db,
-            job_id=job_id,
-            job_type="cache_season_rosters",
-            payload={"season": season},
-            enqueued_by="cli",
-        )
+    job_id = await create_job("cache_season_rosters", season=season)
     return await seed_season_rosters_from_nba_api(job_id=job_id, season=season)
 
 

@@ -10,8 +10,6 @@ dependencies = [
     "pydantic>=2.6",
     "pydantic-settings>=2.2",
     "structlog>=24.1",
-    "redis>=5.0",
-    "rq>=1.16",
     "nba_api>=1.11.4",
     "knicksiq-basketball-core",
     "knicksiq-api",
@@ -33,7 +31,6 @@ radar = ["numpy>=2.0"]
 test = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
-    "fakeredis>=2.21",
     "responses>=0.25",
 ]
 

@@ -48,7 +48,8 @@ COUNTS = {
     "plus_minus": r"plus minus",
     "games": (
         r"(?:games?|appearances?) (?:played|he played|they played)"
-        r"|(?:number of |how many )(?:appearances|games (?:did (?:he|they) play|were played))"
+        r"|(?:number of |how many )(?:appearances|games (?:were played|"
+        r"(?:did|has|have) (?:\w+ ){1,4}(?:play|played)))"
         r"|appearance counts?"
     ),
     "record": r"(?:win loss )?records?",

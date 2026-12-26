@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -71,15 +70,26 @@ def fetch(url: str) -> tuple[int, str, bytes]:
         return error.code, error.headers.get("Content-Type", ""), error.read()
 
 
-def ready_version(api_url: str, fetch=fetch) -> str:
-    """The archive version a ready API reports serving."""
+def ready_version(api_url: str, fetch=fetch, *, require_chat: bool = False) -> str:
+    """An older release can lack the chat probe. A new deployment must pass it."""
     status, _, body = fetch(api_url.rstrip("/") + "/health/ready")
     try:
-        version = json.loads(body).get("data_version") if status == 200 else None
+        result = json.loads(body) if status == 200 else None
     except ValueError:
-        version = None
-    if not version:
+        result = None
+    if not isinstance(result, dict):
         raise RuntimeError("API is not ready on an active archive")
+    version = result.get("data_version")
+    if not isinstance(version, str) or not version:
+        raise RuntimeError("API is not ready on an active archive")
+    if require_chat:
+        chat = result.get("chat")
+        if (
+            not isinstance(chat, dict)
+            or chat.get("store") != "ok"
+            or chat.get("provider") != "configured"
+        ):
+            raise RuntimeError("Chat storage or provider configuration is unavailable")
     return version
 
 
@@ -92,7 +102,7 @@ def smoke(api_url: str, web_url: str, version_before: str, fetch=fetch) -> None:
     api = api_url.rstrip("/")
     if fetch(api + "/health/live")[0] != 200:
         raise RuntimeError("Deployed API is not live")
-    if ready_version(api, fetch).split(".")[0] < version_before.split(".")[0]:
+    if ready_version(api, fetch, require_chat=True).split(".")[0] < version_before.split(".")[0]:
         raise RuntimeError("Deployed API serves an earlier season than before the deploy")
     for path in RETIRED_API_PATHS:
         if fetch(api + path)[0] not in {404, 405, 410}:
@@ -199,11 +209,6 @@ def main() -> None:
     args = parser.parse_args()
     record = json.loads(args.record.read_text())
     failures = validate_record(record, Path.cwd(), tested_root=args.tested_root)
-    commit = subprocess.check_output(
-        ["git", "-C", str(args.tested_root), "rev-parse", "HEAD"], text=True
-    ).strip()
-    if commit != record.get("tested_commit"):
-        failures.append("checked-out commit does not match tested commit")
     if failures:
         raise SystemExit("\n".join(failures))
     for name in ("api", "web"):

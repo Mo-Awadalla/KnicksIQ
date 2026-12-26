@@ -14,6 +14,7 @@ from app.tests.support.chat_client import (
     turn,
 )
 from app.tests.support.play_calls import FAIL, PASS, action
+from app.tests.support.two_seasons import two_seasons
 from app.tests.test_chat_fan_journeys import exchange
 
 __all__ = ["runtime"]
@@ -21,6 +22,28 @@ __all__ = ["runtime"]
 
 def client_for(runtime):
     return httpx.AsyncClient(base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"})
+
+
+@pytest.mark.parametrize("name", ["mitch", "Mitchell Robinson", "Deuce"])
+async def test_play_for_missing_player_offers_a_real_teammate(runtime, name):
+    await two_seasons(runtime.url)
+    await plan(runtime, [])
+    async with client_for(runtime) as client:
+        reply, _ = await exchange(client, token(), f"draw up a play for {name}", 0)
+    player = "Miles McBride" if name == "Deuce" else "Mitchell Robinson"
+    assert player in reply and "2026-27" in reply
+    assert "Brunson" in reply and "?" in reply
+
+
+async def test_missing_player_guard_distinguishes_scorer_from_opponent(runtime):
+    await two_seasons(runtime.url)
+    defense = action("defend", "drop", defender="Hart", helper="Brunson")
+    await plan(runtime, [text_call(defense)])
+    async with client_for(runtime) as client:
+        reply, _ = await exchange(client, token(), "How should we defend a screen for Mitch?", 0)
+        assert "rim" in reply and "regular-season minutes" not in reply
+        reply, _ = await exchange(client, token(), "Design a set featuring Mitch", 0)
+        assert "Mitchell Robinson" in reply and "2026-27" in reply
 
 
 POP = action("pop", "attach", handler="Brunson", screener="Towns")
@@ -308,25 +331,38 @@ async def test_open_tactics_apply_publication_rules_before_any_prefix(runtime, s
 
 
 @pytest.mark.parametrize(
-    "question",
+    ("question", "play", "terms"),
     [
-        "draw up a play for kat",
-        "draw up a play for KAT's post game",
-        "draw up a play for karl-anthony towns",
+        ("draw up a play for kat", ROLL, ("Towns", "screen", "roll", "Brunson")),
+        (
+            "Design a set for Brunson",
+            action("drive", "other", handler="Brunson"),
+            ("drive", "Brunson"),
+        ),
+        (
+            "draw up a play for KAT's post game",
+            action("post", "man", handler="Towns"),
+            ("Towns", "block", "rim"),
+        ),
+        (
+            "draw up a play for karl-anthony towns",
+            action("cut", "other", handler="Brunson", wing="Towns"),
+            ("Towns", "cut", "Brunson", "pass"),
+        ),
+        (
+            "Could you draw up a play for Jalen Brunson?",
+            action("drive", "other", handler="Brunson"),
+            ("Brunson", "drive", "rim"),
+        ),
     ],
 )
-async def test_the_reviewer_is_told_who_a_nickname_is(runtime, question):
-    """Told only "kat" and a roster that says Towns, it rejected good plays and the fan got none."""
-    draft = "Get Towns the ball on the block and let him work, with Brunson clearing out."
-    await plan(
-        runtime,
-        [text_call(action("post", "man", handler="Towns")), text_call(draft), text_call(PASS)],
-    )
+async def test_named_play_gives_a_checked_read_in_one_call(runtime, question, play, terms):
+    await plan(runtime, [text_call(play)])
     async with client_for(runtime) as client:
         reply, _ = await exchange(client, token(), question, 0)
-    assert reply == draft
-    review = (await state(runtime))["requests"][-1]["messages"][-1]["content"].lower()
-    assert "for towns" in review and "kat" not in review and "karl" not in review
+    assert all(term in reply for term in terms), reply
+    assert "{" not in reply
+    assert len((await state(runtime))["requests"]) <= 1
 
 
 @pytest.mark.parametrize(
@@ -339,8 +375,40 @@ async def test_the_reviewer_is_told_who_a_nickname_is(runtime, question):
     ],
 )
 async def test_the_man_posting_up_is_not_treated_as_an_off_ball_shooter(runtime, planned):
-    draft = "Get Towns the ball on the block and let him work, with Brunson clearing out."
-    await plan(runtime, [text_call(planned), text_call(draft), text_call(PASS)])
+    await plan(runtime, [text_call(planned)])
     async with client_for(runtime) as client:
         reply, _ = await exchange(client, token(), "draw up a play for kat", 0)
-    assert reply == draft
+    assert "Towns" in reply and "block" in reply and "rim" in reply
+    assert "corner" not in reply and "Brunson" not in reply
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        action("post", "other", handler="Brunson"),
+        action("post", "other", handler="Unknown", wing="Towns"),
+        action("roll", "drop", handler="Towns", screener="Towns"),
+        action("drive", "other", handler="Towns", prose="He scored 44 points."),
+        "Towns averaged 44 points last season.",
+    ],
+)
+async def test_wrong_target_or_untrusted_plan_can_only_be_corrected_once(runtime, bad):
+    await plan(runtime, [text_call(bad), text_call(ROLL)])
+    async with client_for(runtime) as client:
+        headers = token()
+        reply, rev = await exchange(client, headers, "Draw up a play for KAT", 0)
+        assert "Towns" in reply and "roll" in reply and "44" not in reply
+        assert len((await state(runtime))["requests"]) <= 2
+        await plan(runtime, [text_call('{"coverage":"blitz"}')])
+        followup, _ = await exchange(client, headers, "What if their defenders blitz?", rev)
+        assert "trap Brunson" in followup and "Towns can slip" in followup
+
+
+async def test_unverified_named_play_never_streams_after_failed_correction(runtime):
+    invalid = action("drive", "other", handler="Brunson")
+    await plan(runtime, [text_call(invalid), text_call(invalid), text_call(ROLL)])
+    async with client_for(runtime) as client:
+        events = await turn(client, token(), message("Draw up a play for KAT"))
+        assert not any(kind == "delta" for kind, _ in events)
+        assert settled(events)["exchanges"][-1]["reply"]["status"] == "interrupted"
+    assert len((await state(runtime))["requests"]) <= 2

@@ -79,8 +79,20 @@ _LEANS = re.compile(
     r"that's|those|these|this|both|same|which)\b",
     re.I,
 )
-_ASKS_AGAIN = re.compile(r"\b(?:prove|numbers?|stats?|right|sure|again|how much|how many)\b", re.I)
+_CHALLENGE = re.compile(
+    r"(?:are )?(?:you )?(?:really |so )?sure(?: about (?:that|it))?|really|is that (?:right|true)"
+)
+RECHECK = (
+    "The fan is challenging your last answer. Check it against the evidence again. "
+    "Correct any mistake. Otherwise say what you're confident about and what the numbers "
+    "can't prove. Don't repeat your answer."
+)
+_ASKS_AGAIN = re.compile(r"\b(?:prove|numbers?|stats?|again|how much|how many)\b", re.I)
 _RATE = re.compile(r"\d+\.\d+(?=%)")
+
+
+def challenged(message: str) -> bool:
+    return bool(_CHALLENGE.fullmatch(message.lower().strip(" \n.!?")))
 
 
 def repeats(text: str, earlier: str, message: str) -> list[str]:
@@ -136,16 +148,25 @@ def finished(pieces: Sequence[tuple[str, bool]]) -> str:
 
 
 def last_subjects(sheet: Sheet, history: tuple[Exchange, ...], message: str) -> tuple[str, ...]:
-    texts = [message]
+    if named := sheet.named(message):
+        return named
     for exchange in reversed(history[-3:]):
-        texts += [exchange.reply.text or "", exchange.message]
-    return next((names for said in texts if (names := sheet.named(said))), ())
+        asked = sheet.named(exchange.message)
+        reply = exchange.reply
+        discussed = sheet.named(reply.text) if reply.status == "complete" else ()
+        if len(asked) == 1 and asked[0] in discussed:
+            return asked
+        if discussed or asked:
+            return discussed or asked
+    return ()
 
 
 def conversation(
     sheet: Sheet, history: tuple[Exchange, ...], message: str, found: dict[str, Any] | None
 ) -> list[dict[str, Any]]:
     system = f"{PROMPT}{sheet.rules}\n\n{sheet.text}"
+    if history and challenged(message):
+        system += "\n" + RECHECK
     if found and found.get("facts"):
         system += "\nAlso checked for this question: " + " ".join(f["text"] for f in found["facts"])
     messages: list[dict[str, Any]] = [{"role": "system", "content": system}]

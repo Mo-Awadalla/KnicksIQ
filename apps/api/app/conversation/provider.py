@@ -27,6 +27,10 @@ ProviderFailure = Literal[
     "http_status", "protocol", "too_large", "truncated", "upstream_error", "transport", "guard"
 ]
 OUTPUT_TOKENS_PER_CALL = 600
+# One correction per private draft or structured decision. A streamed reply can only
+# continue its already public prefix; preserve its separate recovery allowance.
+PRIVATE_ATTEMPTS = 2
+STREAM_CONTINUATIONS = 2
 
 
 class ProviderError(Exception):
@@ -169,6 +173,12 @@ def _packet(completion: Completion, packet: Any) -> str:
 
 def provider_config(settings: Settings) -> ProviderConfig | None:
     if settings.ai_provider.lower() in {"mock", "none", "disabled"} or not settings.ai_api_key:
+        return None
+    try:
+        endpoint = httpx.URL(settings.ai_base_url)
+    except httpx.InvalidURL:
+        return None
+    if endpoint.scheme not in {"http", "https"} or not endpoint.host:
         return None
     allowed = settings.openrouter_allowed_models
     if allowed and settings.ai_chat_model not in allowed:
