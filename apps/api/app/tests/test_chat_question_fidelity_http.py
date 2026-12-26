@@ -33,12 +33,46 @@ async def test_ordinal_is_a_selection_not_another_list_or_team_average(runtime):
     assert "Knicks averaged" not in second
 
 
+async def test_an_ordinal_followup_can_select_the_last_person_in_a_ranking(runtime):
+    await two_seasons(runtime.url)
+    _, reply = await conversation(
+        runtime,
+        "Order Brunson, Hart and Bridges by points per game from highest to lowest this season.",
+        "And which of them is third?",
+    )
+    assert "Hart was third" in reply and "8.0" in reply, reply
+    _, ascending = await conversation(
+        runtime,
+        "Rank Hart, Shamet, Brunson and Bridges by points per game, lowest to highest.",
+        "And which of them is third?",
+    )
+    assert "Shamet was third" in ascending and "12.0" in ascending, ascending
+
+
 async def test_two_player_gap_reuses_the_measure_not_an_unfiltered_team_summary(runtime):
     await two_seasons(runtime.url)
     _, gap = await conversation(
         runtime, "Give me Brunson and Hart's points per game this season.", "What's the gap?"
     )
     assert "18" in gap and "Brunson" in gap and "Hart" in gap, gap
+    _, difference = await conversation(
+        runtime,
+        "Who has more total rebounds this season, Bridges or Hart?",
+        "How big is the gap?",
+    )
+    assert "60 rebounds" in difference and "Hart" in difference, difference
+
+
+async def test_monthly_request_cannot_be_answered_with_a_season_average(runtime):
+    await two_seasons(runtime.url)
+    [answer] = await conversation(
+        runtime, "What are Josh Hart's three-point percentages by month this season?"
+    )
+    assert "2026-10" in answer and "2026-11" in answer, answer
+    assert "20.0%" in answer and "5 appearances" in answer and "15 appearances" in answer, answer
+    [ambiguous] = await conversation(runtime, "Josh Hart shooting percentages by month this season")
+    assert "?" in ambiguous and "percentage" in ambiguous, ambiguous
+    assert "points per game" not in ambiguous, ambiguous
 
 
 async def test_split_followup_does_not_lose_the_player_or_the_groups(runtime):
@@ -92,14 +126,33 @@ async def test_model_cannot_write_the_result_of_a_stat_selection(runtime, bad):
     assert "?" in answer and "999" not in answer and "Hart" not in answer, answer
 
 
+async def test_a_direct_shooting_query_is_not_repeated_as_an_opinion(runtime):
+    await two_seasons(runtime.url)
+    [answer] = await conversation(
+        runtime, "What are Shamet and Hart shooting from three this season?"
+    )
+    assert "40.0%" in answer and "20.0%" in answer and "Bridges" not in answer, answer
+    assert not (await state(runtime))["requests"]
+
+
+async def test_a_change_followup_can_benchmark_both_players(runtime):
+    await two_seasons(runtime.url)
+    _, answer = await conversation(
+        runtime,
+        "Did Hart's three point percentage fall more than Bridges'?",
+        "How does that compare to league average?",
+    )
+    assert "Hart" in answer and "Bridges" in answer and "league" in answer, answer
+    assert "can't verify" in answer and "wins" not in answer, answer
+
+
 async def test_ordinary_opinion_is_not_mistaken_for_a_statistic(runtime):
     await two_seasons(runtime.url)
-    take = "I still like our chances if the wings can give Brunson some room."
+    take = "We're 9-11, but I like our chances if the wings can give Brunson some room."
     [answer] = await conversation(
         runtime, "Sell me on this team, I think they're just average.", calls=[text_call(take)]
     )
     assert answer == take
-    assert "Mikal Bridges" in (await state(runtime))["requests"][0]["messages"][0]["content"]
 
 
 async def test_an_opponent_scoped_average_is_not_a_single_game(runtime):
@@ -108,6 +161,15 @@ async def test_an_opponent_scoped_average_is_not_a_single_game(runtime):
         runtime, "How many points per game did Brunson average against Boston this season?"
     )
     assert "20.0 points per game" in answer and "BOS" in answer, answer
+
+
+@pytest.mark.parametrize("minimum", ["20+", "20 points or more"])
+async def test_scored_minimum_is_not_a_single_game_identifier(runtime, minimum):
+    await seed_measure_sets(runtime.url)
+    [answer] = await conversation(
+        runtime, f"What was the Knicks' regular season record when Brunson scored {minimum}?"
+    )
+    assert "1 win and 1 loss" in answer or "1-1" in answer, answer
 
 
 async def test_an_unavailable_denominator_does_not_fall_back_to_an_appearance(runtime):

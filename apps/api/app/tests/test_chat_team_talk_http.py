@@ -147,6 +147,33 @@ async def test_a_reply_that_never_comes_right_loses_only_its_bad_sentence(runtim
     assert len(requests) <= 2
 
 
+@pytest.mark.parametrize("standalone", [True, False])
+async def test_an_inline_reference_does_not_splice_a_box_score_into_a_take(runtime, standalone):
+    lookup = {
+        "index": 0,
+        "id": "lookup",
+        "type": "function",
+        "function": {
+            "name": "lookup",
+            "arguments": json.dumps({"question": "What is Hart averaging in points this season?"}),
+        },
+    }
+    call = {
+        "steps": [
+            {"data": packet(tool_calls=[lookup])},
+            {"data": packet(finish="tool_calls")},
+            {"data": "[DONE]"},
+        ]
+    }
+    take = "Hart is at 20.0% from three this season"
+    draft = "[[f1]]" if standalone else take + " [[f1]]."
+    [reply], _ = await talk(runtime, [call, text_call(draft)], "How worried are you about Hart?")
+    if standalone:
+        assert "Hart" in reply and "8.0 points" in reply, reply
+    else:
+        assert reply == take + ".", reply
+
+
 async def test_an_unoffered_lookup_cannot_extend_a_rewrite(runtime):
     call = {
         "index": 0,

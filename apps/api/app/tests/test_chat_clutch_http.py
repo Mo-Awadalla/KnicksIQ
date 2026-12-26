@@ -193,6 +193,12 @@ async def test_failed_player_drafts_return_the_requested_players_clutch_sample(r
     assert "too few" in replies[1] and "22 of 25" not in replies[1]
 
 
+async def test_player_followup_does_not_return_only_the_surviving_caveat(runtime):
+    invalid = text_call("Shamet made 22 of 25. His shooting tells us nothing about the defense.")
+    replies, _ = await ask(runtime, [text_call(GOOD), invalid, invalid], QUESTION, "and Shamet?")
+    assert "7 of 7" in replies[1] and "Shamet" in replies[1] and "22 of 25" not in replies[1]
+
+
 async def test_a_failed_correction_never_publishes_an_echo(runtime):
     replies, requests = await ask(runtime, [text_call(GOOD)] * 4, QUESTION, "you sure?")
     assert replies[0] == GOOD and replies[1] != GOOD
