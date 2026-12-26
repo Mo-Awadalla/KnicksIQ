@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from basketball_core import MODERN_REGULAR_GAMES
 
 from tools.radar.events import knicks_events
 from tools.radar.fit import fit_season
@@ -56,8 +57,10 @@ def build(args: argparse.Namespace, season: str, version: int) -> dict[str, Any]
     if len({r["team_id"] for r in regular}) != 30:
         raise ValueError("Cannot standardize a partial league")
     if date.today() >= date(year, 5, 1) or any(r["phase"] == "playoffs" for r in rows):
-        if set(Counter(r["team_id"] for r in regular).values()) != {82}:
-            raise ValueError("Completed modern seasons require 82 regular games per team")
+        if set(Counter(r["team_id"] for r in regular).values()) != {MODERN_REGULAR_GAMES}:
+            raise ValueError(
+                f"Completed modern seasons require {MODERN_REGULAR_GAMES} regular games per team"
+            )
     matchups = load_matchups(args.source, season, rows)
     events = knicks_events(
         args.source, season, rows, live=args.fetch, bundle=args.bundle, sha256=args.sha256

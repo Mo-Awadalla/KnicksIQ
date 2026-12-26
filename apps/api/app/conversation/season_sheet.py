@@ -27,7 +27,9 @@ def _team(facts: SeasonFacts, opening: str) -> Line:
     )
     if facts.against_winners:
         line += f" {facts.against_winners} against teams with winning records."
-    return Line(line, scoring, records=r)
+    if not facts.complete:
+        line += f" Partial season: {len(facts.games)} games through {facts.games[-1].day}."
+    return Line(line, {**scoring, "games": len(facts.games)}, records=r)
 
 
 def _player(player: PlayerSeason) -> Line:
@@ -70,7 +72,7 @@ def build_sheet(now: SeasonFacts, last: SeasonFacts | None) -> Sheet:
         if counts[p.full_name] == 1
     }
     team = _team(now, f"This season ({now.season}) the Knicks are")
-    previous = _team(last, "Last season they finished") if last else Line()
+    previous = _team(last, "Last season they went") if last else Line()
     return Sheet(
         (team, previous),
         _league(now),

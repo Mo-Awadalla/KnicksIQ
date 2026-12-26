@@ -33,6 +33,11 @@ _PAST = re.compile(
     re.I,
 )
 _LAST_ONLY = re.compile(r"\b(?:shot|had|averaged|was at|were at)\b.*\blast (?:season|year)\b", re.I)
+_COMPLETE = re.compile(
+    r"\b(?:is|was|has been|have had|played|it's|that's) (?:a |the )?(?:full|complete|entire) "
+    r"(?:regular )?season\b",
+    re.I,
+)
 _TREND = re.compile(r"(?P<now>\d+\.\d+)%?[^.;\d]*?\b(?P<way>up|down) from (?P<last>\d+\.\d+)", re.I)
 _CLOSE = re.compile(r"\b(?:close|tight|five|5) ?(?:games|points|or fewer|or less)\b", re.I)
 _WIDE = re.compile(r"\b(?:ten|10) (?:points )?or more\b|\bblowouts?\b", re.I)
@@ -184,6 +189,9 @@ class Sheet:
         if _FORMER.search(sentence) or _MAKES.search(sentence) or not self._moved(sentence, named):
             return False
         past = bool(_PAST.search(sentence))
+        if _COMPLETE.search(sentence):
+            if len(self.seasons) <= int(past) or not self.seasons[past].complete:
+                return False
         periods = (0,) if not past else (1,) if _LAST_ONLY.search(sentence) else (0, 1)
         records = [self.team[i].records for i in periods]
         for match in _RECORD.finditer(sentence):
@@ -218,7 +226,7 @@ class Sheet:
                 value = int(match["value"])
                 if (
                     value <= 3
-                    or value in (48, 82)
+                    or value == 48
                     or any(value in record for window in records for record in window.values())
                 ):
                     continue

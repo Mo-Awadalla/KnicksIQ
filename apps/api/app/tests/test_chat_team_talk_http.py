@@ -49,7 +49,7 @@ async def test_the_chat_is_told_both_seasons_and_every_kind_of_record(runtime):
     briefing = request["messages"][0]["content"]
     for fact in (
         "This season (2026-27) the Knicks are 9-11. 1-7 in games decided by five or fewer",
-        "Last season they finished 15-5. 6-2 in games decided by five or fewer",
+        "Last season they went 15-5. 6-2 in games decided by five or fewer",
         "9-11 at home, 0-0 on the road",
         "Mikal Bridges: this season 25.0% from three on 4.0 threes a game",
         "last season 40.0% from three on 5.0 threes a game",
@@ -67,6 +67,8 @@ async def test_the_chat_is_told_both_seasons_and_every_kind_of_record(runtime):
         "Bridges has a plus-minus of -1.0.",  # correct magnitude, wrong sign
         "Hart averages 10.0 points and Bridges averages 8.0 points.",  # switched players
         "They're 9-11 on the road.",  # the overall record
+        "This is a full season of it now.",
+        "Bridges has played 82 games this season.",
         "Bridges averaged 10.0 points last season.",  # current figure
         "Last season the Knicks were below .500.",
         "The Knicks are above .500 on the road.",  # no away games
@@ -96,6 +98,12 @@ async def test_same_numbers_are_valid_for_the_right_metrics_and_players(runtime)
         "Hart averages 8.0 points and Bridges averages 10.0 points."
     )
     [reply], _ = await talk(runtime, [text_call(draft)])
+    assert reply == draft
+
+
+async def test_partial_season_can_be_described_but_not_called_complete(runtime):
+    draft = "It's not a full season yet. We've played 20 games."
+    [reply], _ = await talk(runtime, [text_call(draft)], "Are we contenders?")
     assert reply == draft
 
 

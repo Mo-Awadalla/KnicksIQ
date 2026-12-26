@@ -14,6 +14,7 @@ from app.models.box_score import PlayerGameStat
 from app.models.dataset_release import DatasetRelease
 from app.models.game import Game
 from app.models.player import Player
+from basketball_core import MODERN_REGULAR_GAMES
 from basketball_core.analytics.calculations import true_shooting_attempts
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -86,6 +87,10 @@ class SeasonFacts:
     league: Mapping[str, float]
     against_winners: Record | None
     roster_revision: datetime | None
+
+    @property
+    def complete(self) -> bool:
+        return len(self.games) == MODERN_REGULAR_GAMES
 
     @cached_property
     def records(self) -> dict[str, Record]:
