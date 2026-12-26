@@ -38,11 +38,14 @@ async def load_archive(
             await db.execute(
                 select(PlayerGameStat, Player)
                 .join(Player)
+                .join(Game, Game.id == PlayerGameStat.game_id)
                 .where(
                     PlayerGameStat.release_id == release.id,
                     PlayerGameStat.game_id.in_([g.id for g in games]),
                     PlayerGameStat.team_id == "NYK",
                 )
+                # Appearance windows slice these rows after filtering out DNPs.
+                .order_by(Game.game_date, Game.id, PlayerGameStat.player_id)
             )
         ).all()
     )

@@ -142,14 +142,7 @@ async def brief_facts(desk: FactDesk, message: str) -> list[dict[str, str]]:
 
 
 JUDGMENT_NOTE = (
-    "The fan wants your judgment of the team. Use two or three short sentences and at most "
-    "two references. Base the judgment on these checked facts, not on reputation. If the "
-    "record contradicts the hype, say so once, not in every reply. Answer the newest question "
-    "directly. Write a reference alone as its own sentence, like "
-    "[[f1]]. Never write a number yourself, including a record such as 13-12; cite the "
-    "reference instead. You have not watched these games, so offer causes as likely "
-    "explanations or things to watch, never as events you saw. To name a weak link, look for "
-    "heavy minutes with a negative plus-minus or true shooting below the league figure, name "
-    "one player and cite his line. If the fan is confused, restate your point more simply. "
-    "Plus-minus and short samples are noisy, so call them a clue."
+    "Give your read on the team. Pick evidence that changes the answer and explain why. "
+    "For a player judgment, weigh role and sample size. A shooting slump or bad plus-minus "
+    "alone doesn't establish blame. Don't turn a possible cause into a witnessed event."
 )

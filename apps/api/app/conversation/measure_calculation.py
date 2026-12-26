@@ -11,6 +11,8 @@ from app.services.analyst_tools import AnalystTools
 from app.services.evidence_contracts import VerifiedClaim
 from app.services.query_resolution import ResolvedQuery
 from app.services.season_scope import PHASE_LABELS
+from basketball_core.analytics.calculations import aggregate_rows
+from basketball_core.analytics.registry import STAT_REGISTRY
 from sqlalchemy import select
 
 
@@ -58,8 +60,8 @@ def _label(population: Population, season: str) -> str:
     if scope.date_end and scope.date_end != scope.date_start:
         parts.append(f"through {scope.date_end}")
     if scope.relative_game_count:
-        basis = "appearances" if scope.player_window else "games"
-        parts.append(f"{scope.relative_game_position} {scope.relative_game_count} {basis}")
+        basis = sample_label(scope.relative_game_count, scope.player_window)
+        parts.append(f"{scope.relative_game_position} {basis}")
     return " ".join(parts) + f" ({season})"
 
 
@@ -83,6 +85,11 @@ def _value(
         hits = wins if result == "win" else losses
         pct = 100 * hits / count
         return f"{pct:.1f}% {result} percentage ({hits} of {count})", pct, count
+    if key in {"true_shooting_percentage", "effective_field_goal_percentage"}:
+        pct = aggregate_rows(rows, [key])[key]
+        label = STAT_REGISTRY[key].label.lower()
+        text = f"{pct:.1f}% {label}" if pct is not None else f"no attempts for {label}"
+        return text, {"percent": pct}, count
     if key in SHOTS:
         label = SHOTS[key][1]
         if mode in {"made", "made_average", "attempted", "attempted_average"}:
@@ -152,7 +159,10 @@ async def calculate(
     for pid in player_ids or [None]:
         for population, games in zip(populations, groups, strict=True):
             if pid is not None:
-                selected, _, _ = observed_appearances(tools, pid, games, population.scope)
+                selected, absent, _ = observed_appearances(tools, pid, games, population.scope)
+                coverage: dict[str, object] = {"appearance": "minutes > 0"}
+                if absent and not population.scope.player_window:
+                    coverage["missing_box_scores"] = len(absent)
                 rows: list[PlayerGameStat | TeamGameStat] = [stat for stat, _ in selected]
                 measured_games = [games[stat.game_id] for stat, _ in selected]
                 receipts = [
@@ -162,6 +172,9 @@ async def calculate(
             else:
                 team = population.team
                 rows = [team_box[gid, team] for gid in games if (gid, team) in team_box]
+                coverage = {"game": "final archived Knicks game"}
+                if keys - _SCORE_MEASURES:
+                    coverage["box_scores"] = len(rows)
                 measured_games = list(games.values())
                 receipts = [tools.receipt(game) for game in measured_games]
                 receipts.extend(
@@ -221,6 +234,7 @@ async def calculate(
                     sample=count,
                     denominator=None,
                     baseline=[population.baseline] if population.baseline else None,
+                    eligibility=coverage,
                 )
             )
     return claims

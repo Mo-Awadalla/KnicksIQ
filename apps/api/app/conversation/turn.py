@@ -11,6 +11,7 @@ from app.conversation import persona, tactics, topics
 from app.conversation.compose import Quality, Stop, compose
 from app.conversation.facts import FactDesk
 from app.conversation.gate import Violation
+from app.conversation.inquiry import calculation
 from app.conversation.provider import (
     STREAM_CONTINUATIONS,
     Completion,
@@ -149,18 +150,32 @@ class Turn:
             return "interrupted", "unavailable"
 
         def checking() -> None:
-            self.quality.prefetch = True
-            self.emit("checking", {"request_id": self.attempt.request_id})
+            if not self.quality.prefetch:
+                self.quality.prefetch = True
+                self.emit("checking", {"request_id": self.attempt.request_id})
+
+        timeout = httpx.Timeout(settings.ai_request_timeout_seconds, connect=5.0)
+
+        async def interpret(messages: list[dict[str, str]]) -> str:
+            async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
+                result, raw, _ = await self.call(
+                    client, config, messages, False, private=True, exact=True
+                )
+            return raw if result.finish == "stop" and not result.tool_calls else ""
 
         plan = await topics.plan(
-            self.attempt, self.desk, self.publication, settings.analyst_input_tokens, checking
+            self.attempt,
+            self.desk,
+            self.publication,
+            settings.analyst_input_tokens,
+            checking,
+            interpret,
         )
         if isinstance(plan, str):
             await self._publish(plan)
             return "complete", ""
         messages = plan.messages
         refs = self.desk.answer_refs
-        timeout = httpx.Timeout(settings.ai_request_timeout_seconds, connect=5.0)
         async with httpx.AsyncClient(
             timeout=timeout, trust_env=False, follow_redirects=False
         ) as client:
@@ -320,4 +335,4 @@ class Turn:
             return {"status": "error", "error": "invalid arguments: a question is required"}
         if position >= MAX_LOOKUPS_PER_ROUND:
             return {"status": "error", "error": "too many lookups at once; ask one question"}
-        return await self.desk.lookup(question)
+        return await self.desk.lookup(question, request=calculation(question, self.desk.state))

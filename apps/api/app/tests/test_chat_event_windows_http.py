@@ -98,8 +98,7 @@ async def event_turn(runtime, rows, question, model_reply="[[f1]]", prefetch=Fal
         note = next(
             item["content"]
             for item in requests[0]["messages"]
-            if item["role"] == "system"
-            and item["content"].startswith("Checked facts for this message")
+            if item["role"] == "system" and "[[f1]] =" in item["content"]
         )
         facts = {"status": "found", "facts": [], "message": note}
     else:

@@ -12,13 +12,21 @@ from app.conversation.measure_request import (
     MeasureSet,
     measures_in,
     mode_for,
+    previous_set,
     referenced_shot_measures,
     refers,
     supported,
     switch_mode,
 )
-from app.conversation.measure_sets import _axes, _populations, _previous_set
+from app.conversation.measure_sets import _axes, _populations
 from app.conversation.publication import PublishedClaim
+from app.conversation.result_math import (
+    ResultOperation,
+    result_operation,
+    result_reference,
+    subject_text,
+)
+from app.conversation.result_values import result_claim
 from app.conversation.season_request import _years
 from app.models.dataset_release import DatasetRelease
 from app.services.analyst_citations import requested_sources
@@ -202,28 +210,18 @@ def _scope(
     )
 
 
-def _delta(claims: list[VerifiedClaim], spec: MeasureSet) -> str:
-    if len(claims) != 2 or len(spec.measures) != 1:
-        return ""
-    measure = spec.measures[0]
-    if measure.mode in _TOTAL_MODES or not all(isinstance(claim.value, dict) for claim in claims):
-        return ""
-    field = f"{measure.key}:{measure.mode}"
-    values = []
-    for claim in claims:
-        assert isinstance(claim.value, dict)
-        value = claim.value[field]["value"]
-        if isinstance(value, dict):
-            value = value.get("percent")
-        if not isinstance(value, (float, int)):
-            return ""
-        values.append(round(value, 1))
-    difference = round(values[0] - values[1], 1)
-    if not difference:
-        return "The displayed rates are the same."
-    direction = "higher" if difference > 0 else "lower"
-    unit = "percentage points" if measure.mode == "percentage" else "per game"
-    return f"The {claims[0].season} rate is {abs(difference):.1f} {unit} {direction}."
+def _reverse(question: str, older: str) -> bool:
+    """Direction of 'last season than this' versus 'from last season to this'."""
+    markers = list(_SEASON_REFERENCE.finditer(question))
+    if len(markers) != 2:
+        return False
+    first = markers[0]
+    old_first = (
+        first["start"] == older[:4]
+        or bool(first["bare"])
+        or (first["relative"] or "").lower() in {"last", "previous", "prior", "past"}
+    )
+    return not old_first if re.search(r"\bfrom\s*$", question[: first.start()], re.I) else old_first
 
 
 def _caveat(claims: list[VerifiedClaim], spec: MeasureSet, broad_player: bool) -> str:
@@ -246,6 +244,8 @@ async def compare_seasons(
     question: str,
     state: dict[str, Any],
     request_id: str,
+    *,
+    operation: ResultOperation | None = None,
 ) -> tuple[PublishedClaim, dict[str, Any]] | None:
     versions = [release.version for release in releases]
     if releases[0].season == releases[1].season or not all(
@@ -273,8 +273,12 @@ async def compare_seasons(
     if not supported(q) or requested_sources(question) or _NOT_BOX_SCORE.search(q):
         return None
 
+    operation = operation or result_operation(question)
+    math_followup = bool(operation and result_reference(original))
     bare_comparison = bool(_BARE_COMPARISON.fullmatch(original))
-    continuation = bool(refers(original) or _CONTINUATION.search(original) or bare_comparison)
+    continuation = bool(
+        refers(original) or _CONTINUATION.search(original) or bare_comparison or math_followup
+    )
     memory = state.get("season_comparison", {})
     same_pair = continuation and memory.get("releases") == versions
     prior = (
@@ -282,13 +286,18 @@ async def compare_seasons(
         if same_pair and state.get("measure_set")
         else MeasureSet(measures=())
     )
-    if bare_comparison and not same_pair and state.get("scope"):
-        prior = _previous_set(ResolvedQuery.model_validate(state["scope"]), state)
-    previous: list[ResolvedQuery | None] = (
-        [ResolvedQuery.model_validate(value) for value in memory["scopes"]]
-        if same_pair and not _FULL_SCOPE.search(q)
-        else [None, None]
-    )
+    previous: list[ResolvedQuery | None] = [None, None]
+    if same_pair and not _FULL_SCOPE.search(q):
+        previous = [ResolvedQuery.model_validate(value) for value in memory["scopes"]]
+    elif (bare_comparison or math_followup) and state.get("scope", {}).get("intent"):
+        saved = ResolvedQuery.model_validate(state["scope"])
+        prior = previous_set(saved, state)
+        if math_followup and state.get("release") in versions and not _FULL_SCOPE.search(q):
+            # Only share relative filters. Dates and arbitrary game selections
+            # are bound to one release and cannot define the matching season.
+            if saved.date_start or saved.date_end or saved.threshold or state.get("game_selection"):
+                return None
+            previous = [saved, saved]
     paired = _season_clauses(question, releases)
     if paired:
         requested_modes = {mode_for(normalize_text(side)) for side in paired} - {None}
@@ -300,7 +309,9 @@ async def compare_seasons(
     )
     sides = paired if paired and asymmetric else (wording, wording)
     scopes = [
-        await resolve_query(db, side, intent="analyst", data_version=version)
+        await resolve_query(
+            db, subject_text(side, operation), intent="analyst", data_version=version
+        )
         for side, version in zip(sides, versions, strict=True)
     ]
     if any(
@@ -319,18 +330,21 @@ async def compare_seasons(
         return None
 
     player_ids = list(dict.fromkeys(pid for scope in scopes for pid in scope.player_ids))
+    named_ids = bool(player_ids)
     teams = team_ids_in_text(wording)
     player_reference = bool(_PLAYER_REFERENCE.search(q))
     team_reference = bool(_TEAM_REFERENCE.search(q))
     if not player_ids and (
-        player_reference or (same_pair or bare_comparison) and not team_reference
+        player_reference or (same_pair or bare_comparison or math_followup) and not team_reference
     ):
         player_ids = state.get("scope", {}).get("player_ids", [])
-    if (player_reference and len(player_ids) != 1) or len(player_ids) > 2:
+    if (player_reference and not named_ids and len(player_ids) != 1) or len(player_ids) > 2:
         return None
     if not player_ids and (
         (teams - {"NYK"} and "NYK" not in teams)
-        or not (team_reference or same_pair or bare_comparison and prior.measures)
+        or not (
+            team_reference or same_pair or (bare_comparison or math_followup) and prior.measures
+        )
     ):
         return None
 
@@ -342,7 +356,9 @@ async def compare_seasons(
         return None
     if not player_ids and len(teams) > 1 and not re.search(r"\b(?:against|versus|vs)\b", q):
         return None
-    if len(player_ids) > 1:
+    if operation and len(measures) != 1:
+        return None
+    if named_ids and len(player_ids) > 1:
         named = set(player_ids)
         if any(set(scope.player_ids) != named for scope in scopes):
             return None
@@ -382,6 +398,7 @@ async def compare_seasons(
     text: list[str] = []
     claims: list[VerifiedClaim] = []
     matched_count: int | None = None
+    roster: dict[int, str] = {}
     for index, (release, scope) in enumerate(zip(releases, scopes, strict=True)):
         if progress and index == 1:
             if not matched_count:
@@ -402,10 +419,7 @@ async def compare_seasons(
         ]
         tools.scope = scope
         if player_ids:
-            if scope.player_window:
-                order = {game.id: index for index, game in enumerate(games)}
-                tools.rows.sort(key=lambda row: order[row[0].game_id])
-            roster = {player.id for _, player in tools.rows}
+            roster = {p.id: p.full_name for _, p in tools.rows}
             present = [pid for pid in player_ids if pid in roster]
             if not present:
                 text.append(
@@ -425,20 +439,34 @@ async def compare_seasons(
         text.extend(claim.statement for claim in season_claims)
     if not claims:
         return None
-    text.extend((_delta(claims, spec), _caveat(claims, spec, broad_player)))
-    subject = claims[0].subject_id if len({claim.subject_id for claim in claims}) == 1 else None
-    identity = hashlib.sha256(" ".join(claim.claim_id for claim in claims).encode()).hexdigest()
-    claim = PublishedClaim(
-        authority=f"season-comparison:{identity}",
-        text=" ".join(filter(None, text)),
-        subject=subject,
-        game_ids=frozenset(gid for claim in claims for gid in claim.game_ids or ()),
-    )
     serialized = [scope.model_dump(mode="json", exclude_defaults=True) for scope in scopes]
-    return claim, {
+    anchor = {
         "release": versions[0],
         "scope_origin": "verified_followup" if continuation else "user",
         "scope": serialized[0],
         "measure_set": spec.model_dump(mode="json", exclude_defaults=True),
         "season_comparison": {"releases": versions, "scopes": serialized},
     }
+    if operation and len({c.season for c in claims}) == 2:
+        derived = result_claim(
+            operation,
+            question,
+            spec,
+            claims,
+            roster,
+            {r.season: s for r, s in zip(releases, scopes, strict=True)},
+            reverse=_reverse(question, releases[1].season),
+        )
+        return (derived, anchor) if derived else None
+    if operation:
+        text.insert(0, "I can't compare both seasons.")
+    else:
+        text.append(_caveat(claims, spec, broad_player))
+    subject = claims[0].subject_id if len({claim.subject_id for claim in claims}) == 1 else None
+    identity = hashlib.sha256(" ".join(claim.claim_id for claim in claims).encode()).hexdigest()
+    return PublishedClaim(
+        authority=f"season-comparison:{identity}",
+        text=" ".join(filter(None, text)),
+        subject=subject,
+        game_ids=frozenset(gid for claim in claims for gid in claim.game_ids or ()),
+    ), anchor

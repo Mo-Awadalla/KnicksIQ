@@ -26,7 +26,7 @@ from app.conversation.gate import (
     unverified_game,
     unverified_move,
 )
-from app.conversation.stat_sheet import Sheet
+from app.conversation.stat_sheet import Sheet, unsupported_inference
 from app.services.evidence_contracts import VerifiedClaim
 from app.services.query_operations import normalize_text
 
@@ -267,8 +267,10 @@ class Publication:
         checked = self._without_labels(plain)
         if _unsupported_quote(checked, previous):
             return self._violation("unsupported_quote", "none", draft)
-        if unverified_move(checked):
+        if unverified_move(checked, self.fan_messages[-1] if self.fan_messages else ""):
             return self._violation("unsupported_transaction", "none", draft)
+        if not self.sheet and unsupported_inference(checked):
+            return self._violation("unsupported_inference", "none", draft)
         claims = [self.facts[ref] for ref in dict.fromkeys(refs)]
         if not claims and unverified_game(checked):
             return self._violation("unsupported_game", "none", draft)
@@ -286,6 +288,10 @@ class Publication:
             if not self.sheet.supports(checked, self.subjects, self.fan_messages):
                 return self._violation("unbound_number", "value", draft)
             self.subjects = self.sheet.named(checked) or self.subjects
+            if claims and re.search(r"\d", checked):
+                # A sheet sentence is independently verified. A trailing footnote
+                # isn't a second sentence to insert in the middle of that prose.
+                return re.sub(r"[ \t]+([.,;:!?])", r"\1", plain).rstrip(" \t")
         elif _unbound_number(checked):
             detail = self._bind(plain, claims)
             if detail is not None:

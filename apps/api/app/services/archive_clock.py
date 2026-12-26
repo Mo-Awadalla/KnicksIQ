@@ -7,7 +7,9 @@ from dataclasses import dataclass
 from typing import Any
 
 _EXPLICIT_CLOCK = re.compile(r"\b(?:at|with)\s+(\d{1,2}):(\d{2})(?!\d|\.\d)", re.IGNORECASE)
-_PERIOD_CONTEXT = re.compile(r"\b(?:quarter|q[1-9]|overtime)\b", re.IGNORECASE)
+_PERIOD_CONTEXT = re.compile(
+    r"\b(?:quarter|q[1-9]|[1-4]q|overtime|(?:[1-9](?:st|nd|rd|th)?)?ot)\b", re.I
+)
 _REMAINING = re.compile(r"\s+(?:left|remaining)\b", re.IGNORECASE)
 
 

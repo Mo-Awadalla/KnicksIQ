@@ -191,27 +191,27 @@ async def investigate(
     names = display_names(roster)
     question = with_roster_names(question, roster)
     q = normalize_text(question)
+    if previous and (counter := named_play.counter(q, previous)):
+        return counter if _publishable(counter[1]) else None
     if screen := named_play.named_screen(q, names, previous):
         return screen if _publishable(screen[1]) else None
     if bound := explicit_play(q, previous, names):
         answer = project(bound, question, previous)
         if answer and _publishable(answer):
             return bound, answer
-    context: dict[str, Any] = {"question": question, "roster": names}
     if new_set := named_play.target_for(q, names):
         target, fixed = new_set
-        choices = named_play.options(target, names, bool(fixed), players[names.index(target)])
-        context = {"question": question, "options": choices}
+        context, reads = named_play.options(target, names, bool(fixed), players)
         previous = None
     else:
-        target = None
+        reads = None
+        context = {"question": question, "roster": names}
         fixed = locked_fields(question, previous, names)
     intent = court_intent(q)
     asked = ""
-    if not target and history and history[-1].reply.status == "complete":
+    if not reads and history and history[-1].reply.status == "complete":
         asked = with_roster_names(history[-1].message, roster)
         context["previous_turn"] = (asked, history[-1].reply.text)
-    # Blind extraction: the reviewer gets the conversation, never the answer key.
     evidence = context.copy()
     context["locked_fields"] = fixed
     if previous:
@@ -235,7 +235,7 @@ async def investigate(
     prior_question = asked if previous else ""
     frame = (
         None
-        if target or intent == "matchup" or fixed.get("motion") == "reject"
+        if reads or intent == "matchup" or fixed.get("motion") == "reject"
         else scenario(question, fixed, previous, names, prior_question)
     )
     if not frame and fixed.keys() == {"handler", "wing"}:
@@ -259,15 +259,20 @@ async def investigate(
         context["scenario"] = {**frame.evidence(), "roles": roles, "constraints": fixed}
     else:
         for _ in range(PRIVATE_ATTEMPTS):
-            raw = await ask(_request(named_play.PLAN if target else _PLAN, context))
+            raw = await ask(named_play.request(context) if reads else _request(_PLAN, context))
             try:
-                play = verified_play(raw, names, fixed, question, previous)
-                if target:
-                    answer = named_play.finish(play, target, question)
+                fields = flat_object(raw)
+                why = fields.pop("read", None) if reads else None
+                play = verified_play(fields, names, fixed, question, previous)
+                if reads:
+                    answer = named_play.finish(play, reads, why, names)
+                    if _publishable(answer):
+                        return play, answer
+                    answer = named_play.finish(play, reads, None, names)
                     return (play, answer) if _publishable(answer) else None
                 break
             except (ValidationError, json.JSONDecodeError):
-                context["retry"] = "Return one valid flat JSON object using the listed fields only."
+                context["retry"] = "Return one valid flat JSON object."
             except ValueError as exc:
                 context["retry"] = str(exc)
         else:
@@ -283,11 +288,9 @@ async def investigate(
     writer = (
         discussion[0]["content"]
         + (
-            "\nUse these constraints silently. Discuss the court, not your instructions. "
-            "Follow assigned roles. Don't invent players. Describe only the stated coverage "
-            "unless the fan asks for alternatives. Address the newest question directly. "
-            "For a judgment, state a clear position first. Don't invent a risk if none was "
-            "asked for. Never mention the plan. Make changes in possession explicit.\n"
+            "\nUse these constraints silently. Keep the assigned roles and coverage unless "
+            "asked for alternatives. Answer the latest question first. State your choice, "
+            "make changes in possession explicit and don't invent players or risks.\n"
         )
         + json.dumps({"play": context["play"], "constraints": context["constraints"]})
     )

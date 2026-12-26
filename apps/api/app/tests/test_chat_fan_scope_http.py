@@ -94,14 +94,19 @@ async def test_tactical_counter_does_not_request_an_unrelated_stat(runtime, open
 
 
 async def test_clarify_an_unnamed_subject_and_distinguish_a_future_trade_from_a_proposal(runtime):
+    idea = "I'd trade a pick for a wing who can stay with quick guards."
     proposal = "I'd keep Hart for his rebounding."
-    await plan(runtime, [text_call(proposal)])
+    await plan(runtime, [text_call(idea), text_call(proposal)])
     async with connect(runtime) as client:
         first, _ = await exchange(client, token(), "Explain their offense.", 0)
         assert "?" in first and "game" in first.lower()
         headers = token()
-        news, rev = await exchange(client, headers, "What trade should New York make tomorrow?", 0)
+        news, rev = await exchange(client, headers, "What trade will New York make tomorrow?", 0)
         assert "can't" in news and "trade" in news
+        advice, rev = await exchange(
+            client, headers, "What trade should New York make tomorrow?", rev
+        )
+        assert advice == idea
         take, _ = await exchange(client, headers, "Would you trade Hart for a shooter?", rev)
         assert take == proposal
 

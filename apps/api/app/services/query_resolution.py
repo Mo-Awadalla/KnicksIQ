@@ -288,11 +288,7 @@ async def resolve_query(
         (bool(explicit_dates) and not INTERVAL_WORDING.search(q))
         or "overtime game" in q
         or re.search(r"\bgame where\b", q)
-        or (
-            opponent_id
-            and re.search(r"\b(?:the|that|most recent)?\s*game\b", q)
-            and "games" not in q
-        )
+        or (opponent_id and re.search(r"(?<!\bper )(?<!\ba )\bgame\b", q) and "games" not in q)
     )
     if ("biggest win" in q or "best win" in q) and candidates:
         candidates = [
@@ -325,7 +321,12 @@ async def resolve_query(
             ).scalars()
         )
         candidates = [game for game in candidates if game.id in overtime_ids]
-    scored_match = re.search(r"\bscored\s+(\d+)\b", q)
+    scored_match = re.search(
+        r"\bscored\s+(\d+)\b(?!\s*(?:[+%]|(?:points?\s+)?or\s+(?:more|less|fewer)"
+        r"|threes?\b|free throws?\b|rebounds?\b|assists?\b|field goals?\b))",
+        question,
+        re.I,
+    )
     if scored_match and game_ids:
         stat_stmt = select(PlayerGameStat.game_id).where(
             PlayerGameStat.game_id.in_(game_ids),

@@ -27,6 +27,7 @@ from app.services.query_operations import (
     is_record_request,
     normalize_text,
     requested_aggregation,
+    threshold_text,
     tracking_limit,
     without_outcome_rates,
 )
@@ -323,7 +324,7 @@ def classify_operation(
     aggregation = requested_aggregation(q)
     player_cutoff = has_player or ambiguous_player or bool(re.search(r"\b(?:he|she)\b", q))
     threshold = _threshold(
-        normalize_text(question.replace("%", " percent ")) if "%" in question else q,
+        threshold_text(question),
         counting_units=counting_units(metric) if player_cutoff else (),
     )
     if threshold == "unsupported":

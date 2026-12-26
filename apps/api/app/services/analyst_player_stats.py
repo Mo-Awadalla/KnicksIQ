@@ -11,6 +11,7 @@ from app.models.player import Player
 from app.services.analyst_scope import window_games
 from app.services.evidence_contracts import ToolResult
 from app.services.query_resolution import ResolvedQuery
+from basketball_core import RECONCILED_BOX_SOURCE
 from basketball_core.analytics.calculations import aggregate_rows, count_double_doubles
 from basketball_core.analytics.registry import STAT_REGISTRY
 
@@ -50,15 +51,27 @@ def metric_id_for(stat: str) -> str:
     return _METRIC_IDS.get(stat, stat)
 
 
+def complete_appearances(tools: AnalystTools, game: Game) -> bool:
+    # The nightly importer reconciles team minutes and totals, then omits zero-minute rows.
+    return (
+        tools.release.validation_passed
+        and tools.release.source == game.source_name == RECONCILED_BOX_SOURCE
+    )
+
+
 def observed_appearances(
     tools: AnalystTools,
     player_id: int,
     game_map: dict[int, Game],
     scope: ResolvedQuery | None = None,
 ) -> tuple[list[tuple[PlayerGameStat, Player]], list[int], int]:
-    """Observed rows for one player, the archived games with no row, and DNP rows."""
+    """Appearances, games with unknown participation, and explicit zero-minute rows."""
     rows = [(s, p) for s, p in tools.rows if s.player_id == player_id and s.game_id in game_map]
-    absent = sorted(set(game_map) - {s.game_id for s, _ in rows})
+    absent = sorted(
+        gid
+        for gid in game_map.keys() - {s.game_id for s, _ in rows}
+        if not complete_appearances(tools, game_map[gid])
+    )
     observed = [(s, p) for s, p in rows if s.minutes > 0]
     dropped = len(rows) - len(observed)
     if scope and scope.player_window:

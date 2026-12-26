@@ -384,9 +384,12 @@ def locked_fields(question: str, prior: Play | None, names: list[str]) -> dict[s
 
 
 def verified_play(
-    raw: str, names: list[str], fixed: dict[str, str], question: str, prior: Play | None
+    supplied: dict[str, Any],
+    names: list[str],
+    fixed: dict[str, str],
+    question: str,
+    prior: Play | None,
 ) -> Play:
-    supplied = flat_object(raw)
     if supplied.get("action") in {"sequence", "offscreen"} or supplied.get("coverage") in {
         "matchup",
         "show",
