@@ -155,6 +155,8 @@ async def _players(
     for pid, name, pos, count, starts, mins, pts, fga, fta, made, tried, reb, ast, pm in rows:
         metrics = {
             "points": average(pts, count),
+            "points36": average(36 * pts, mins),
+            "fga": average(fga, count),
             "minutes": average(mins, count),
             "rebounds": average(reb, count),
             "assists": average(ast, count),

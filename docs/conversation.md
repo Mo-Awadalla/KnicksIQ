@@ -68,6 +68,10 @@ owner cannot publish: its next checkpoint or settlement is fenced.
    boxes are excluded. Player windows count appearances unless the fan names
    team games. A request for a rate without its denominator gets a limitation,
    not a substitute per-game number.
+   Scoring comparisons use points per game unless the fan asks for totals.
+   The Garden and MSG mean home. A recent team offense or defense trend compares
+   points scored or allowed over equal, consecutive stretches. Shot attempts
+   do not measure touches.
    For opinions and open questions, the writer can request a bounded lookup.
    Only published facts establish a game or sample for follow-ups. A change
    to general discussion clears those anchors. A player the fan names in

@@ -10,6 +10,7 @@ from typing import Any, Literal
 from app.conversation import named_play, persona, tactics, team_talk
 from app.conversation.basketball import fan_request, quiz_turn, quiz_verdict
 from app.conversation.clutch_sheet import clutch_sheet
+from app.conversation.cohort_windows import team_trend
 from app.conversation.compose import Stop
 from app.conversation.domain import Exchange
 from app.conversation.facts import FactDesk
@@ -248,7 +249,7 @@ async def plan(
         return f"{verdict} {publication.checked([fact])}"
 
     request = fan_request(message)
-    question = request.question
+    question = request.question if request.premise else team_trend(request.question)
     last = history[-1] if history and history[-1].reply.status == "complete" else None
     previous = state.get("play") if last else None
     intent = None if request.premise else calculation(question, state)
@@ -348,7 +349,9 @@ async def plan(
             if basis := sheet.role_basis(message, publication.subjects):
                 return basis
         checked = found if found and found["status"] == "found" else None
-        return Plan("team", team_talk.conversation(sheet, history, message, checked))
+        return Plan(
+            "team", team_talk.conversation(sheet, history, message, checked, publication.subjects)
+        )
 
     if found and found["status"] == "ambiguous":
         return desk.clarification or Plan(

@@ -134,20 +134,7 @@ def needs_check(text: str) -> bool:
     text = text.replace("\u2019", "'")
     if _observed(text):
         return True
-    text = _ASSIGNMENT.sub("", text)
-    return bool(
-        TRIGGER.search(text)
-        and (
-            _METRIC.search(text)
-            or _STANDING.search(text)
-            or re.search(
-                r"\b(?:best|worst|highest|lowest|only one|most|least|hardest|leads?|"
-                r"ahead of|home|road|away|record|shooter|scorer|rebounder)\b",
-                text,
-                re.I,
-            )
-        )
-    )
+    return bool(TRIGGER.search(text) and _requires_proof(text.casefold()))
 
 
 def request(reply: str, message: str, earlier: tuple[str, str] | None) -> list[dict[str, Any]]:

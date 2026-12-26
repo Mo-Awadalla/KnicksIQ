@@ -235,7 +235,7 @@ def _recent_against_season(ctx: ComparisonContext) -> tuple[ComparisonGroup, ...
     if len(matches) != 1:
         return None
     match = matches[0]
-    count = int(match.group("count"))
+    count = window_count(match.group("count"))
     if not count:
         return None
     position: Literal["first", "last"] = "first" if match.group("position") == "first" else "last"

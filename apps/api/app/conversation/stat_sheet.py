@@ -53,6 +53,7 @@ _WINDOWS = {
 }
 _UNIT = re.compile(
     r"\s+(?:(?P<three_pct>from (?:three|deep|3))|(?P<ts>true shooting|TS)|"
+    r"(?P<points36>points? per 36)|(?P<fga>field goal attempts?|fga)|(?P<touches>touches)|"
     r"(?P<minutes>minutes?)|(?P<points>points?|ppg)|(?P<rebounds>rebounds?|boards?)|"
     r"(?P<assists>assists?)|(?P<games>games?)|(?P<starts>starts?)|(?P<threes>threes))\b",
     re.I,
@@ -216,7 +217,7 @@ class Line:
         if self.player and metric == "bench_games":
             return value == self.player.games - self.player.starts
         return any(
-            (not metric or key == metric)
+            (key == metric or not metric and key not in {"points36", "fga"})
             and (not match["percent"] or key in _RATES)
             and abs(actual - value) <= rounding
             for key, actual in self.values.items()
@@ -347,6 +348,8 @@ class Sheet:
                 metric = metric or pair[0]
                 sample = (pair[1],)
             before = rest[: match.start()]
+            if match[0] == "36" and before.lower().endswith("per "):
+                continue
             if _PLUS_MINUS.search(before):
                 metric = "plus_minus"
             elif before.lower().endswith("started "):

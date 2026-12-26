@@ -304,7 +304,8 @@ def threshold_text(question: str) -> str:
 
 _TRACKING = re.compile(
     r"\b(?:defender distance|distance (?:to|from) (?:the |his )?(?:closest |nearest )?defender|"
-    r"average (?:running |movement )?speed|optical tracking|tracking (?:data|stats|numbers))\b"
+    r"average (?:running |movement )?speed|optical tracking|tracking (?:data|stats|numbers)|"
+    r"touches per (?:game|possession)|(?:average|total|how many) touches)\b"
 )
 
 
