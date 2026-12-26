@@ -35,7 +35,8 @@ minutes or overtime, with the score within five.
 changed more. Use the percentages for teams.
 - Those are two separate things. A player's shots are only about our offense. You can't see who \
 is getting beaten on defense, so never tie the defense to a player.
-- Last season had more of these games, so never compare totals across seasons.
+- The samples cover different numbers of games. Compare accuracy, not totals. Makes and \
+attempts do not tell you how often a player takes shots or gets to the line per possession.
 - Never say it is or isn't luck. This many games can't settle that, so say it could be either.
 - Give a player's shots as makes and attempts, like 5 of 12. Never give him a percentage.
 - If a player is marked as too few shots, you can give his count but don't call him good or bad, \
@@ -80,6 +81,9 @@ _VOLUME = re.compile(
     re.I,
 )
 _LINE = re.compile(r"\b(?:line|stripe|free[- ]throws?)\b", re.I)
+_FIELD = re.compile(r"\b(?:from the (?:field|floor)|field goals?)\b", re.I)
+_FREQUENCY = re.compile(r"\b(?:more|less|as) (?:often|frequently)\b", re.I)
+_UNCERTAIN = re.compile(r"\b(?:can't|cannot|don't|doesn't) (?:tell|know|show|say)\b", re.I)
 _PRAISE = re.compile(r"\b(?:fine|held up|holding up|healthy|solid|steady|good|great)\b", re.I)
 _CLAUSE = re.compile(r"[,;]| (?:while|and|but|though|whereas) ", re.I)
 _WINDOW = re.compile(r"\b(?:last|final) (?:five|5)(?: minutes)?\b|\bwithin (?:five|5)\b", re.I)
@@ -156,21 +160,35 @@ class ClutchSheet(Sheet):
     now: SeasonClutch | None = None
     last: SeasonClutch | None = None
 
-    def _pairs(self, name: str | None, theirs: bool, past: bool) -> set[tuple[str, str]]:
-        found = set()
-        for season in (self.now, self.last) if past else (self.now,):
-            if not season:
-                continue
-            if name:
-                tally = season.players.get(name)
-            else:
-                tally = season.opponents if theirs else season.knicks
-            if tally:
-                found |= {
-                    (str(tally.made), str(tally.shots)),
-                    (str(tally.free_made), str(tally.free)),
-                }
-        return found
+    def _shot(self, match: re.Match[str], subjects: Sequence[str]) -> bool:
+        """Bind a make/attempt pair to its owner, period of comparison and type of shot."""
+        sentence = match.string
+        before, after = sentence[: match.start()], sentence[match.end() :]
+        left = _CLAUSE.split(before)[-1]
+        right = _PAIR.split(_CLAUSE.split(after, maxsplit=1)[0], maxsplit=1)[0]
+        past = _PAST.search(left + " " + right) or re.search(
+            r"\b(?:after|from|versus|against) $", left, re.I
+        )
+        season = self.last if past else self.now
+        if not season:
+            return False
+        names = self.named(left)[-1:] or self.named(right)[:1]
+        owner = self._owner(left + " " + right, len(left))
+        if not names and not owner:
+            names = self.named(before)[-1:] or tuple(subjects)
+        if names:
+            tallies = [season.players[n] for n in names if n in season.players]
+        elif owner:
+            tallies = [season.opponents if owner == "theirs" else season.knicks]
+        else:
+            tallies = [season.knicks, season.opponents]
+        pair = (int(match[1]), int(match[2]))
+        label = right if _LINE.search(right) or _FIELD.search(right) else left
+        return any(
+            (not _LINE.search(label) and pair == (t.made, t.shots))
+            or (not _FIELD.search(label) and pair == (t.free_made, t.free))
+            for t in tallies
+        )
 
     @staticmethod
     def _owner(clause: str, at: int) -> str | None:
@@ -183,26 +201,10 @@ class ClutchSheet(Sheet):
 
     def supports(self, sentence: str, subjects: Sequence[str], known: Sequence[str] = ()) -> bool:
         sentence = sentence.replace("\u2212", "-").replace("\u2013", "-").replace("\u2019", "'")
-        past = bool(_PAST.search(sentence)) or bool(re.search(r"\b(?:from|after)\b", sentence))
         named = self.named(sentence)
         people = named or tuple(subjects)
-        for match in _PAIR.finditer(sentence):
-            pair = (match[1], match[2])
-            before = self.named(sentence[: match.start()])
-            who = before[-1:] or named[:1]
-            owner = self._owner(sentence, match.start())
-            allowed: set[tuple[str, str]] = set()
-            if who:
-                allowed |= self._pairs(who[0], False, past)
-            elif not owner:
-                for name in people:
-                    allowed |= self._pairs(name, False, past)
-            if owner:
-                allowed |= self._pairs(None, owner == "theirs", past)
-            if not allowed and not owner:
-                allowed = self._pairs(None, False, past) | self._pairs(None, True, past)
-            if pair not in allowed:
-                return False
+        if any(not self._shot(m, subjects) for m in _PAIR.finditer(sentence)):
+            return False
         if not self._percents(sentence, bool(named)) or not self._fair(sentence, people, named):
             return False
         rest = _WINDOW.sub(" ", _PAIR.sub(" ", sentence))
@@ -232,6 +234,8 @@ class ClutchSheet(Sheet):
         if _LUCK.search(sentence) or _BACKWARDS.search(sentence):
             return False
         if (named and _BLAMED.search(sentence)) or _VOLUME.search(sentence):
+            return False
+        if _FREQUENCY.search(sentence) and not _UNCERTAIN.search(sentence):
             return False
         if _LINE.search(sentence) and _PRAISE.search(sentence) and self._line_fell(people):
             return False

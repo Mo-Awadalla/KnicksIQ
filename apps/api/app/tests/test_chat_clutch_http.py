@@ -61,6 +61,11 @@ async def test_the_chat_is_told_the_clutch_totals_and_no_season_stats(runtime):
     [
         "Brunson is at 26.0 points a game.",  # a full-season number
         "Brunson is 14 of 18 late.",  # last season's shots given as this season's
+        "Brunson is 14 of 18 from the field this season.",
+        "Brunson is 10 of 24 at the line.",  # the right player, wrong kind of shot
+        "Hart hit 1 of 2 from the field.",
+        "He hit 1 of 2 at the line, so he's getting there less often.",
+        "A lower free throw percentage means he isn't getting there as often.",
         "Brunson is 7 of 7 late.",  # Shamet's shots
         "Brunson is shooting 41.7% late.",  # a percentage without its shots
         "We're 6-2 in the clutch.",
@@ -89,6 +94,9 @@ async def test_a_wrong_clutch_claim_is_rewritten(runtime, bad):
     "good",
     [
         "Brunson is 10 of 24 late, after 14 of 18 last season.",
+        "Brunson is 10 of 24 from the field, while Hart is 1 of 2 at the line.",
+        "Hart hit 1 of 2 at the line.",
+        "We can't tell whether he's getting to the line as often.",
         "Teams are 17 of 17 against us in the last five minutes.",
         "Brunson has gone cold late, 10 of 24, while Shamet is 7 of 7.",
         "Shamet is 7 of 7, but that's a small sample, so I wouldn't call him clutch yet.",
