@@ -293,6 +293,14 @@ async def test_trimming_an_incorrect_ranking_cannot_change_the_subject(runtime):
     assert all("Bridges" not in reply for reply in replies)
 
 
+async def test_rate_comparison_keeps_its_unit_on_the_second_number(runtime):
+    line = "Bridges is at 12.9 points per 36 minutes, down from 15.3 last season."
+    [answer], _ = await talk(
+        runtime, [text_call(line)], "How do you feel about Bridges' scoring per 36?"
+    )
+    assert answer == line
+
+
 async def test_two_unfounded_diagnoses_leave_a_comparison_and_its_limits(runtime):
     [answer], _ = await talk(
         runtime,

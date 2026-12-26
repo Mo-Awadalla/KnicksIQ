@@ -87,6 +87,7 @@ async def test_a_read_is_not_a_claim_of_observed_coverage_or_blame(chat):
         "He's taking the same number of threes a game. His percentage dipped.",
         "Maybe his role changed. Defenders might be sagging off him.",
         "I'd try to give him more touches. We can't tell if his touches have dropped.",
+        "The point is to get him a clean look before he has to put it on the floor.",
         "If the guard gets beaten off the dribble, the big can step up.",
         "Whether the looks are the same, I can't tell.",
         "I can't prove fatigue is the cause.",
