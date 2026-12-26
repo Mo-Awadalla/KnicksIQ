@@ -121,11 +121,21 @@ def _observed(text: str) -> bool:
     )
 
 
+# An unnamed defensive assignment isn't a claim about who leads a statistical category.
+_ASSIGNMENT = re.compile(
+    r"\b(?:guard|defend|on|at|against|from|out of) (?:their|the (?:other team|opponent)'s) "
+    r"(?:best|top|leading) (?:scorer|shooter|rebounder|player|guard|wing)\b",
+    re.I,
+)
+
+
 def needs_check(text: str) -> bool:
     text = text.replace("\u2019", "'")
+    if _observed(text):
+        return True
+    text = _ASSIGNMENT.sub("", text)
     return bool(
-        _observed(text)
-        or TRIGGER.search(text)
+        TRIGGER.search(text)
         and (
             _METRIC.search(text)
             or _STANDING.search(text)
@@ -313,7 +323,7 @@ _UNKNOWN = re.compile(
 
 
 def _requires_proof(text: str) -> bool:
-    for clause in re.split(r";|\b(?:but|however)\b", text):
+    for clause in re.split(r";|\b(?:but|however)\b", _ASSIGNMENT.sub("", text)):
         if _UNKNOWN.search(clause):
             continue
         if _STANDING.search(clause):

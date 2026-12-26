@@ -51,7 +51,8 @@ def rewrite_note(
 
 
 _LEANS = re.compile(
-    r"\s*(?:and |but |so |still, |also, )?(?:he|his|him|he's|they|their|they're|it|its|it's|that|"
+    r"\s*(?:and |but |so |still, |also, )?(?:(?:if|when|unless) )?"
+    r"(?:he|his|him|he's|they|their|they're|it|its|it's|that|"
     r"that's|those|these|this|both|same|which)\b",
     re.I,
 )
