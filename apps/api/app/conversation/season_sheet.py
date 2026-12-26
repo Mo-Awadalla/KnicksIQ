@@ -1,167 +1,97 @@
-"""Build the stat sheet from the newest season and the one before it."""
+"""Render regular-season evidence for the writer without changing what the checker sees."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from decimal import ROUND_HALF_UP, Decimal
-from typing import Any
+from collections import Counter
 
+from app.conversation.season_facts import PlayerSeason, SeasonFacts, season_facts
 from app.conversation.season_request import published
-from app.conversation.stat_sheet import Sheet
+from app.conversation.stat_sheet import Line, Sheet
 from app.core.db import AsyncSessionLocal
 from app.core.logging import get_logger
-from app.models.box_score import PlayerGameStat
-from app.models.dataset_release import DatasetRelease
-from app.models.game import Game
-from app.models.player import Player
-from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession
 
 ROTATION = 10
 logger = get_logger("knicksiq.conversation")
 
 
-def _one(value: Any) -> Decimal:
-    return Decimal(str(value)).quantize(Decimal("0.1"), ROUND_HALF_UP)
-
-
-async def _players(db: AsyncSession, release: DatasetRelease) -> list[Any]:
-    p = PlayerGameStat
-    minutes = func.sum(p.minutes)
-    stmt = (
-        select(
-            Player.full_name,
-            func.count(),
-            minutes,
-            func.sum(p.points),
-            func.sum(p.field_goals_attempted),
-            func.sum(p.free_throws_attempted),
-            func.sum(p.three_pointers_made),
-            func.sum(p.three_pointers_attempted),
-            func.sum(p.rebounds),
-            func.sum(p.assists),
-            func.sum(p.plus_minus),
-            func.count().filter(p.starter),
-        )
-        .join(Player, Player.id == p.player_id)
-        .join(Game, Game.id == p.game_id)
-        .where(
-            p.release_id == release.id,
-            p.team_id == "NYK",
-            p.minutes > 0,
-            Game.season_type == "regular",
-            Game.status == "final",
-        )
-        .group_by(Player.full_name)
-        .order_by(minutes.desc())
-    )
-    return list(await db.execute(stmt))
-
-
-def _record(margins: Sequence[int]) -> str:
-    return f"{sum(m > 0 for m in margins)}-{sum(m < 0 for m in margins)}"
-
-
-async def _team(db: AsyncSession, release: DatasetRelease, opening: str) -> tuple[str, str]:
-    """The Knicks' season in one line, and the league's shooting averages if we have them."""
-    games = list(
-        await db.scalars(
-            select(Game)
-            .where(
-                Game.release_id == release.id,
-                Game.status == "final",
-                Game.season_type == "regular",
-                Game.home_score.is_not(None),
-            )
-            .order_by(Game.game_date, Game.id)
-        )
-    )
-    results = [
-        (g.home_score - g.away_score, g.home_score, True)
-        if g.home_team_id == "NYK"
-        else (g.away_score - g.home_score, g.away_score, False)
-        for g in games
-        if "NYK" in (g.home_team_id, g.away_team_id)
-    ]
-    if not results:
-        return "", ""
-    margins = [margin for margin, _, _ in results]
-    scored, count = sum(points for _, points, _ in results), len(results)
+def _team(facts: SeasonFacts, opening: str) -> Line:
+    r, scoring = facts.records, facts.scoring
     line = (
-        f"{opening} {_record(margins)}. "
-        f"{_record([m for m in margins if abs(m) <= 5])} in games decided by five or fewer, "
-        f"{_record([m for m in margins if abs(m) >= 10])} in games decided by ten or more, "
-        f"{_record([m for m, _, home in results if home])} at home, "
-        f"{_record([m for m, _, home in results if not home])} on the road, "
-        f"{_record(margins[-10:])} in their last 10. They scored {_one(scored / count)} points "
-        f"a game and allowed {_one((scored - sum(margins)) / count)}, a margin of "
-        f"{_one(sum(margins) / count):+} a game."
+        f"{opening} {r['record']}. "
+        f"{r['close_record']} in games decided by five or fewer, "
+        f"{r['blowout_record']} in games decided by ten or more, "
+        f"{r['home_record']} at home, {r['road_record']} on the road, "
+        f"{r['last10_record']} in their last 10. They scored {scoring['points']} points "
+        f"a game and allowed {scoring['allowed']}, a margin of {scoring['margin']:+} a game."
     )
-    if not await db.scalar(text("SELECT to_regclass('radar.game_stats')")):
-        return line, ""
-    season = {"season": release.season}
-    faced = (await db.execute(text(_WINNING_TEAMS), season)).one()
-    if faced[0] is not None and faced[0] + faced[1]:
-        line += f" {faced[0]}-{faced[1]} against teams with winning records."
-    league = (await db.execute(text(_LEAGUE), season)).one()
-    if league[0] is None or league[1] is None:
-        return line, ""
-    return line, f"League average: {_one(league[1])}% from three, {_one(league[0])}% true shooting."
+    if facts.against_winners:
+        line += f" {facts.against_winners} against teams with winning records."
+    return Line(line, scoring, records=r)
 
 
-_LEAGUE = """SELECT 100.0*sum(points)/nullif(2*(sum(fga)+0.44*sum(fta)),0),
-100.0*sum(fg3m)/nullif(sum(fg3a),0) FROM radar.game_stats
-WHERE season=:season AND phase='regular' AND entity_type='team'"""
-_WINNING_TEAMS = """WITH played AS (
-  SELECT a.entity_id, a.opponent_team_id AS opponent, (a.points > b.points)::int AS won
-  FROM radar.game_stats a JOIN radar.game_stats b
-    ON b.game_id=a.game_id AND b.entity_type='team' AND b.entity_id=a.opponent_team_id
-  WHERE a.season=:season AND a.phase='regular' AND a.entity_type='team'),
-strong AS (SELECT entity_id FROM played GROUP BY entity_id HAVING avg(won) > 0.5)
-SELECT sum(won), count(*)-sum(won) FROM played
-WHERE entity_id='NYK' AND opponent IN (SELECT entity_id FROM strong)"""
-
-
-def _line(row: Any) -> str:
-    _, played, mins, pts, fga, fta, made, tried, reb, ast, pm, starts = row
+def _player(player: PlayerSeason) -> Line:
+    m = player.metrics
     shot = ""
-    if tried:
-        shot = f"{_one(100 * made / tried)}% from three on {_one(tried / played)} threes a game, "
-    if fga + fta:
-        shot += f"{_one(100 * pts / (2 * (fga + 0.44 * fta)))}% true shooting, "
-    role = "starter" if starts * 2 > played else "bench"
-    if role == "bench" and starts:
-        role = f"bench, with {starts} starts"
-    elif role == "starter" and starts < played:
-        role = f"starter, with {played - starts} off the bench"
-    return (
-        f"{shot}{_one(pts / played)} points, {_one(mins / played)} minutes, "
-        f"{_one(reb / played)} rebounds, {_one(ast / played)} assists, plus-minus "
-        f"{_one(pm / played):+} a game in {played} games, {role}"
+    if player.three_attempts:
+        shot = f"{m['three_pct']}% from three on {m['threes']} threes a game, "
+    if "ts" in m:
+        shot += f"{m['ts']}% true shooting, "
+    role = "starter" if player.starter else "bench"
+    if 0 < player.starts < player.games:
+        if player.starter:
+            role += f", with {player.games - player.starts} off the bench"
+        else:
+            role += f", with {player.starts} starts"
+    line = (
+        f"{shot}{m['points']} points, {m['minutes']} minutes, "
+        f"{m['rebounds']} rebounds, {m['assists']} assists, plus-minus "
+        f"{m['plus_minus']:+} a game in {player.games} games, {role}"
     )
+    return Line(line, m, player=player)
 
 
-async def build_sheet(
-    db: AsyncSession, release: DatasetRelease, previous: DatasetRelease | None
-) -> Sheet | None:
-    now, league = await _team(db, release, f"This season ({release.season}) the Knicks are")
-    if not now:
-        return None
-    last = (await _team(db, previous, "Last season they finished"))[0] if previous else ""
-    before = {row[0]: _line(row) for row in await _players(db, previous)} if previous else {}
-    players = {row[0]: (_line(row), before.get(row[0], "")) for row in await _players(db, release)}
-    return Sheet((now, last), league, players, tuple(players)[:ROTATION])
+def _league(facts: SeasonFacts) -> Line:
+    rates = facts.league
+    parts = []
+    if "three_pct" in rates:
+        parts.append(f"{rates['three_pct']}% from three")
+    if "ts" in rates:
+        parts.append(f"{rates['ts']}% true shooting")
+    return Line("League average: " + ", ".join(parts) + "." if parts else "", rates)
+
+
+def build_sheet(now: SeasonFacts, last: SeasonFacts | None) -> Sheet:
+    before = {p.id: _player(p) for p in last.players} if last else {}
+    counts = Counter(p.full_name for p in now.players)
+    players = {
+        p.full_name: (_player(p), before.get(p.id, Line()))
+        for p in now.players
+        if counts[p.full_name] == 1
+    }
+    team = _team(now, f"This season ({now.season}) the Knicks are")
+    previous = _team(last, "Last season they finished") if last else Line()
+    return Sheet(
+        (team, previous),
+        _league(now),
+        players,
+        tuple(players)[:ROTATION],
+        seasons=(now, last) if last else (now,),
+    )
 
 
 async def latest_sheet() -> Sheet | None:
-    """The newest season beside the one before it, whichever season the fan mentions."""
+    """Pin the two published seasons together, including for a subsequent clutch question."""
     try:
         async with AsyncSessionLocal() as db:
-            seasons = sorted(await published(db), key=lambda r: r.season, reverse=True)
-            if not seasons:
+            releases = sorted(await published(db), key=lambda r: r.season, reverse=True)
+            if not releases:
                 return None
-            return await build_sheet(db, seasons[0], seasons[1] if len(seasons) > 1 else None)
+            now = await season_facts(db, releases[0])
+            if not now.games:
+                return None
+            last = await season_facts(db, releases[1]) if len(releases) > 1 else None
+            return build_sheet(now, last if last and last.games else None)
     except SQLAlchemyError as exc:
         logger.warning("conversation.sheet_unavailable", error_type=type(exc).__name__)
         return None

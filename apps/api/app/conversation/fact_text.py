@@ -59,6 +59,8 @@ async def clarification_question(tools: AnalystTools, result: ToolResult) -> str
     if scope.clarification_reason in {"ambiguous_game", "missing_reference"}:
         opponent = f" against {scope.opponent_id}" if scope.opponent_id else ""
         return f"Which game{opponent} do you mean? A date would help."
+    if scope.clarification_reason == "ambiguous_player" and scope.clarification_options:
+        return "Which player do you mean: " + " or ".join(scope.clarification_options) + "?"
     if scope.clarification_reason in {"ambiguous_metric", "ambiguous_player"}:
         return scope.clarification_question
     return None

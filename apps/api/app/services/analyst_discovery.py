@@ -8,6 +8,7 @@ from app.models.box_score import PlayerGameStat
 from app.models.game import Game
 from app.services.evidence_contracts import Candidate, Evidence, ToolResult, VerifiedClaim
 from app.services.query_resolution import ResolvedQuery
+from basketball_core.analytics.calculations import true_shooting_attempts
 from basketball_core.analytics.catalog import _windows, build_fact_catalog
 from basketball_core.analytics.registry import STAT_REGISTRY
 
@@ -246,9 +247,9 @@ def discover(tools: AnalystTools, scope: ResolvedQuery, games: list[Game]) -> To
                 # A weighted TS% divides by shot opportunities, not appearances, so the
                 # claim states that denominator and the receipt records the same one.
                 subject_rows = [row for row, p in population_rows if p.id == player.id]
-                denominator = 2 * (
-                    sum(row.field_goals_attempted for row in subject_rows)
-                    + 0.44 * sum(row.free_throws_attempted for row in subject_rows)
+                denominator = true_shooting_attempts(
+                    sum(row.field_goals_attempted for row in subject_rows),
+                    sum(row.free_throws_attempted for row in subject_rows),
                 )
             average = tools.claim(
                 **common,

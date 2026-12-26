@@ -7,19 +7,15 @@ ambiguous surname or fuzzy match, so a shared surname never silently picks a pla
 from __future__ import annotations
 
 import re
-from collections import defaultdict
 from difflib import SequenceMatcher
 
+from app.models.box_score import PlayerGameStat
 from app.models.player import Player
+from app.services.player_identity import player_aliases, player_ids
 from app.services.query_operations import normalize_text
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-_CURATED_PLAYER_ALIASES = {
-    "jb": "Jalen Brunson",
-    "brunson": "Jalen Brunson",
-    "kat": "Karl-Anthony Towns",
-    "karl towns": "Karl-Anthony Towns",
-    "og": "OG Anunoby",
-}
 _NAME_STOPWORDS = {
     "against",
     "average",
@@ -45,18 +41,6 @@ _NAME_STOPWORDS = {
 }
 
 
-def _player_aliases(player: Player) -> set[str]:
-    normalized = normalize_text(player.full_name)
-    parts = normalized.split()
-    aliases = {normalized, parts[-1]}
-    if len(parts) > 1:
-        aliases.add(f"{parts[0][0]} {parts[-1]}")
-    aliases.update(
-        alias for alias, target in _CURATED_PLAYER_ALIASES.items() if target == player.full_name
-    )
-    return aliases
-
-
 def name_candidates(question: str) -> list[str]:
     candidates: list[str] = []
     for raw in re.findall(r"\b[A-Za-z][A-Za-z'-]{2,}(?:\s+[A-Za-z][A-Za-z'-]{2,})?\b", question):
@@ -75,77 +59,70 @@ def resolve_player_mentions(
     *,
     typo_threshold: float,
     allow_fuzzy: bool = True,
+    knicks: set[int] | None = None,
 ) -> tuple[list[int], list[str]]:
-    normalized_question = f" {normalize_text(question)} "
-    aliases: dict[str, list[Player]] = defaultdict(list)
-    first_names: set[str] = set()
-    for player in players:
-        first_name = normalize_text(player.full_name).split()[0]
-        exact_aliases = _player_aliases(player)
-        if len(first_name) > 1 and len(player.full_name.split()) > 1:
-            first_names.add(first_name)
-            exact_aliases.add(first_name)
-        for alias in exact_aliases:
-            aliases[alias].append(player)
+    resolved, ambiguous = player_ids(
+        ((p.id, p.full_name) for p in players), question, knicks=knicks
+    )
+    if resolved or ambiguous or not allow_fuzzy:
+        return resolved, ambiguous
 
-    resolved: dict[int, Player] = {}
-    ambiguous: dict[int, Player] = {}
-    remaining = normalized_question
-    # Full names and curated aliases are authoritative and consume their spans
-    # before ambiguous surname matching.
-    for player in sorted(players, key=lambda item: -len(normalize_text(item.full_name))):
-        full_name = normalize_text(player.full_name)
-        if re.search(rf"\b{re.escape(full_name)}\b", remaining):
-            resolved[player.id] = player
-            remaining = re.sub(rf"\b{re.escape(full_name)}\b", " ", remaining)
-    for alias, target in sorted(
-        _CURATED_PLAYER_ALIASES.items(),
-        key=lambda item: -len(item[0]),
-    ):
-        if re.search(rf"\b{re.escape(alias)}\b", remaining):
-            matches = [player for player in players if player.full_name == target]
-            resolved.update({player.id: player for player in matches})
-            remaining = re.sub(rf"\b{re.escape(alias)}\b", " ", remaining)
-
-    for alias in sorted(aliases, key=len, reverse=True):
-        if alias in _CURATED_PLAYER_ALIASES:
+    aliases = [(p, player_aliases(p.full_name)) for p in players]
+    for candidate in name_candidates(question):
+        scores = [
+            (max(SequenceMatcher(None, candidate, alias).ratio() for alias in variants), player)
+            for player, variants in aliases
+        ]
+        best = max((score for score, _ in scores), default=0)
+        if best < typo_threshold:
             continue
-        if re.search(rf"\b{re.escape(alias)}\b", remaining):
-            curated_target = _CURATED_PLAYER_ALIASES.get(alias)
-            matches = (
-                [player for player in aliases[alias] if player.full_name == curated_target]
-                if curated_target
-                else aliases[alias]
-            )
-            knicks_matches = [player for player in matches if player.team_id == "NYK"]
-            if len(matches) > 1 and len(knicks_matches) == 1 and alias not in first_names:
-                matches = knicks_matches
-            if len(matches) == 1:
-                resolved[matches[0].id] = matches[0]
-            else:
-                ambiguous.update({player.id: player for player in matches})
-            remaining = re.sub(rf"\b{re.escape(alias)}\b", " ", remaining)
+        close = [player for score, player in scores if best - score < 0.06]
+        if len(close) == 1:
+            return [close[0].id], []
+        return [], sorted(player.full_name for player in close)
+    return [], []
 
-    if allow_fuzzy and not resolved and not ambiguous:
-        for candidate in name_candidates(question):
-            scores = [
-                (
-                    max(
-                        SequenceMatcher(None, candidate, alias).ratio()
-                        for alias in _player_aliases(player)
-                    ),
-                    player,
-                )
-                for player in players
-            ]
-            scores.sort(key=lambda item: (-item[0], item[1].id))
-            if not scores or scores[0][0] < typo_threshold:
-                continue
-            best_score = scores[0][0]
-            close = [player for score, player in scores if best_score - score < 0.06]
-            if len(close) == 1:
-                resolved[close[0].id] = close[0]
-            else:
-                ambiguous.update({player.id: player for player in close})
-            break
-    return sorted(resolved), sorted(player.full_name for player in ambiguous.values())
+
+async def resolve_release_players(
+    db: AsyncSession, release_id: int | None, question: str, typo_threshold: float
+) -> tuple[list[int], list[str]]:
+    """Use box score affiliations, not a player's current team, for archived games."""
+    if release_id is None:
+        players = list(await db.scalars(select(Player).order_by(Player.full_name)))
+        knicks = {p.id for p in players if p.team_id == "NYK"}
+    else:
+        rows = await db.execute(
+            select(Player, func.count().filter(PlayerGameStat.team_id == "NYK"))
+            .join(PlayerGameStat, PlayerGameStat.player_id == Player.id)
+            .where(PlayerGameStat.release_id == release_id)
+            .group_by(Player.id)
+            .order_by(Player.full_name)
+        )
+        players, knicks = [], set()
+        for player, appearances in rows:
+            players.append(player)
+            if appearances:
+                knicks.add(player.id)
+
+    postgres = bool(db.bind and db.bind.dialect.name == "postgresql")
+    resolved, ambiguous = resolve_player_mentions(
+        question, players, typo_threshold=typo_threshold, allow_fuzzy=not postgres, knicks=knicks
+    )
+    if resolved or ambiguous or not postgres:
+        return resolved, ambiguous
+
+    eligible = {p.id for p in players}
+    proposed: dict[int, Player] = {}
+    for candidate in name_candidates(question):
+        similarity = func.word_similarity(candidate, func.lower(Player.full_name))
+        proposal = (
+            select(Player)
+            .where(Player.id.in_(eligible), similarity >= 0.3)
+            .order_by(similarity.desc(), Player.id)
+            .limit(5)
+        )
+        for player in await db.scalars(proposal):
+            proposed[player.id] = player
+    if not proposed:
+        return [], []
+    return resolve_player_mentions(question, list(proposed.values()), typo_threshold=typo_threshold)

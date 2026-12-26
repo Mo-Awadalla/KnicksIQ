@@ -12,16 +12,7 @@ from typing import Any
 
 from app.conversation.stat_sheet import STATS, Sheet
 
-_RECORDS = {
-    "record": r"(?:are|finished) (\d+-\d+)",
-    "close_record": r"(\d+-\d+) in games decided by five",
-    "blowout_record": r"(\d+-\d+) in games decided by ten",
-    "home_record": r"(\d+-\d+) at home",
-    "road_record": r"(\d+-\d+) on the road",
-    "last10_record": r"(\d+-\d+) in their last 10",
-    "winning_teams_record": r"(\d+-\d+) against teams with winning",
-}
-_GROUPS = {"everyone": "", "starters": "starter", "bench": "bench"}
+_GROUPS = {"everyone", "starters", "bench"}
 _RELATIONS = {"highest", "lowest", "above", "below", "only_up", "only_down"}
 
 TRIGGER = re.compile(
@@ -111,23 +102,24 @@ def claims_in(raw: str) -> list[dict[str, Any]]:
 
 
 def _record(sheet: Sheet, stat: str, season: str) -> tuple[str, float] | None:
-    match = re.search(_RECORDS[stat], sheet.team[season == "last"])
-    if not match:
-        return None
-    won, lost = map(int, match[1].split("-"))
-    return (match[1], won / (won + lost)) if won + lost else None
+    record = sheet.team[season == "last"].records.get(stat)
+    return (str(record), record.won / record.games) if record and record.games else None
 
 
 def _team_problem(sheet: Sheet, claim: dict[str, Any], quote: str) -> str | None:
     stat, season, relation, than = (claim.get(k) for k in ("stat", "season", "relation", "than"))
-    if stat not in _RECORDS or season not in ("now", "last") or relation not in ("above", "below"):
+    if (
+        not isinstance(stat, str)
+        or season not in ("now", "last")
+        or relation not in ("above", "below")
+    ):
         return None
     mine = _record(sheet, stat, season)
     if not mine or any(said != mine[0] for said in re.findall(r"\d+-\d+", quote)[:1]):
         return None
     if than == ".500":
         other = ("an even record", 0.5)
-    elif than in _RECORDS:
+    elif isinstance(than, str):
         other = _record(sheet, than, season)
     else:
         return None
@@ -150,23 +142,24 @@ def _player_problem(sheet: Sheet, claim: dict[str, Any], who: str) -> str | None
     names = {n for n in than if isinstance(n, str) and n in sheet.players}
     for group in than:
         if isinstance(group, str) and group in _GROUPS:
-            names |= {
-                n for n in sheet.listed or sheet.players if _GROUPS[group] in sheet.players[n][0]
-            }
+            for name in sheet.listed or sheet.players:
+                p = sheet.players[name][season == "last"].player
+                if group == "everyone" or (p and p.starter == (group == "starters")):
+                    names.add(name)
     ahead = claim.get("except")
     names -= {who, *(n for n in (ahead if isinstance(ahead, list) else []) if isinstance(n, str))}
     mine = sheet.value(who, stat, season)
     field = {n: v for n in sorted(names) if (v := sheet.value(n, stat, season)) is not None}
     if mine is None or not field:
         return None
-    label = ("change in " if season == "change" else "") + STATS[stat][0]
+    label = ("change in " if season == "change" else "") + STATS[stat]
     label += " last season" if season == "last" else ""
     if relation.startswith("only"):
         up = relation == "only_up"
         also = [n for n, v in field.items() if (v > 0 if up else v < 0)]
         if (mine > 0 if up else mine < 0) and not also:
             return None
-        return f"{', '.join(also) or who} also went {'up' if up else 'down'} in {STATS[stat][0]}."
+        return f"{', '.join(also) or who} also went {'up' if up else 'down'} in {STATS[stat]}."
     high = relation in ("highest", "above")
     top = (max if high else min)(field, key=lambda n: field[n])
     if mine >= field[top] if high else mine <= field[top]:

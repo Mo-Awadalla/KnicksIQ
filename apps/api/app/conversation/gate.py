@@ -215,19 +215,25 @@ def unverified_game(text: str) -> bool:
     return bool(team_ids_in_text(text[match.end() :]) - {"NYK"})
 
 
-def unsupported_benchmark(text: str, facts: Iterable[str]) -> bool:
+def unsupported_benchmark(
+    text: str, facts: Iterable[str], record_margin: int | None = None
+) -> bool:
     """A side of .500 is a claim about the record, so a checked Knicks record must agree."""
     claims = [m for m in _BENCHMARK.finditer(text) if not text[m.end() :].lstrip().startswith("?")]
     if not claims:
         return False
     if team_ids_in_text(text) - {"NYK"}:
         return True
-    margins = [
-        int(m[1]) - int(m[2] or m[3])
-        for fact in facts
-        if "Knicks" in fact
-        for m in _TEAM_RECORD.finditer(fact)
-    ]
+    margins = (
+        [record_margin]
+        if record_margin is not None
+        else [
+            int(m[1]) - int(m[2] or m[3])
+            for fact in facts
+            if "Knicks" in fact
+            for m in _TEAM_RECORD.finditer(fact)
+        ]
+    )
     for claim in claims:
         word = claim[0].lower()
         negated = bool(_NEGATED.search(text[: claim.start()]))

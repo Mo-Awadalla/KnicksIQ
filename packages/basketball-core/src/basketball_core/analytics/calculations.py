@@ -9,6 +9,13 @@ from typing import Any
 
 from basketball_core.analytics.registry import STAT_REGISTRY
 
+FREE_THROW_WEIGHT = 0.44
+
+
+def true_shooting_attempts(field_goals: float, free_throws: float) -> float:
+    """Denominator of TS% from attempted shots, summed before dividing."""
+    return 2.0 * (field_goals + FREE_THROW_WEIGHT * free_throws)
+
 
 def _value(row: Mapping[str, Any] | Any, column: str) -> float:
     raw = row.get(column, 0) if isinstance(row, Mapping) else getattr(row, column, 0)
@@ -29,7 +36,7 @@ def aggregate_rows(
         elif definition.kind == "percentage":
             values[key] = (100.0 * totals[0] / totals[1]) if totals[1] else None
         elif key == "true_shooting_percentage":
-            denominator = 2.0 * (totals[1] + 0.44 * totals[2])
+            denominator = true_shooting_attempts(totals[1], totals[2])
             values[key] = (100.0 * totals[0] / denominator) if denominator else None
         elif key == "effective_field_goal_percentage":
             values[key] = (100.0 * (totals[0] + 0.5 * totals[1]) / totals[2]) if totals[2] else None

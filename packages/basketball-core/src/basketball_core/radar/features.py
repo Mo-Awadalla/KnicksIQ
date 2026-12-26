@@ -13,6 +13,8 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from basketball_core.analytics.calculations import true_shooting_attempts
+
 PSEUDO_ATTEMPTS = 50.0
 PRIORS = {"fg2_pct": 0.53, "fg3_pct": 0.36, "ft_pct": 0.78}
 
@@ -110,7 +112,7 @@ def _common(t: Mapping[str, float]) -> dict[str, float]:
             "fg3_pct": _shrunk(t["fg3m"], fg3a, "fg3_pct"),
             "ft_pct": _shrunk(t["ftm"], fta, "ft_pct"),
             "efg_pct": _ratio(t["fgm"] + 0.5 * t["fg3m"], fga),
-            "ts_pct": _ratio(t["points"], 2.0 * (fga + 0.44 * fta)),
+            "ts_pct": _ratio(t["points"], true_shooting_attempts(fga, fta)),
             "tov_pct": _ratio(t["tov"], fga + 0.44 * fta + t["tov"]),
         }
     )

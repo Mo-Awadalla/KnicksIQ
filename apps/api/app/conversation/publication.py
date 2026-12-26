@@ -242,11 +242,15 @@ class Publication:
         claims = [self.facts[ref] for ref in dict.fromkeys(refs)]
         if not claims and unverified_game(checked):
             return self._violation("unsupported_game", "none", draft)
-        known = [claim.text for claim in self.facts.values()]
-        if unsupported_benchmark(checked, [*known, self.sheet.text] if self.sheet else known):
+        record = self.sheet.team[0].records.get("record") if self.sheet else None
+        if unsupported_benchmark(
+            checked,
+            (claim.text for claim in self.facts.values()),
+            record.won - record.lost if record else None,
+        ):
             return self._violation("unbound_number", "value", draft)
         if self.sheet:
-            if not self.sheet.supports(checked, self.subjects, [*known, *self.fan_messages]):
+            if not self.sheet.supports(checked, self.subjects, self.fan_messages):
                 return self._violation("unbound_number", "value", draft)
             self.subjects = self.sheet.named(checked) or self.subjects
         elif _unbound_number(checked):

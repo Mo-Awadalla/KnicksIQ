@@ -11,6 +11,7 @@ from app.models.game import Game
 from app.services.analyst_stat_windows import Stat, StatPopulations
 from app.services.evidence_contracts import CohortCall, ToolResult
 from app.services.query_comparison_specs import ComparisonFilters
+from basketball_core.analytics.calculations import FREE_THROW_WEIGHT
 from sqlalchemy import Float, cast, func, literal, select, union_all
 
 if TYPE_CHECKING:
@@ -154,7 +155,8 @@ async def summarize(
             return func.sum(model.field_goals_made + 0.5 * model.three_pointers_made)
         if key == "true_shooting_attempts":
             return 2.0 * (
-                func.sum(model.field_goals_attempted) + 0.44 * func.sum(model.free_throws_attempted)
+                func.sum(model.field_goals_attempted)
+                + FREE_THROW_WEIGHT * func.sum(model.free_throws_attempted)
             )
         return func.sum(getattr(model, key))
 

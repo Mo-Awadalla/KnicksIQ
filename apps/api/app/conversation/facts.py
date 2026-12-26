@@ -35,8 +35,8 @@ from app.services.analyst_citations import collection, priority, requested_sourc
 from app.services.analyst_dispatch import season_matches
 from app.services.analyst_tools import AnalystTools
 from app.services.evidence_contracts import Evidence, ToolCall, ToolResult
+from app.services.player_identity import player_aliases
 from app.services.query_operations import RANKING_OPERATIONS, normalize_text
-from app.services.query_players import _player_aliases
 from app.services.team_aliases import TEAM_ALIASES
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -223,7 +223,7 @@ class FactDesk:
                 return self._direct(*coverage)
             players = {player.id: player for _, player in tools.rows}
             for player in players.values():
-                for alias in _player_aliases(player):
+                for alias in player_aliases(player.full_name):
                     self._alias(alias, f"player:{player.id}")
             if answer := await measure_answer(tools, self.state):
                 return self._direct(answer.claim, answer.anchor, answer.leader)

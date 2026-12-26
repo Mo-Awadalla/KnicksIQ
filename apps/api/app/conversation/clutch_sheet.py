@@ -6,17 +6,16 @@ so the usual number check already stops them from being used to explain close ga
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from app.conversation.clutch import Play, SeasonClutch, Tally
-from app.conversation.season_request import published
-from app.conversation.stat_sheet import Sheet
+from app.conversation.season_facts import Record, SeasonFacts
+from app.conversation.stat_sheet import Line, Sheet
 from app.core.db import AsyncSessionLocal
 from app.core.logging import get_logger
-from app.models.dataset_release import DatasetRelease
-from app.models.game import Game
 from app.models.game_event import GameEvent
 from app.models.player import Player
 from sqlalchemy import func, select
@@ -85,7 +84,7 @@ _CLAUSE = re.compile(r"[,;]| (?:while|and|but|though|whereas) ", re.I)
 _WINDOW = re.compile(r"\b(?:last|final) (?:five|5)(?: minutes)?\b|\bwithin (?:five|5)\b", re.I)
 
 
-def _team_line(season: SeasonClutch, opening: str, when: str) -> str:
+def _team_line(season: SeasonClutch, opening: str, when: str) -> Line:
     ours, theirs = season.knicks, season.opponents
     line = (
         f"{opening} {season.won}-{season.lost} in {season.games} games. They hit {ours.rate}% of "
@@ -100,14 +99,30 @@ def _team_line(season: SeasonClutch, opening: str, when: str) -> str:
     if season.rejected:
         count = "1 game" if season.rejected == 1 else f"{season.rejected} games"
         line += f" {count} {when} have no usable play-by-play and aren't counted."
-    return line
+    values: dict[str, float] = {"games": season.games, "missing": season.rejected}
+    for key, tally in (("fg_pct", ours), ("opponent_fg_pct", theirs)):
+        if tally.rate is not None:
+            values[key] = tally.rate
+    if when == "this season":
+        values.update(points=ours.points, allowed=theirs.points)
+    return Line(line, values, records={"record": Record(season.won, season.lost)})
 
 
-def _player_line(tally: Tally | None) -> str:
+def _player_line(tally: Tally | None) -> Line:
     if not tally or not (tally.shots or tally.free):
-        return ""
+        return Line("no shots")
     line = f"{tally.made} of {tally.shots} shots, {tally.free_made} of {tally.free} at the line"
-    return line + (" (too few shots to judge)" if tally.shots < FEW_SHOTS else "")
+    if tally.shots < FEW_SHOTS:
+        line += " (too few shots to judge)"
+    return Line(
+        line,
+        {
+            "attempts": tally.shots,
+            "made": tally.made,
+            "free": tally.free,
+            "free_made": tally.free_made,
+        },
+    )
 
 
 def _bigger_change(now: SeasonClutch, last: SeasonClutch) -> str:
@@ -247,9 +262,6 @@ class ClutchSheet(Sheet):
         tally = source.players.get(name) if source and season != "change" else None
         return float(tally.points) if tally and stat == "points" else None
 
-    def _window(self, sentence: str, match: re.Match[str]) -> bool:
-        return True
-
     def qualification(self) -> str:
         if not self.now:
             return "I can check the final margin, but not what happened down the stretch."
@@ -272,19 +284,8 @@ class ClutchSheet(Sheet):
         )
 
 
-async def _season(db: AsyncSession, release: DatasetRelease) -> SeasonClutch:
-    games = list(
-        await db.scalars(
-            select(Game).where(
-                Game.release_id == release.id,
-                Game.status == "final",
-                Game.season_type == "regular",
-                Game.home_score.is_not(None),
-                (Game.home_team_id == "NYK") | (Game.away_team_id == "NYK"),
-            )
-        )
-    )
-    ids = [game.id for game in games]
+async def _season(db: AsyncSession, facts: SeasonFacts) -> SeasonClutch:
+    ids = [game.id for game in facts.games]
     e = GameEvent
     entering = {
         game: (home, away)
@@ -320,9 +321,8 @@ async def _season(db: AsyncSession, release: DatasetRelease) -> SeasonClutch:
     for row in rows.tuples():
         plays.setdefault(row[0], []).append(Play._make(row[1:]))
     season = SeasonClutch()
-    for game in games:
-        final = (game.home_score or 0, game.away_score or 0)
-        season.add(plays.get(game.id, []), final, game.home_team_id == "NYK")
+    for game in facts.games:
+        season.add(plays.get(game.id, []), (game.home_score, game.away_score), game.home)
     return season
 
 
@@ -330,54 +330,64 @@ async def _season(db: AsyncSession, release: DatasetRelease) -> SeasonClutch:
 _read: dict[tuple[int, str], SeasonClutch] = {}
 
 
-async def _seasons() -> list[SeasonClutch]:
-    async with AsyncSessionLocal() as db:
-        releases = sorted(await published(db), key=lambda r: r.season, reverse=True)[:2]
-        keys = [(release.id, release.version) for release in releases]
+_loading = asyncio.Lock()
+
+
+async def _seasons(facts: tuple[SeasonFacts, ...]) -> list[SeasonClutch]:
+    keys = [(s.release_id, s.version) for s in facts]
+    async with _loading:
         for old in set(_read) - set(keys):
-            _read.pop(old, None)
-        for key, release in zip(keys, releases, strict=True):
+            del _read[old]
+        for key, season in zip(keys, facts, strict=True):
             if key not in _read:
-                _read[key] = await _season(db, release)
+                async with AsyncSessionLocal() as db:
+                    _read[key] = await _season(db, season)
         return [_read[key] for key in keys]
 
 
 def _limited(sheet: Sheet) -> Sheet:
-    records = []
-    for line, opening in zip(sheet.team, ("This season", "Last season"), strict=True):
-        found = re.search(r"\d+-\d+ in games decided by five or fewer", line)
-        records.append(f"{opening} the Knicks are {found[0]}." if found else "")
-    return replace(sheet, team=(records[0], records[1]), league="", players={}, listed=())
+    def close(line: Line, opening: str) -> Line:
+        if record := line.records.get("close_record"):
+            return Line(
+                f"{opening} the Knicks are {record} in games decided by five or fewer.",
+                records={"close_record": record},
+            )
+        return Line()
+
+    team = (close(sheet.team[0], "This season"), close(sheet.team[1], "Last season"))
+    return Sheet(team, Line(), {}, rules=LIMITED)
 
 
 async def clutch_sheet(sheet: Sheet) -> Sheet:
     """Clutch stats, or only the close-game record when the plays can't be read."""
     try:
-        seasons = await _seasons()
+        seasons = await _seasons(sheet.seasons)
     except SQLAlchemyError as exc:
         logger.warning("conversation.clutch_unavailable", error_type=type(exc).__name__)
         seasons = []
     if not seasons or not seasons[0].games or not seasons[0].opponents.shots:
-        return replace(_limited(sheet), rules=LIMITED)
+        return _limited(sheet)
     now = seasons[0]
     last = seasons[1] if len(seasons) > 1 and seasons[1].games else None
     team = _team_line(now, "This season in the clutch the Knicks are", "this season")
     before = (
-        _team_line(last, "Last season in the clutch they finished", "last season") if last else ""
+        _team_line(last, "Last season in the clutch they finished", "last season")
+        if last
+        else Line()
     )
     names = sorted(now.players, key=lambda name: -now.players[name].shots)
     # Everyone on the season sheet stays known, so a claim about a player with no shots is caught.
     everyone = dict.fromkeys([*names, *sheet.players])
     players = {
         name: (
-            _player_line(now.players.get(name)) or "no shots",
-            _player_line(last.players.get(name)) if last else "",
+            _player_line(now.players.get(name)),
+            _player_line(last.players.get(name)) if last else Line(),
         )
         for name in everyone
     }
     return ClutchSheet(
         team=(team, before),
-        league=_bigger_change(now, last) if last else "",
+        league=Line(_bigger_change(now, last) if last else ""),
         players=players,
         listed=tuple(names[:LISTED]),
         rules=RULES,

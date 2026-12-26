@@ -3,17 +3,13 @@
 from __future__ import annotations
 
 import re
-from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING
 
 from app.conversation.domain import Exchange
 from app.conversation.publication import PublishedClaim
+from app.conversation.season_facts import RECENT, season_facts
 from app.conversation.season_request import resolve_seasons
-from app.models.box_score import PlayerGameStat
 from app.models.dataset_release import DatasetRelease
-from app.models.game import Game
-from app.models.player import Player
-from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,7 +17,6 @@ if TYPE_CHECKING:
     from app.conversation.facts import FactDesk
 
 ROTATION = 8
-RECENT = 10
 _JUDGMENT = re.compile(
     r"\b(?:contenders?|legit|for real|weak(?:est)? links?|"
     r"(?:went|gone|going|goes) wrong|what['’]?s wrong|"
@@ -65,128 +60,64 @@ def _short_followup(message: str) -> bool:
     )
 
 
-def _record(wins: int, losses: int) -> str:
-    return f"{wins}-{losses}"
-
-
-def _avg(total: float, count: float, signed: bool = False) -> str:
-    value = (Decimal(str(total)) / Decimal(str(count))).quantize(Decimal("0.1"), ROUND_HALF_UP)
-    return f"{value:+}" if signed else f"{value}"
-
-
 async def season_brief(db: AsyncSession, release: DatasetRelease) -> list[PublishedClaim]:
-    games = list(
-        await db.scalars(
-            select(Game)
-            .where(
-                Game.release_id == release.id,
-                Game.status == "final",
-                Game.season_type == "regular",
-                Game.home_score.is_not(None),
-                Game.away_score.is_not(None),
-            )
-            .order_by(Game.game_date, Game.id)
-        )
-    )
-    games = [g for g in games if "NYK" in (g.home_team_id, g.away_team_id)]
-    if not games:
+    facts = await season_facts(db, release)
+    if not facts.games:
         return []
-    margins = [
-        (g.home_score - g.away_score) * (1 if g.home_team_id == "NYK" else -1) for g in games
-    ]
-    scored = [g.home_score if g.home_team_id == "NYK" else g.away_score for g in games]
-    ids = frozenset(g.id for g in games)
+    ids = frozenset(g.id for g in facts.games)
     key = f"{release.version}:brief"
-    count = len(games)
-    balance = sum((m > 0) - (m < 0) for m in margins)
-    side = "above" if balance > 0 else "below" if balance < 0 else "at"
-
-    def split(values: list[int]) -> str:
-        return _record(sum(m > 0 for m in values), sum(m < 0 for m in values))
-
+    records, scoring = facts.records, facts.scoring
+    record = records["record"]
+    side = "above" if record.won > record.lost else "below" if record.won < record.lost else "at"
     claims = [
         PublishedClaim(
             f"{key}:record",
-            f"Through {games[-1].game_date}, the Knicks are {split(margins)}, {side} .500, "
+            f"Through {facts.games[-1].day}, the Knicks are {record}, {side} .500, "
             f"in the {release.season} regular season.",
             game_ids=ids,
         ),
         PublishedClaim(
             f"{key}:scoring",
-            f"They score {_avg(sum(scored), count)} points per game and allow "
-            f"{_avg(sum(scored) - sum(margins), count)}, an average margin of "
-            f"{_avg(sum(margins), count, signed=True)}.",
+            f"They score {scoring['points']} points per game and allow "
+            f"{scoring['allowed']}, an average margin of {scoring['margin']:+}.",
             game_ids=ids,
         ),
     ]
-    close = [m for m in margins if abs(m) <= 5]
-    wide = [m for m in margins if abs(m) >= 10]
-    if close or wide:
+    close, wide = records["close_record"], records["blowout_record"]
+    if close.games or wide.games:
         claims.append(
             PublishedClaim(
                 f"{key}:margins",
-                f"They are {split(close)} in games decided by five points or fewer and "
-                f"{split(wide)} in games decided by ten or more.",
+                f"They are {close} in games decided by five points or fewer and "
+                f"{wide} in games decided by ten or more.",
                 game_ids=ids,
             )
         )
-    if count > RECENT:
-        recent = games[-RECENT:]
+    if len(facts.games) > RECENT:
         claims.append(
             PublishedClaim(
                 f"{key}:recent",
-                f"They are {split(margins[-RECENT:])} in their last {RECENT} games.",
-                game_ids=frozenset(g.id for g in recent),
+                f"They are {records['last10_record']} in their last {RECENT} games.",
+                game_ids=frozenset(g.id for g in facts.games[-RECENT:]),
             )
         )
-    if await db.scalar(text("SELECT to_regclass('radar.game_stats')")):
-        league = await db.scalar(
-            text(
-                "SELECT round(100.0 * sum(points)"
-                " / nullif(2 * (sum(fga) + 0.44 * sum(fta)), 0), 1) FROM radar.game_stats"
-                " WHERE season = :season AND phase = 'regular' AND entity_type = 'team'"
-            ),
-            {"season": release.season},
-        )
-        if league is not None:
-            claims.append(
-                PublishedClaim(
-                    f"{key}:league",
-                    f"League-wide true shooting is {league}% in the {release.season} "
-                    "regular season.",
-                )
-            )
-    minutes = func.sum(PlayerGameStat.minutes)
-    rows = await db.execute(
-        select(
-            Player.full_name,
-            func.count(),
-            minutes,
-            func.sum(PlayerGameStat.points),
-            func.sum(PlayerGameStat.field_goals_attempted),
-            func.sum(PlayerGameStat.free_throws_attempted),
-            func.sum(PlayerGameStat.plus_minus),
-        )
-        .join(Player, Player.id == PlayerGameStat.player_id)
-        .where(
-            PlayerGameStat.release_id == release.id,
-            PlayerGameStat.game_id.in_(ids),
-            PlayerGameStat.team_id == "NYK",
-            PlayerGameStat.minutes > 0,
-        )
-        .group_by(Player.id, Player.full_name)
-        .order_by(minutes.desc(), Player.id)
-        .limit(ROTATION)
-    )
-    for name, played, total, points, attempts, free_throws, plus_minus in rows:
-        shots = 2 * (attempts + 0.44 * free_throws)
-        shooting = f", {_avg(100 * points, shots)}% true shooting" if shots else ""
+    if "ts" in facts.league:
         claims.append(
             PublishedClaim(
-                f"{key}:player:{name}",
-                f"{name} averages {_avg(total, played)} minutes and {_avg(points, played)} "
-                f"points per game{shooting} and a {plus_minus:+d} plus-minus "
-                f"in {played} {'game' if played == 1 else 'games'}.",
+                f"{key}:league",
+                f"League-wide true shooting is {facts.league['ts']}% in the {release.season} "
+                "regular season.",
+            )
+        )
+    for player in facts.players[:ROTATION]:
+        m = player.metrics
+        shooting = f", {m['ts']}% true shooting" if "ts" in m else ""
+        claims.append(
+            PublishedClaim(
+                f"{key}:player:{player.full_name}",
+                f"{player.full_name} averages {m['minutes']} minutes and {m['points']} "
+                f"points per game{shooting} and a {player.total_plus_minus:+d} plus-minus "
+                f"in {player.games} {'game' if player.games == 1 else 'games'}.",
                 game_ids=ids,
             )
         )
