@@ -292,6 +292,9 @@ async def plan(
             await desk.season_context(message)
         publication.sheet = sheet
         publication.subjects = team_talk.last_subjects(sheet, history, message)
+        if history and history[-1].reply.status == "complete":
+            if basis := sheet.role_basis(message, publication.subjects):
+                return basis
         checked = found if found and found["status"] == "found" else None
         return Plan("team", team_talk.conversation(sheet, history, message, checked))
 

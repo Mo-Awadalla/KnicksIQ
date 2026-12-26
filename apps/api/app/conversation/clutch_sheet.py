@@ -277,10 +277,24 @@ class ClutchSheet(Sheet):
             "but they don't tell us who was at fault."
         )
 
-    def fallback(self) -> str:
+    def fallback(self, subjects: Sequence[str]) -> str:
         if not self.now:
-            return super().fallback()
+            return super().fallback(subjects)
         now, last = self.now, self.last
+        if len(subjects) == 1:
+            name = subjects[0]
+            tally = now.players.get(name)
+            if not tally or not (tally.shots or tally.free):
+                return f"I don't have any recorded clutch shots for {name} this season."
+            makes = []
+            if tally.shots:
+                makes.append(f"{tally.made} of {tally.shots} from the field")
+            if tally.free:
+                makes.append(f"{tally.free_made} of {tally.free} at the line")
+            reply = f"{name} in the clutch this season: {' and '.join(makes)}."
+            if tally.shots < FEW_SHOTS:
+                reply += " That's too few shots to judge him."
+            return reply
         reply = f"We're {now.won}-{now.lost} in the clutch this season"
         reply += f", after going {last.won}-{last.lost} last season. " if last else ". "
         return reply + (

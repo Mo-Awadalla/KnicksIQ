@@ -128,7 +128,7 @@ class Sheet:
     def qualification(self) -> str:
         return "I wouldn't treat my last take as a fact. I can't back it up any further."
 
-    def fallback(self) -> str:
+    def fallback(self, subjects: Sequence[str]) -> str:
         """A plain true reply for when no draft can be shown."""
         return ""
 
@@ -149,13 +149,19 @@ class Sheet:
 
     def role_basis(self, message: str, subjects: Sequence[str]) -> str | None:
         """Explain an existing average without passing it off as a role-specific split."""
-        if len(subjects) != 1 or not _ROLE.search(message):
+        if len(subjects) != 1 or not re.fullmatch(
+            r"(?:is|are|was|were) (?:that|this|those|these)(?: numbers| stats)? "
+            r"(?:just |only )?(?:as a (?:starter|reserve)|off the bench)[?.!]*",
+            message.strip(),
+            re.I,
+        ):
             return None
         player = self.players[subjects[0]][0].player
         if not player or not 0 < player.starts < player.games:
             return None
         return (
-            f"That's across all {player.games} appearances for {player.full_name}: "
+            f"The {self.seasons[0].season} averages for {player.full_name} cover all "
+            f"{player.games} appearances: "
             f"{player.starts} {'start' if player.starts == 1 else 'starts'} and "
             f"{player.games - player.starts} off the bench. It's not a role-specific average."
         )

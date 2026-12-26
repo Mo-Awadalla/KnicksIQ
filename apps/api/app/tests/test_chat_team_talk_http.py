@@ -207,7 +207,7 @@ async def test_mentioning_last_year_does_not_swap_the_season(runtime):
 async def test_role_followup_keeps_the_fans_subject_not_the_other_player_in_the_reply(runtime):
     first = "Shamet averages 12.0 points. Bridges is at 10.0."
     wrong = "Shamet is averaging 12.0 points off the bench."
-    replies, _ = await talk(
+    replies, requests = await talk(
         runtime,
         [text_call(first), text_call(wrong), text_call(wrong)],
         "Is Shamet carrying the bench?",
@@ -216,6 +216,7 @@ async def test_role_followup_keeps_the_fans_subject_not_the_other_player_in_the_
     assert replies[0] == first
     assert "Shamet" in replies[1] and "5 starts" in replies[1] and "15" in replies[1]
     assert "Bridges" not in replies[1] and "12.0 points off the bench" not in replies[1]
+    assert len(requests) == 1  # The scope is already known.
 
 
 async def test_started_and_reserve_counts_are_checked_separately(runtime):
