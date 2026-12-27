@@ -154,6 +154,19 @@ async def test_conditional_lineup_read_is_not_evidence_of_actual_coverage(runtim
     assert replies == [counter, check]
 
 
+async def test_checking_a_play_keeps_one_denial_when_the_quote_cannot_be_used(runtime):
+    choice = "I'd close with Hart and have him screen if his man sags."
+    denial = "No, we don't know that from the shot locations."
+    draft = f'{denial} "Nobody respects his jumper" was an assumption.'
+    replies, _ = await talk(
+        runtime,
+        [text_call(s) for s in (choice, PASS, draft, draft)],
+        "Would you still close with Hart if nobody respects his jumper?",
+        "Do we actually know teams leave him open?",
+    )
+    assert replies == [choice, denial]
+
+
 async def test_a_hypothetical_lineup_cannot_invent_a_stat_or_diagnosis(runtime):
     for bad in ("Hart shoots 91% from three.", "Hart is exhausted."):
         choice = "I'd close with Hart and have him cut behind the help."
