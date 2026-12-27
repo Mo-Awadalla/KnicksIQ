@@ -2,35 +2,17 @@
 
 from __future__ import annotations
 
-import os
-from collections.abc import AsyncIterator
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from app.core.db import AsyncSessionLocal
+from app.core.seed_loader import seed_all, seed_teams
+from app.models.game import Game
 from sqlalchemy import select
-
-os.environ["TEST_MODE"] = "true"
-os.environ["LOG_JSON"] = "false"
-
-from app.core.db import AsyncSessionLocal, engine  # noqa: E402
-from app.core.seed_loader import seed_all, seed_teams  # noqa: E402
-from app.models import Base  # noqa: E402
-from app.models.game import Game  # noqa: E402
-from worker_app import cli  # noqa: E402
-from worker_app.cli import _build_rag_index_parser, _cache_season_parser  # noqa: E402
-
-
-@pytest.fixture(scope="function")
-async def worker_db() -> AsyncIterator:
-    """Yield a fresh DB with the worker's expected schema."""
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-        await conn.run_sync(Base.metadata.create_all)
-    yield
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
+from worker_app import cli
+from worker_app.cli import _build_rag_index_parser, _cache_season_parser
 
 
 def test_build_rag_index_parser_accepts_staged_index_flags():

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import socket
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from app.models.job import Job
@@ -12,6 +14,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from worker_app.core.db import AsyncSessionLocal
+
+API_SEED_DIR = Path(__file__).resolve().parents[4] / "apps" / "api" / "app" / "core" / "seed"
+
+
+def worker_name() -> str:
+    return f"worker@{socket.gethostname()}"
 
 
 async def create_job(job_type: str, **payload: Any) -> str:

@@ -54,8 +54,3 @@ class BadStretchModel(BaseModel):
     likely_causes: list[str]
     knicks_turnovers: int
     knicks_missed_shots: int
-
-
-class ToolError(BaseModel):
-    error: str
-    detail: str | None = None

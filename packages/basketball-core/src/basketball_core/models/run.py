@@ -25,10 +25,6 @@ class ScoringRun(BaseModel):
     event_count: int
     summary: str = ""
 
-    @property
-    def is_opponent_run(self, knicks_team_id: str = "NYK") -> bool:
-        return self.team_id != knicks_team_id
-
 
 class ImpactfulRun(BaseModel):
     """A net scoreboard swing with game-context impact labels."""
@@ -53,10 +49,6 @@ class ImpactfulRun(BaseModel):
     leverage: str = "normal"
     reasons: list[str] = Field(default_factory=list)
     summary: str = ""
-
-    @property
-    def is_opponent_run(self, knicks_team_id: str = "NYK") -> bool:
-        return self.team_id != knicks_team_id
 
 
 class BadStretch(BaseModel):

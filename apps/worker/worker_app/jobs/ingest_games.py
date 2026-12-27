@@ -6,10 +6,7 @@ into the database. Returns the ingestion summary to the CLI.
 
 from __future__ import annotations
 
-import socket
-import uuid
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 # Shared models live in the API package. Worker imports from there.
@@ -20,19 +17,7 @@ from sqlalchemy import select
 from worker_app.adapters import get_data_source, parse_game_date
 from worker_app.core.config import get_settings
 from worker_app.core.db import AsyncSessionLocal
-from worker_app.jobs import mark_failed, mark_finished, mark_started
-
-# Path to the API's seed directory. Worker reads from the same JSON
-# the API uses at startup.
-API_SEED_DIR = Path(__file__).resolve().parents[4] / "apps" / "api" / "app" / "core" / "seed"
-
-
-def _worker_name() -> str:
-    return f"worker@{socket.gethostname()}"
-
-
-def _now_id() -> str:
-    return uuid.uuid4().hex
+from worker_app.jobs import API_SEED_DIR, mark_failed, mark_finished, mark_started, worker_name
 
 
 async def ingest_games(
@@ -48,7 +33,7 @@ async def ingest_games(
     inserted: list[int] = []
     skipped: list[str] = []
     async with AsyncSessionLocal() as db:
-        await mark_started(db, job_id, _worker_name())
+        await mark_started(db, job_id, worker_name())
         try:
             for s in seasons:
                 for raw in source.list_games(s, include_playoffs=include_playoffs):

@@ -8,25 +8,19 @@ The API exposes these via /games/{id}/runs and /games/{id}/bad-stretches.
 from __future__ import annotations
 
 import json
-import socket
 from typing import Any
 
 from app.models.bad_stretch import BadStretch as BadStretchORM
 from app.models.game import Game
 from app.models.game_event import GameEvent
 from app.models.scoring_run import ScoringRun as ScoringRunORM
-from basketball_core.detectors.bad_stretch import BadStretchConfig, detect_bad_stretches
-from basketball_core.detectors.impactful_run import ImpactfulRunConfig, detect_impactful_runs
+from basketball_core.detectors.bad_stretch import BadStretchConfig, detect_runs_and_stretches
 from basketball_core.models.event import GameEvent as DomainGameEvent
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from worker_app.core.db import AsyncSessionLocal
-from worker_app.jobs import mark_failed, mark_finished, mark_started
-
-
-def _worker_name() -> str:
-    return f"worker@{socket.gethostname()}"
+from worker_app.jobs import mark_failed, mark_finished, mark_started, worker_name
 
 
 def _to_domain(orm_event: GameEvent) -> DomainGameEvent:
@@ -63,50 +57,27 @@ async def detect_game_features(
 ) -> dict[str, Any]:
     """Run both detectors on a single game and persist results."""
     async with AsyncSessionLocal() as db:
-        await mark_started(db, job_id, _worker_name())
+        await mark_started(db, job_id, worker_name())
         try:
             game = await db.get(Game, game_db_id, with_for_update=True)
             if not game:
                 raise ValueError(f"Game {game_db_id} not found")
 
             # Load events via a fresh query to avoid lazy-load issues.
-            from sqlalchemy import select
-
             stmt = (
                 select(GameEvent)
                 .where(GameEvent.game_id == game.id)
                 .order_by(GameEvent.period, GameEvent.sequence)
             )
-            result = await db.execute(stmt)
-            orm_events = result.scalars().all()
-            events = [_to_domain(e) for e in orm_events]
-
-            if not events:
-                # Nothing to detect — clear any stale rows.
-                await _delete_existing(db, game.id)
-                await db.commit()
-                result_data = {
-                    "game_id": game.id,
-                    "nba_game_id": game.nba_game_id,
-                    "events_processed": 0,
-                    "runs_detected": 0,
-                    "bad_stretches_detected": 0,
-                }
-                await mark_finished(db, job_id, result_data)
-                return result_data
-
-            run_config = ImpactfulRunConfig(
-                home_team_id=game.home_team_id,
-                away_team_id=game.away_team_id,
-                season_type=game.season_type,
+            events = [_to_domain(e) for e in await db.scalars(stmt)]
+            runs, bad_stretches = detect_runs_and_stretches(
+                events,
+                BadStretchConfig(
+                    home_team_id=game.home_team_id,
+                    away_team_id=game.away_team_id,
+                    season_type=game.season_type,
+                ),
             )
-            bad_stretch_config = BadStretchConfig(
-                home_team_id=game.home_team_id,
-                away_team_id=game.away_team_id,
-                season_type=game.season_type,
-            )
-            runs = detect_impactful_runs(events, run_config)
-            bad_stretches = detect_bad_stretches(events, bad_stretch_config)
 
             await _delete_existing(db, game.id)
 

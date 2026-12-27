@@ -7,9 +7,7 @@ before being inserted.
 
 from __future__ import annotations
 
-import socket
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from app.models.bad_stretch import BadStretch
@@ -24,13 +22,7 @@ from sqlalchemy import delete, select
 from worker_app.adapters import get_data_source
 from worker_app.core.config import get_settings
 from worker_app.core.db import AsyncSessionLocal
-from worker_app.jobs import mark_failed, mark_finished, mark_started
-
-API_SEED_DIR = Path(__file__).resolve().parents[4] / "apps" / "api" / "app" / "core" / "seed"
-
-
-def _worker_name() -> str:
-    return f"worker@{socket.gethostname()}"
+from worker_app.jobs import API_SEED_DIR, mark_failed, mark_finished, mark_started, worker_name
 
 
 async def _build_player_id_map(db: Any, raw_events: list[dict[str, Any]]) -> dict[int, int]:
@@ -77,7 +69,7 @@ async def ingest_game_detail(
 ) -> dict[str, Any]:
     """Ingest the play-by-play events for a single game (by internal id)."""
     async with AsyncSessionLocal() as db:
-        await mark_started(db, job_id, _worker_name())
+        await mark_started(db, job_id, worker_name())
         try:
             game = await db.get(Game, game_db_id, with_for_update=True)
             if not game:

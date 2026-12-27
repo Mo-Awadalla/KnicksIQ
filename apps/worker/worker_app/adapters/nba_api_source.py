@@ -17,20 +17,8 @@ that `StaticSeedDataSource` produces (lowercase event_type strings,
 We translate v3 → seed shape here so `packages/basketball-core`'s
 `play_by_play.parse_events()` doesn't have to learn a new format.
 
-# TODO(file-issue): parser refactor
-
-A future refactor of `play_by_play.parse_events()` to accept the
-nba_api v3 shape natively would let us delete the normalization
-block in `nba_normalization.parse_pbp_v3_action()`. Until then, the
-duplication is intentional.
-
-# Why no DB access here?
-
-The adapter is intentionally a pure I/O module. The job (which
-already holds an `AsyncSession`) is responsible for translating
-the int IDs returned here into your DB's `teams.id` (trigraph)
-and `players.id` (autoincrement) values via one-shot `SELECT`
-queries. See `worker_app.jobs.ingest_game_detail`.
+The job resolves player IDs against the database; team IDs are
+already trigraphs in the normalized events.
 """
 
 from __future__ import annotations
@@ -47,8 +35,6 @@ import requests
 from nba_api.stats.endpoints import (
     boxscoresummaryv3,
     boxscoretraditionalv3,
-    commonallplayers,
-    commonplayerinfo,
     commonteamroster,
     leaguegamefinder,
     playbyplayv3,
@@ -73,15 +59,12 @@ class NbaApiDataSource:
     inherit from it to avoid a circular import).
 
     Constructor does not perform any network I/O — it only loads the
-    team-id ↔ trigraph mapping from `seed/teams.json`. Network calls
-    happen on `list_seasons()`, `list_games(season)`, and
-    `get_game(nba_game_id)`.
+    trigraph-to-team-ID mapping from `seed/teams.json`.
     """
 
     def __init__(self, settings: NbaApiSettings, seed_dir: Path) -> None:
         self._settings = settings
-        self._seed_dir = seed_dir
-        self._nba_id_to_trigraph, self._trigraph_to_nba_id = self._load_team_maps(seed_dir)
+        self._trigraph_to_nba_id = self._load_team_ids(seed_dir)
         self._knicks_nba_team_id = self._trigraph_to_nba_id.get("NYK")
         if self._knicks_nba_team_id is None:
             raise ValueError(
@@ -92,18 +75,16 @@ class NbaApiDataSource:
         self._call_timestamps: deque[float] = deque()
 
     @staticmethod
-    def _load_team_maps(seed_dir: Path) -> tuple[dict[int, str], dict[str, int]]:
+    def _load_team_ids(seed_dir: Path) -> dict[str, int]:
         with (seed_dir / "teams.json").open() as f:
             teams = json.load(f)
-        id_to_trigraph: dict[int, str] = {}
         trigraph_to_id: dict[str, int] = {}
         for row in teams:
             nba_id = row.get("nba_team_id")
             tri = row.get("id")
             if nba_id is not None and tri:
-                id_to_trigraph[int(nba_id)] = tri
                 trigraph_to_id[tri] = int(nba_id)
-        return id_to_trigraph, trigraph_to_id
+        return trigraph_to_id
 
     # -- NBADataSource protocol -------------------------------------------------
 
@@ -168,12 +149,11 @@ class NbaApiDataSource:
                 plus_minus = 0
             if " vs. " in matchup:
                 home_abbrev, away_abbrev = [s.strip() for s in matchup.split(" vs. ")]
-                row_slot = "home" if team_abbrev == home_abbrev else "away"
             elif " @ " in matchup:
                 away_abbrev, home_abbrev = [s.strip() for s in matchup.split(" @ ")]
-                row_slot = "home" if team_abbrev == home_abbrev else "away"
             else:
                 continue  # unknown matchup format; skip
+            row_slot = "home" if team_abbrev == home_abbrev else "away"
 
             game_date_str = str(row.get("GAME_DATE") or "").strip()
             try:
@@ -206,7 +186,7 @@ class NbaApiDataSource:
         return list(partials.values())
 
     def get_game(self, nba_game_id: str) -> dict[str, Any] | None:
-        """Return play-by-play, traditional box score, and period summary."""
+        """Return normalized play-by-play for one game."""
         try:
             pbp_ds = self._call_with_retry(
                 lambda: (
@@ -240,13 +220,6 @@ class NbaApiDataSource:
             "events": events,
         }
 
-    def get_game_release(self, nba_game_id: str) -> dict[str, Any] | None:
-        """Fetch all immutable release inputs for a game in one offline operation."""
-        game = self.get_game(nba_game_id)
-        if game is None:
-            return None
-        return {**game, **self.get_game_box_score(nba_game_id)}
-
     def get_game_box_score(self, nba_game_id: str) -> dict[str, Any]:
         """Fetch box-score and period data without re-downloading play-by-play."""
         traditional = self._call_with_retry(
@@ -279,22 +252,6 @@ class NbaApiDataSource:
             "line_scores": line_scores,
         }
 
-    # -- Player ingest helpers (used by seed_players_from_nba_api job) --------
-
-    def list_active_players(self) -> list[dict[str, Any]]:
-        """Return current-season players from `commonallplayers`."""
-        df = self._call_with_retry(
-            lambda: commonallplayers.CommonAllPlayers(
-                is_only_current_season=1,
-                proxy=self._settings.proxy_url,
-                headers=self._build_headers(),
-                timeout=self._settings.timeout_seconds,
-            ).common_all_players.get_data_frame()
-        )
-        if df.empty:
-            return []
-        return df.to_dict(orient="records")
-
     def list_team_roster(self, team_trigraph: str, season: str) -> list[dict[str, Any]]:
         """Return a season roster for one team from `commonteamroster`."""
         team_id = self._trigraph_to_nba_id.get(team_trigraph)
@@ -312,24 +269,6 @@ class NbaApiDataSource:
         if df.empty:
             return []
         return df.to_dict(orient="records")
-
-    def get_player_info(self, nba_player_id: int) -> dict[str, Any] | None:
-        """Return `commonplayerinfo` row for `nba_player_id`, or None."""
-        try:
-            df = self._call_with_retry(
-                lambda: commonplayerinfo.CommonPlayerInfo(
-                    player_id=nba_player_id,
-                    proxy=self._settings.proxy_url,
-                    headers=self._build_headers(),
-                    timeout=self._settings.timeout_seconds,
-                ).common_player_info.get_data_frame()
-            )
-        except Exception as exc:  # noqa: BLE001
-            log.warning("commonplayerinfo fetch failed for %d: %s", nba_player_id, exc)
-            return None
-        if df.empty:
-            return None
-        return df.iloc[0].to_dict()
 
     # -- Internals -------------------------------------------------------------
 
@@ -366,39 +305,22 @@ class NbaApiDataSource:
         """
         attempts = max(1, self._settings.retry_attempts)
         backoff = max(0.0, self._settings.retry_backoff_seconds)
-        last_exc: Exception | None = None
-
-        for attempt in range(1, attempts + 1):
+        attempt = 1
+        while True:
             self._wait_for_rate_budget()
             self._call_timestamps.append(time.monotonic())
             try:
                 return fn()
             except requests.exceptions.HTTPError as exc:
                 status = exc.response.status_code if exc.response is not None else None
-                if status in (429, 500, 502, 503, 504) and attempt < attempts:
-                    last_exc = exc
-                    self._sleep_backoff(backoff, attempt)
-                    continue
-                raise
-            except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
-                last_exc = exc
-                if attempt < attempts:
-                    self._sleep_backoff(backoff, attempt)
-                    continue
-                raise
-            except Exception as exc:  # noqa: BLE001
-                # nba_api doesn't raise on non-2xx; non-JSON 4xx/5xx
-                # bodies surface as ValueError. Treat as transient.
-                last_exc = exc
-                if attempt < attempts:
-                    self._sleep_backoff(backoff, attempt)
-                    continue
-                raise
-
-        # Shouldn't reach here, but be explicit.
-        if last_exc is not None:
-            raise last_exc
-        raise RuntimeError("_call_with_retry exited without result or exception")
+                if status not in (429, 500, 502, 503, 504) or attempt >= attempts:
+                    raise
+            except Exception:  # noqa: BLE001
+                # Network errors and non-JSON error responses from nba_api are transient.
+                if attempt >= attempts:
+                    raise
+            self._sleep_backoff(backoff, attempt)
+            attempt += 1
 
     def _wait_for_rate_budget(self) -> None:
         """Sleep just enough to keep under the configured per-minute budget."""
