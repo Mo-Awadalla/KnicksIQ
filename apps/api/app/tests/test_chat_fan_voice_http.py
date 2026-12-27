@@ -3,7 +3,9 @@
 import httpx
 import pytest
 from app.tests.support.chat_client import plan, runtime, state, text_call, token
+from app.tests.support.play_calls import FAIL, PASS
 from app.tests.test_chat_fan_journeys import exchange
+from app.tests.test_chat_measure_set_http import seed_measure_sets
 from app.tests.test_chat_team_talk_http import talk
 
 __all__ = ["runtime"]
@@ -113,6 +115,104 @@ async def test_a_checked_comparison_is_not_discarded_for_its_figure_count(runtim
     )
     assert replies == [reply]
     assert len(requests) == 1
+
+
+async def test_a_new_take_can_reuse_two_verified_percentages(runtime):
+    first = "Hart is at 20.0% from three this season versus 40.0% last season."
+    second = "I'd use Hart as a cutter. He's at 20.0% from three after 40.0% last season."
+    replies, _ = await talk(
+        runtime,
+        [text_call(first), text_call(second), text_call("I'd bench him.")],
+        "What worries you about Hart?",
+        "What would you do with him?",
+    )
+    assert replies == [first, second]
+
+
+async def test_a_usage_opinion_can_reference_shot_attempts_but_not_invent_touches(runtime):
+    idea = "Bridges takes 10.0 field goal attempts a game. I'd run him off screens."
+    wrong = "Bridges gets 10.0 touches a game."
+    replies, _ = await talk(
+        runtime,
+        [text_call(wrong), text_call(idea)],
+        "Is Mikal being frozen out or should he just demand the ball more?",
+    )
+    assert replies == [idea]
+
+
+async def test_conditional_lineup_read_is_not_evidence_of_actual_coverage(runtime):
+    choice = "Yes, I'd still close with Hart."
+    claim = f"{choice} Teams always sag off him, so Hart screens for Brunson."
+    counter = f"{choice} In that play his defender sags off him, so Hart screens for Brunson."
+    check = "No. Whether defenders actually sag off him is something I can't verify."
+    replies, _ = await talk(
+        runtime,
+        [text_call(s) for s in (claim, FAIL, counter, PASS, check)],
+        "Would you still close with Hart if nobody respects his jumper?",
+        "Do we actually know teams leave him open?",
+    )
+    assert replies == [counter, check]
+
+
+async def test_checking_a_play_keeps_one_denial_when_the_quote_cannot_be_used(runtime):
+    choice = "I'd close with Hart and have him screen if his man sags."
+    denial = "No, we don't know that from the shot locations."
+    draft = f'{denial} "Nobody respects his jumper" was an assumption.'
+    replies, _ = await talk(
+        runtime,
+        [text_call(s) for s in (choice, PASS, draft, draft)],
+        "Would you still close with Hart if nobody respects his jumper?",
+        "Do we actually know teams leave him open?",
+    )
+    assert replies == [choice, denial]
+
+
+async def test_a_hypothetical_lineup_cannot_invent_a_stat_or_diagnosis(runtime):
+    for bad in ("Hart shoots 91% from three.", "Hart is exhausted."):
+        choice = "I'd close with Hart and have him cut behind the help."
+        await plan(runtime, [text_call(bad), text_call(choice), text_call(PASS)])
+        async with httpx.AsyncClient(
+            base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
+        ) as client:
+            reply, _ = await exchange(
+                client, token(), "Would you close with Hart if they sag off him?", 0
+            )
+        assert reply == choice
+
+
+async def test_a_failed_passing_take_keeps_the_passing_numbers(runtime):
+    await seed_measure_sets(runtime.url)
+    await plan(runtime, [text_call("Brunson averages 55.0 turnovers.")] * 2)
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
+    ) as client:
+        answer, _ = await exchange(
+            client, token(), "Would you live with Brunson's turnovers for his assists?", 0
+        )
+    assert "5.0 assists" in answer and "1.0 turnover" in answer
+    assert "55.0" not in answer and "points per game" not in answer
+
+
+async def test_passing_tradeoff_uses_turnovers_not_another_counting_stat(runtime):
+    await seed_measure_sets(runtime.url)
+    wrong = "Brunson averages 5.0 assists and 5.0 turnovers per game."
+    take = "I'd live with 5.0 assists against 1.0 turnover per game from Brunson."
+    await plan(runtime, [text_call(wrong), text_call(take)])
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
+    ) as client:
+        headers = token()
+        answer, rev = await exchange(
+            client,
+            headers,
+            "Is Brunson forcing passes or would you live with the turnovers for the assists?",
+            0,
+        )
+        assert answer == take
+        ratio, _ = await exchange(client, headers, "What's his assist to turnover ratio?", rev)
+    assert "Brunson" in ratio and "5.0" in ratio and "assists per turnover" in ratio
+    requests = (await state(runtime))["requests"]
+    assert "1.0 turnover" in requests[0]["messages"][0]["content"]
 
 
 async def test_a_repeated_sentence_does_not_cost_the_fan_the_rest_of_the_answer(runtime):

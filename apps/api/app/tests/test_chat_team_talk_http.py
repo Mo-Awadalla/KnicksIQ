@@ -63,6 +63,13 @@ async def test_the_chat_is_told_both_seasons_and_every_kind_of_record(runtime):
     [
         "Bridges is shooting 44.0% from three.",
         "Bridges is averaging 28.0 points.",  # his minutes, not his scoring
+        "Bridges is averaging 10.0 points per 36 minutes.",  # per game, not per 36
+        "Bridges' volume is flat (10.0 field goal attempts per game vs. 50.0% last season).",
+        "Bridges is at 10.0 field goal attempts a game versus 40.0% from three last year.",
+        "Bridges is at 25.0% from three vs 14.0 field goal attempts last year.",
+        "Bridges is at 10.0 FGA per game vs. 33.0 last year.",  # prior minutes
+        "In 20 games Bridges is at 10.0 FGA per game vs. 50.0% last season.",
+        "Hart is getting 8.0 touches per game.",  # points, not tracking
         "Bridges is at 25.0% true shooting.",  # his three-point percentage
         "Bridges has a plus-minus of -1.0.",  # correct magnitude, wrong sign
         "Hart averages 10.0 points and Bridges averages 8.0 points.",  # switched players
@@ -117,6 +124,12 @@ async def test_same_numbers_are_valid_for_the_right_metrics_and_players(runtime)
         "Hart is at 50.0% true shooting and 20.0% from three, "
         "versus 40.0% from three and 50.0% true shooting last season.",
         "We're 1-7 in close games, after going 6-2 last season.",
+        "Bridges takes 10.0 field goal attempts per game vs. 14.0 last season.",
+        "Bridges is at 25.0% from three on 4.0 attempts a game vs. 40.0% on 5.0 last year.",
+        "Bridges takes 10.0 field goal attempts a game. His true shooting is 50.0%.",
+        "Bridges is at 10.0 FGA vs. 14.0 last season, in 20 games.",
+        "Bridges is at 25.0% from three on 4.0 attempts, down from 40.0% last season.",
+        "Brunson has 2.0 assists against 0.0 turnovers, and last year it was 2.0 against 0.0.",
     ],
 )
 async def test_joined_rates_and_explicit_scopes_are_preserved(runtime, draft):
@@ -289,6 +302,14 @@ async def test_trimming_an_incorrect_ranking_cannot_change_the_subject(runtime):
     assert "Shamet" in replies[0] and "12.0 points" in replies[0], replies
     assert "Shamet" in replies[1] and "5 starts" in replies[1] and "15" in replies[1], replies
     assert all("Bridges" not in reply for reply in replies)
+
+
+async def test_rate_comparison_keeps_its_unit_on_the_second_number(runtime):
+    line = "Bridges is at 12.9 points per 36 minutes, down from 15.3 last season."
+    [answer], _ = await talk(
+        runtime, [text_call(line)], "How do you feel about Bridges' scoring per 36?"
+    )
+    assert answer == line
 
 
 async def test_two_unfounded_diagnoses_leave_a_comparison_and_its_limits(runtime):

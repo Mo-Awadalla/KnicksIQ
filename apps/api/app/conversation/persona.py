@@ -101,7 +101,8 @@ _STRATEGY = re.compile(
 )
 _INTERPRET = re.compile(
     r"\b(?:is (?:that|this) enough|does (?:that|this) (?:prove|show)|"
-    r"can (?:we|you) (?:conclude|infer)|what (?:can|should) we make of|"
+    r"can (?:we|you) (?:conclude|infer)|do (?:we|you) (?:actually |really )?know|"
+    r"what (?:can|should) we make of|"
     r"does that mean .{1,55} (?:best|worst|better|worse))\b",
     re.I,
 )
@@ -241,8 +242,9 @@ def discussion(
         )
     elif kind == "interpret":
         direction = (
-            "Judge the inference from the last result. Explain any missing comparison. "
-            "A short run isn't proof of improvement. Don't restate the figures."
+            "Answer directly in your own words. Don't quote either speaker. Say what the "
+            "evidence establishes and what was an assumption. A hypothetical play isn't "
+            "observed coverage. A short run isn't proof of improvement. Don't repeat the figures."
         )
     elif kind == "strategy" or followup:
         direction = (
@@ -329,8 +331,8 @@ VIOLATIONS = {
         "the move, availability or terms aren't verified. Give a conditional proposal, not news"
     ),
     "unsupported_inference": (
-        "the evidence doesn't establish what happened off the ball or who caused the outcome. "
-        "Separate observation from your read"
+        "Don't report a guess as fact. Start assumed coverage with 'If ...' and explain "
+        "your counter. Don't claim to know the cause."
     ),
     "unsupported_game": "no checked game supports that story. Stick to the basketball idea",
 }

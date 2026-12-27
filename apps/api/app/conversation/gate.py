@@ -10,7 +10,7 @@ MAX_SENTENCE_CHARS = 400
 MAX_REJECTED_CHARS = 448
 
 REFERENCE = re.compile(r"\[\[(f\d{1,3})\]\](?=([.!?])?)")
-_END = re.compile(r"[.!?\u2026]+[\"'\u201d\u2019)\]]*(?=\s|$)|\n")
+_END = re.compile(r"[.!?\u2026]+(?<!\bvs\.)[\"'\u201d\u2019)\]]*(?=\s|$)|\n", re.I)
 _DECIMAL_START = re.compile(r"(?<![\w.!?\u2026])\.$")
 _LIST_MARKER_ONLY = re.compile(r"\s*\d{1,2}[.)]")
 _LIST_MARKER = re.compile(r"^[ \t]*(?:\d{1,2}[.)]|[-*\u2022])[ \t]+", re.MULTILINE)
@@ -87,6 +87,16 @@ _SHOOTING = re.compile(
     re.IGNORECASE,
 )
 _TACTIC = re.compile(r"\b(?:two-for-one|fifty-fifty)\b", re.IGNORECASE)
+# A movement in a proposed play is not an observation about actual coverage.
+COVERAGE = re.compile(
+    r"\b(?:(?:defenses?|defenders?|opponents?|teams?|guys|they) (?:[\w']+ ){0,3}"
+    r"(?:sag\w*|back\w* off|help\w* off|play\w* off|ignor\w*|cheat\w* off|"
+    r"double(?:d|s|[- ]team\w*)?|doubling|trap\w*|blitz\w*|pack\w* the paint|"
+    r"(?:leave|leaving|left|give|giving|gave) (?:\w+ ){1,3}(?:open|space|room))|"
+    r"(?:gets?|got|getting|being|been|is|was|are|were|he's|they're) (?:[\w']+ ){0,2}"
+    r"(?:left open|wide open|doubled|trapped|beaten (?:on defense|off the dribble)))\b",
+    re.I,
+)
 _SHOT_CHOICE = re.compile(
     r"^\s*i(?: would|['’]d) (?:take|prefer|choose) the three\s*[.!?]?\s*$", re.I
 )

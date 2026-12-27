@@ -179,7 +179,7 @@ class Turn:
         async with httpx.AsyncClient(
             timeout=timeout, trust_env=False, follow_redirects=False
         ) as client:
-            if plan.route == "team":
+            if plan.route == "draft":
                 self.emit("checking", {"request_id": self.attempt.request_id})
                 if not (reply := await compose(self, client, config, messages)):
                     return "interrupted", "incomplete"

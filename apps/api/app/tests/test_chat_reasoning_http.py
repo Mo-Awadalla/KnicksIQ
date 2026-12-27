@@ -87,6 +87,7 @@ async def test_a_read_is_not_a_claim_of_observed_coverage_or_blame(chat):
         "He's taking the same number of threes a game. His percentage dipped.",
         "Maybe his role changed. Defenders might be sagging off him.",
         "I'd try to give him more touches. We can't tell if his touches have dropped.",
+        "The point is to get him a clean look before he has to put it on the floor.",
         "If the guard gets beaten off the dribble, the big can step up.",
         "Whether the looks are the same, I can't tell.",
         "I can't prove fatigue is the cause.",
@@ -290,15 +291,14 @@ async def test_a_checked_ranking_or_preference_keeps_its_reason(chat):
     ):
         assert await chat(WING, text, extraction(text, **fields)) == text
     opinion = "Hart would be my first choice. He's the best fit for me."
-    assert await chat(WING, opinion, '{"claims": []}') == opinion
+    assert await chat(WING, opinion) == opinion
     fact = "Brunson leads the team in scoring."
     mixed = f"{fact} {opinion}"
     assert await chat(WING, mixed, extraction(fact, who="Jalen Brunson")) == mixed
-    assert await chat(WING, opinion, "truncated") == opinion
     for text in (
         "Hart is scoring fewer points than last season.",
         "I can't tell who leads the league in scoring.",
         "Shamet is shooting better from three than last season.",
         "My second choice would be Hart for his rebounding.",
     ):
-        assert await chat(WING, text, '{"claims": []}') == text
+        assert await chat(WING, text) == text

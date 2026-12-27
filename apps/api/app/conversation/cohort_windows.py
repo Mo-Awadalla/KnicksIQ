@@ -8,6 +8,7 @@ from typing import Any
 
 from app.services.analyst_tools import AnalystTools
 from app.services.query_comparison_windows import WINDOW_COUNT, window_count
+from app.services.query_operations import normalize_text
 from app.services.query_resolution import ResolvedQuery
 
 _UNIT = r"(?:(?:regular season|home|road|away|team|knicks|playoff) )*(games?|appearances?)"
@@ -20,6 +21,26 @@ _EXCLUDE = re.compile(
     r"\b(?:excluding|exclude|except|without|minus|leaving out|leave out|not counting|omit|skip) "
     r"(?:(?:the|his|their) )?(?:most recent|last|latest|newest)(?: (?:one|game|appearance))?\b"
 )
+
+
+def team_trend(question: str) -> str:
+    """An unqualified team trend compares equal, adjacent stretches of games."""
+    q = normalize_text(question)
+    recent = _LAST.search(q)
+    if not recent or not recent[2].startswith("game"):
+        return question
+    focus = re.fullmatch(
+        r"(?:has|did|is|was) (?:our|the|(?:the )?knicks) (offense|defense) "
+        r"(?:\w+ly )?(?:been |gotten |getting )?(?:better|worse|improved|declined) "
+        r"(?:(?:over|in|for) )?(?:the )?",
+        q[: recent.start()],
+    )
+    if not focus or not re.fullmatch(r"(?: or (?:do|am|did) i .*)?", q[recent.end() :]):
+        return question
+    stat = "points allowed" if focus[1] == "defense" else "points"
+    return (
+        f"Compare Knicks {stat} per game in the {recent[0]} with the preceding {recent[1]} games."
+    )
 
 
 def relative_request(q: str, saved: dict[str, Any]) -> bool:

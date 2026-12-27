@@ -40,6 +40,7 @@ _START = re.compile(
     r"\b(?:as (?:a )?starter|in (?:his |the )?starts|starts|started|starting five)\b"
 )
 _BENCH = re.compile(r"\b(?:off (?:the )?bench|as (?:a )?reserve|bench appearances?)\b")
+_ROLE_SPLIT = re.compile(r"\b(?:each role|both roles)\b")
 _PRESENCE = re.compile(
     r"\b(?:(?<!compared )with(?! (?:the )?(?:this|last|previous|prior|20\d\d)\b)|"
     r"without|missed|sits?|sat|played|plays|didn t play|did not play)\b"
@@ -47,7 +48,8 @@ _PRESENCE = re.compile(
 _MISSED = re.compile(
     r"\b(?:without player|player (?:sat out|sits out|was out|is out|did not play|"
     r"didn t play|doesn t play))\b"
-    r"|\bplayer (?:missed|misses)(?=$| (?:games?|this|last|in|at|against|on|during|for)\b)"
+    r"|\bplayer (?:missed|misses)(?=$| (?:games?|this|last|in|at|against|on|during|for|"
+    r"vs|versus|compared|and)\b)"
 )
 _PLAYED = re.compile(r"\b(?:with player|player (?:plays|played|playing|in the lineup))\b")
 _BOTH = re.compile(r"\b(?:with and without|with (?:vs|versus) without|with player and without)\b")
@@ -98,7 +100,7 @@ def _wants_cohort(q: str, saved: dict[str, Any]) -> bool:
         return bool(_STAT.search(q) or measures_in(q) or _START.search(q) or _BENCH.search(q))
     if scope.get("operation") == "player_threshold" and _REFERENCE.search(q) and _RESULTS.search(q):
         return True
-    if _START.search(q) or _BENCH.search(q):
+    if _START.search(q) or _BENCH.search(q) or _ROLE_SPLIT.search(q):
         return bool(
             _STAT.search(q) or measures_in(q) or (scope.get("player_ids") and _FOLLOW.search(q))
         )
@@ -121,6 +123,8 @@ def _limit(tools: AnalystTools, text: str) -> Answer:
 
 
 def _roles(q: str, name: str) -> tuple[Role, ...]:
+    if _ROLE_SPLIT.search(q):
+        return ("starter", "bench")
     roles: list[Role] = []
     if _START.search(q):
         roles.append("starter")

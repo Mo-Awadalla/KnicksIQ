@@ -10,6 +10,7 @@ from typing import Any, Literal
 from app.conversation import named_play, persona, tactics, team_talk
 from app.conversation.basketball import fan_request, quiz_turn, quiz_verdict
 from app.conversation.clutch_sheet import clutch_sheet
+from app.conversation.cohort_windows import team_trend
 from app.conversation.compose import Stop
 from app.conversation.domain import Exchange
 from app.conversation.facts import FactDesk
@@ -207,7 +208,7 @@ async def _subject(
 
 @dataclass
 class Plan:
-    route: Literal["team", "play", "clarification", "discussion", "conversation"]
+    route: Literal["draft", "play", "clarification", "discussion", "conversation"]
     messages: list[dict[str, Any]]
     roster: tuple[PlayerSeason, ...] = ()
     previous: Play | None = None
@@ -248,7 +249,7 @@ async def plan(
         return f"{verdict} {publication.checked([fact])}"
 
     request = fan_request(message)
-    question = request.question
+    question = request.question if request.premise else team_trend(request.question)
     last = history[-1] if history and history[-1].reply.status == "complete" else None
     previous = state.get("play") if last else None
     intent = None if request.premise else calculation(question, state)
@@ -348,7 +349,9 @@ async def plan(
             if basis := sheet.role_basis(message, publication.subjects):
                 return basis
         checked = found if found and found["status"] == "found" else None
-        return Plan("team", team_talk.conversation(sheet, history, message, checked))
+        return Plan(
+            "draft", team_talk.conversation(sheet, history, message, checked, publication.subjects)
+        )
 
     if found and found["status"] == "ambiguous":
         return desk.clarification or Plan(
@@ -374,6 +377,9 @@ async def plan(
         if request.premise:
             context += team_talk.PREMISE_NOTE
         discussion = persona.discussion(history, message, context, kind, tactical=tactical)
+        if previous and kind == "interpret" and discussion:
+            # Check the explanation as a whole before a retry can repeat a public prefix.
+            return Plan("draft", discussion)
         if tactical and discussion:
             play = (
                 Play.model_validate(previous)

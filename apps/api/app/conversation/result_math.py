@@ -128,7 +128,11 @@ def result_operation(question: str, *, has_comparison: bool = False) -> ResultOp
     if (
         gap
         or relative
-        and re.search(r"\b(?:than|compared|versus|vs|or|who|which|how (?:many|much))\b", q)
+        and (
+            re.search(r"\b(?:than|compared|versus|vs|who|which|how (?:many|much))\b", q)
+            or (measures or has_comparison)
+            and " or " in q
+        )
     ):
         return ResultOperation("gap", lower=lower, yes_no=yes_no)
     return None

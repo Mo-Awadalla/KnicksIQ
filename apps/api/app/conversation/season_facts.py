@@ -139,6 +139,7 @@ async def _players(
             func.sum(p.three_pointers_attempted),
             func.sum(p.rebounds),
             func.sum(p.assists),
+            func.sum(p.turnovers),
             func.sum(p.plus_minus),
         )
         .join(Player, Player.id == p.player_id)
@@ -152,12 +153,15 @@ async def _players(
         .order_by(minutes.desc(), Player.id)
     )
     players = []
-    for pid, name, pos, count, starts, mins, pts, fga, fta, made, tried, reb, ast, pm in rows:
+    for pid, name, pos, count, starts, mins, pts, fga, fta, made, tried, reb, ast, tov, pm in rows:
         metrics = {
             "points": average(pts, count),
+            "points36": average(36 * pts, mins),
+            "fga": average(fga, count),
             "minutes": average(mins, count),
             "rebounds": average(reb, count),
             "assists": average(ast, count),
+            "turnovers": average(tov, count),
             "plus_minus": average(pm, count),
             "games": count,
         }

@@ -8,6 +8,7 @@ from typing import Any
 
 from app.conversation.domain import Exchange
 from app.conversation.gate import roster_question
+from app.conversation.measure_request import COUNTS, measures_in
 from app.conversation.persona import FAN_VOICE, facts_note
 from app.conversation.stat_sheet import Sheet
 from app.services.query_operations import normalize_text
@@ -15,9 +16,11 @@ from app.services.query_operations import normalize_text
 PROMPT = (
     FAN_VOICE
     + """
-Use evidence only when it helps. A preference is yours; a statistical lead needs a \
-checked comparison. Box scores show results, not touches, shot location, shot quality, \
-who was guarding whom or health. Give advice as a proposal, not a claim about past plays.
+Give your take. Separate what happened from what you'd try. For example:
+Not: "His minutes prove the coach trusts him." Instead: "He's still playing big minutes. \
+I'd keep him out there for his passing."
+Not: "They trap him every time." Instead: "If they bring two, I'd hit the roller early \
+and make the weak side choose."
 
 Use the figures with their original labels. Compare one measure at a time across seasons. \
 A final margin isn't a clutch sample. Averages mix starts and bench games unless marked. \
@@ -66,12 +69,6 @@ RECHECK = (
     "and where the evidence stops, without replaying the answer."
 )
 _ASKS_AGAIN = re.compile(r"\b(?:numbers?|stats?|again|how much|how many)\b", re.I)
-_REASONING = re.compile(
-    r"\b(?:prove|proof|evidence|back (?:it|that) up|why|explain|reasoning|"
-    r"what makes you (?:say|think)|what are you basing|based on)\b",
-    re.I,
-)
-_RATE = re.compile(r"\d+\.\d+(?=%)")
 
 
 def challenged(message: str) -> bool:
@@ -79,19 +76,14 @@ def challenged(message: str) -> bool:
 
 
 def repeats(text: str, earlier: str, message: str) -> list[str]:
-    """Two percentages from the last reply, said again to a fan who asked something else."""
-    said = set(_RATE.findall(text)) & set(_RATE.findall(earlier))
-    if len(said) < 2 or _ASKS_AGAIN.search(message):
+    """Reusing evidence is fine. Replaying the same answer isn't."""
+    if (
+        text.count("%") < 2
+        or _ASKS_AGAIN.search(message)
+        or normalize_text(text) != normalize_text(earlier)
+    ):
         return []
-    if _REASONING.search(message):
-        if normalize_text(text) != normalize_text(earlier):
-            return []
-        return ["Explain how the evidence supports your take, not just the same figures again."]
-    given = " and ".join(f"{rate}%" for rate in sorted(said))
-    return [
-        f"You already gave {given} in your last reply. Leave them out and answer what they "
-        "just asked. If your last reply already covers it, add something new or say it plainly."
-    ]
+    return ["You already gave that answer. Address the follow-up rather than repeating it."]
 
 
 _GARBLED = re.compile(
@@ -142,25 +134,71 @@ def last_subjects(sheet: Sheet, history: tuple[Exchange, ...], message: str) -> 
     return ()
 
 
+_TURNOVERS = re.compile(rf"\b(?:{COUNTS['turnovers']})\b", re.I)
+
+
+def passing_line(sheet: Sheet, subjects: Sequence[str], question: str) -> str:
+    """The same checked evidence for the writer and for a rejected passing take."""
+    if sheet.rules or len(subjects) != 1 or not _TURNOVERS.search(question):
+        return ""
+    if {m.key for m in measures_in(question)} != {"assists", "turnovers"}:
+        return ""
+    name = subjects[0]
+    now, last = sheet.players[name]
+    if not now.player:
+        return ""
+    line = (
+        f"{name} averages {now.values['assists']} assists and {now.values['turnovers']} "
+        f"turnovers per game this season ({now.player.games} games)."
+    )
+    if last.player:
+        line += (
+            f" Last season it was {last.values['assists']} assists and "
+            f"{last.values['turnovers']} turnovers per game."
+        )
+    return line + " Those are all turnovers, not just bad passes."
+
+
 def conversation(
-    sheet: Sheet, history: tuple[Exchange, ...], message: str, found: dict[str, Any] | None
+    sheet: Sheet,
+    history: tuple[Exchange, ...],
+    message: str,
+    found: dict[str, Any] | None,
+    subjects: tuple[str, ...],
 ) -> list[dict[str, Any]]:
     if roster_question(message):
         roster = ", ".join(sheet.players)
         system = (
             f"{FAN_VOICE}\n{sheet.team[0].text}\nKnicks in this sample: {roster}.\n"
             "This is a hypothetical, not a report. Pick someone outside that list if asked "
-            "for a target. Lead with who you'd pick and why in the same sentence. Show how "
-            "he'd help on one possession. Save cost for questions about the return."
+            "for a target. Instead of 'They're shopping him because he can't defend', try "
+            "'I'd make the offer for his passing. I'd use him to pick apart a trap.'"
+        )
+    elif passing := passing_line(sheet, subjects, message):
+        system = (
+            f"{PROMPT}\n\n{passing}\nGive your take on the tradeoff in two sentences. "
+            "The counts don't show intent. Don't calculate a ratio from rounded averages."
         )
     else:
         system = (
             f"{PROMPT}{sheet.rules}\n\n{sheet.text}\n\n"
-            "For a quick question, write a text message, usually around 50 words. "
-            "Pick the most telling fact, then give your take. Don't turn a shooting dip into "
-            "a claim about how a player is used. Say what you'd try, not what you imagine "
-            "you've seen. Only go longer for a detailed question."
+            "Answer like a short text. A useful distinction: 'His shot is down. I'd look "
+            "at the quality of the looks first' rather than 'His shot is down because "
+            "the looks are worse.' Use your own words."
         )
+        if len(subjects) == 1 and not sheet.rules:
+            name = subjects[0]
+            system += (
+                "\nShot attempts aren't touches. We don't track touches or play calls. "
+                "If the fan asks about a rate, give the relevant figures with their units "
+                "and say whether they change your take."
+            )
+            for period, line in zip(("This", "Last"), sheet.players[name], strict=True):
+                if line.player:
+                    system += (
+                        f"\n{period} season, {name}: {line.values['fga']} field goal attempts "
+                        f"per game, {line.values['points36']} points per 36 minutes."
+                    )
     if history and challenged(message):
         system += "\n" + RECHECK
     messages: list[dict[str, Any]] = [{"role": "system", "content": system}]

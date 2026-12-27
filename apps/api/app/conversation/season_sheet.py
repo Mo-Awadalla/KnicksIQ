@@ -47,8 +47,8 @@ def _player(player: PlayerSeason) -> Line:
             role += f", with {player.starts} starts"
     line = (
         f"{shot}{m['points']} points, {m['minutes']} minutes, "
-        f"{m['rebounds']} rebounds, {m['assists']} assists, plus-minus "
-        f"{m['plus_minus']:+} a game in {player.games} games, {role}"
+        f"{m['rebounds']} rebounds, {m['assists']} assists, {m['turnovers']} turnovers, "
+        f"plus-minus {m['plus_minus']:+} a game in {player.games} games, {role}"
     )
     return Line(line, m, player=player)
 

@@ -133,7 +133,10 @@ class Publication:
         facts: Mapping[str, PublishedClaim],
         lexicon: EntityNames,
         fan_messages: Iterable[str] = (),
+        *,
+        review_coverage: bool = False,
     ) -> None:
+        self.review_coverage = review_coverage
         self.facts = facts
         self.lexicon = lexicon
         self.fan_messages = list(fan_messages)
@@ -269,7 +272,7 @@ class Publication:
             return self._violation("unsupported_quote", "none", draft)
         if unverified_move(checked, self.fan_messages[-1] if self.fan_messages else ""):
             return self._violation("unsupported_transaction", "none", draft)
-        if not self.sheet and unsupported_inference(checked):
+        if not self.sheet and unsupported_inference(checked, review_coverage=self.review_coverage):
             return self._violation("unsupported_inference", "none", draft)
         claims = [self.facts[ref] for ref in dict.fromkeys(refs)]
         if not claims and unverified_game(checked):

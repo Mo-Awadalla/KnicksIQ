@@ -141,6 +141,27 @@ async def test_the_rate_after_a_role_split_cannot_change_the_games(client):
     assert "26.5 points per 36" in rate and "2 appearances" in rate and "bench" in rate, rate
 
 
+async def test_missed_and_played_each_keep_their_record(client):
+    headers = token()
+    _, rev = await exchange(client, headers, "How many points did Brunson score this season?", 0)
+    split, _ = await exchange(
+        client, headers, "What's the record in games he missed versus games he played?", rev
+    )
+    assert "without Jalen Brunson" in split and "1 win and 0 losses" in split, split
+    assert "with Jalen Brunson" in split and "2 wins and 2 losses" in split, split
+
+
+async def test_each_role_means_starter_and_reserve_not_a_full_season(client):
+    headers = token()
+    _, rev = await exchange(client, headers, "What was Brunson's PPG this season?", 0)
+    split, _ = await exchange(
+        client, headers, "Can you back that up with his scoring in each role?", rev
+    )
+    assert "starter" in split and "15.0 points per game" in split, split
+    assert "bench" in split and "25.0 points per game" in split, split
+    assert "2 appearances" in split and "4 appearances" not in split, split
+
+
 async def test_roles_narrow_the_previous_measure_not_the_entire_roster(client):
     headers = token()
     _, rev = await exchange(client, headers, "What are Brunson's points per game this season?", 0)

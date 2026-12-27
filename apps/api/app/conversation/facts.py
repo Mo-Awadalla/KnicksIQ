@@ -194,6 +194,12 @@ class FactDesk:
 
     async def lookup(self, question: str, *, request: Request | None = None) -> dict[str, Any]:
         question = spell_out_dates(" ".join(question.split())[:MAX_QUESTION_CHARS])
+        question = re.sub(
+            r"\b(?:at|in) (?:the )?(?:garden|msg|madison square garden)\b",
+            "at home",
+            question,
+            flags=re.I,
+        )
         if not question:
             return {"status": "error", "error": "invalid arguments: a question is required"}
         self.lookups += 1

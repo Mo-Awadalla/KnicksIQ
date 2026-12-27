@@ -111,6 +111,19 @@ async def test_clarify_an_unnamed_subject_and_distinguish_a_future_trade_from_a_
         assert take == proposal
 
 
+async def test_checking_a_hypothetical_premise_is_not_another_play(runtime):
+    choice = "I'd close with Towns. If his man leaves, he can shoot."
+    answer = "No. That was a possibility, not a recorded defensive assignment."
+    await plan(runtime, [text_call(choice), text_call(PASS), text_call(answer)])
+    async with connect(runtime) as client:
+        headers = token()
+        _, rev = await exchange(
+            client, headers, "Would you still close with Towns if nobody respects his jumper?", 0
+        )
+        check, _ = await exchange(client, headers, "Do we actually know teams leave him open?", rev)
+    assert check == answer
+
+
 async def test_explaining_a_discovery_preserves_the_subject_for_the_next_five_turns(runtime):
     engine = create_async_engine(runtime.url)
     try:
