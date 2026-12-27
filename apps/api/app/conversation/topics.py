@@ -208,7 +208,7 @@ async def _subject(
 
 @dataclass
 class Plan:
-    route: Literal["team", "play", "clarification", "discussion", "conversation"]
+    route: Literal["draft", "play", "clarification", "discussion", "conversation"]
     messages: list[dict[str, Any]]
     roster: tuple[PlayerSeason, ...] = ()
     previous: Play | None = None
@@ -350,7 +350,7 @@ async def plan(
                 return basis
         checked = found if found and found["status"] == "found" else None
         return Plan(
-            "team", team_talk.conversation(sheet, history, message, checked, publication.subjects)
+            "draft", team_talk.conversation(sheet, history, message, checked, publication.subjects)
         )
 
     if found and found["status"] == "ambiguous":
@@ -377,6 +377,9 @@ async def plan(
         if request.premise:
             context += team_talk.PREMISE_NOTE
         discussion = persona.discussion(history, message, context, kind, tactical=tactical)
+        if previous and kind == "interpret" and discussion:
+            # Check the explanation as a whole before a retry can repeat a public prefix.
+            return Plan("draft", discussion)
         if tactical and discussion:
             play = (
                 Play.model_validate(previous)

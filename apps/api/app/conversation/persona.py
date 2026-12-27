@@ -242,9 +242,9 @@ def discussion(
         )
     elif kind == "interpret":
         direction = (
-            "Say what the evidence establishes. A hypothetical play isn't an observation "
-            "of how a team defended. A short run isn't proof of improvement. "
-            "Don't restate the figures."
+            "Answer directly in your own words. Don't quote either speaker. Say what the "
+            "evidence establishes and what was an assumption. A hypothetical play isn't "
+            "observed coverage. A short run isn't proof of improvement. Don't repeat the figures."
         )
     elif kind == "strategy" or followup:
         direction = (
@@ -331,8 +331,8 @@ VIOLATIONS = {
         "the move, availability or terms aren't verified. Give a conditional proposal, not news"
     ),
     "unsupported_inference": (
-        "the evidence doesn't establish what happened off the ball or who caused the outcome. "
-        "Separate observation from your read"
+        "Don't report a guess as fact. Start assumed coverage with 'If ...' and explain "
+        "your counter. Don't claim to know the cause."
     ),
     "unsupported_game": "no checked game supports that story. Stick to the basketball idea",
 }

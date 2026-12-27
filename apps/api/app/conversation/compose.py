@@ -1,4 +1,4 @@
-"""Write a whole reply about the team in private, check it, and only then show it."""
+"""Check a whole opinion or explanation before showing it to the fan."""
 
 from __future__ import annotations
 
@@ -43,7 +43,11 @@ async def compose(
     earlier = (history[-1].reply.text or "") if history else ""
     previous = normalize_text(earlier) if team_talk.challenged(turn.attempt.message) else ""
     while drafts < PRIVATE_ATTEMPTS:
-        offer = quality.tool_rounds < limits.analyst_max_tool_rounds and not drafts
+        offer = (
+            sheet is not None
+            and not drafts
+            and quality.tool_rounds < limits.analyst_max_tool_rounds
+        )
         try:
             completion, said, _ = await turn.call(client, config, messages, offer, private=True)
         except (Stop, ProviderError):
@@ -102,9 +106,13 @@ async def compose(
         # An unpublished answer isn't conversation history. Replaying it as an
         # assistant turn makes the writer apologize for things the fan never saw.
         messages.append(team_talk.rewrite_note(unusable, style, corrections))
-    if best or not sheet:
+    if not sheet:
         return best
-    fallback = sheet.fallback(turn.publication.subjects)
+    subjects = turn.publication.subjects
+    passing = team_talk.passing_line(sheet, subjects, turn.attempt.message)
+    if best and (not passing or "turnover" in best.lower()):
+        return best
+    fallback = passing or sheet.fallback(subjects)
     if previous and (not fallback or normalize_text(fallback) == previous):
         limit = sheet.qualification()
         if normalize_text(limit) == previous:

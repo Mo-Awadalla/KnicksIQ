@@ -10,7 +10,20 @@ import re
 from collections.abc import Sequence
 from typing import Any, NamedTuple
 
-from app.conversation.stat_sheet import STATS, Sheet, unqualified
+from app.conversation.stat_sheet import Sheet, unqualified
+
+STATS = {
+    "three_pct": "three-point percentage",
+    "threes": "three-point attempts",
+    "ts": "true shooting",
+    "points": "points a game",
+    "minutes": "minutes a game",
+    "rebounds": "rebounds a game",
+    "assists": "assists a game",
+    "turnovers": "turnovers a game",
+    "plus_minus": "plus-minus",
+    "games": "games",
+}
 
 _GROUPS = {"everyone", "starters", "bench"}
 _RELATIONS = {"highest", "lowest", "above", "below", "only_up", "only_down"}
@@ -42,7 +55,8 @@ if the reply doesn't say or clearly mean one of these stats. Most replies have n
 - quote: copy the exact ranking clause from the reply, including the player and stat if named.
 - who: a player's full name, or "team".
 - stat for a player: three_pct, threes (attempts), ts (true shooting), points, minutes, rebounds, \
-assists, plus_minus. For the team: record, clutch_record, close_record (final margin within five), \
+assists, turnovers, plus_minus. For the team: record, clutch_record, close_record (final margin \
+within five), \
 blowout_record, home_record, road_record, \
 last10_record, winning_teams_record.
 - season: "now", "last", or "change" when it is about who rose or fell the most.
@@ -296,7 +310,7 @@ _RANK = re.compile(
 )
 _METRIC = re.compile(
     r"\b(?:(?P<points>scor(?:ing|es?|ers?)|points|ppg)|(?P<rebounds>rebound(?:s|ing)?|boards)|"
-    r"(?P<assists>assists?)|(?P<minutes>minutes)|(?P<ts>true shooting)|"
+    r"(?P<assists>assists?)|(?P<turnovers>turnovers?)|(?P<minutes>minutes)|(?P<ts>true shooting)|"
     r"(?P<threes>three[- ]point attempts|threes)|(?P<three_pct>from three|three[- ]point "
     r"percentage)|(?P<plus_minus>plus[- ]minus))\b",
     re.I,

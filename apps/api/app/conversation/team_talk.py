@@ -8,6 +8,7 @@ from typing import Any
 
 from app.conversation.domain import Exchange
 from app.conversation.gate import roster_question
+from app.conversation.measure_request import COUNTS, measures_in
 from app.conversation.persona import FAN_VOICE, facts_note
 from app.conversation.stat_sheet import Sheet
 from app.services.query_operations import normalize_text
@@ -133,6 +134,31 @@ def last_subjects(sheet: Sheet, history: tuple[Exchange, ...], message: str) -> 
     return ()
 
 
+_TURNOVERS = re.compile(rf"\b(?:{COUNTS['turnovers']})\b", re.I)
+
+
+def passing_line(sheet: Sheet, subjects: Sequence[str], question: str) -> str:
+    """The same checked evidence for the writer and for a rejected passing take."""
+    if sheet.rules or len(subjects) != 1 or not _TURNOVERS.search(question):
+        return ""
+    if {m.key for m in measures_in(question)} != {"assists", "turnovers"}:
+        return ""
+    name = subjects[0]
+    now, last = sheet.players[name]
+    if not now.player:
+        return ""
+    line = (
+        f"{name} averages {now.values['assists']} assists and {now.values['turnovers']} "
+        f"turnovers per game this season ({now.player.games} games)."
+    )
+    if last.player:
+        line += (
+            f" Last season it was {last.values['assists']} assists and "
+            f"{last.values['turnovers']} turnovers per game."
+        )
+    return line + " Those are all turnovers, not just bad passes."
+
+
 def conversation(
     sheet: Sheet,
     history: tuple[Exchange, ...],
@@ -147,6 +173,11 @@ def conversation(
             "This is a hypothetical, not a report. Pick someone outside that list if asked "
             "for a target. Instead of 'They're shopping him because he can't defend', try "
             "'I'd make the offer for his passing. I'd use him to pick apart a trap.'"
+        )
+    elif passing := passing_line(sheet, subjects, message):
+        system = (
+            f"{PROMPT}\n\n{passing}\nGive your take on the tradeoff in two sentences. "
+            "The counts don't show intent. Don't calculate a ratio from rounded averages."
         )
     else:
         system = (

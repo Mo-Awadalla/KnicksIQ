@@ -6,29 +6,18 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from app.conversation.gate import _unbound_number, roster_question
+from app.conversation.gate import COVERAGE, _unbound_number, roster_question
 from app.conversation.season_facts import PlayerSeason, Record, SeasonFacts
 from app.services.player_identity import mentions, named_players
 
 MIN_THREES = 50
-STATS = {
-    "three_pct": "three-point percentage",
-    "threes": "three-point attempts",
-    "ts": "true shooting",
-    "points": "points a game",
-    "minutes": "minutes a game",
-    "rebounds": "rebounds a game",
-    "assists": "assists a game",
-    "plus_minus": "plus-minus",
-    "games": "games",
-}
 _RATES = {"three_pct", "ts", "fg_pct", "opponent_fg_pct"}
 _NUMBER = re.compile(
     r"(?<![\w.])(?P<sign>[+-])?(?P<value>\d+(?:\.\d+)?)(?![\w]|\.\d)(?P<percent>%)?"
 )
 _RECORD = re.compile(r"(?<![\w.])\d+-\d+(?![\w]|-\d)")
 _PAST = re.compile(
-    r"\blast (?:season|year)|\ba year ago\b|\b(?:from|after|versus|vs\.?|against) "
+    r"\blast (?:season|year)|\ba year ago\b|\b(?:from|after|versus|vs\.?) "
     r"(?:about |around |a |his )?(?=[+-]?\d)",
     re.I,
 )
@@ -55,28 +44,34 @@ _UNIT = re.compile(
     r"\s+(?:(?P<three_pct>from (?:three|deep|3))|(?P<ts>true shooting|TS)|"
     r"(?P<points36>points? per 36)|(?P<fga>field goal attempts?|fga)|(?P<touches>touches)|"
     r"(?P<minutes>minutes?)|(?P<points>points?|ppg)|(?P<rebounds>rebounds?|boards?)|"
-    r"(?P<assists>assists?)|(?P<games>games?)|(?P<starts>starts?)|(?P<threes>threes))\b",
+    r"(?P<assists>assists?)|(?P<turnovers>turnovers?)|(?P<games>games?)|"
+    r"(?P<starts>starts?)|(?P<threes>threes))\b",
     re.I,
 )
 _PLUS_MINUS = re.compile(r"\bplus[- ]minus(?: (?:is|of|at))? $", re.I)
 _RECORD_BOUNDARY = re.compile(r"\d+-\d+|[,;]| and ", re.I)
 
 
-def _compared_rates(text: str) -> dict[int, tuple[str, int]]:
-    """An omitted unit repeats the corresponding current rate."""
-    per36 = "per 36" in text
-    if not (per36 or text.count("%") >= 2) or not (split := _PAST.search(text)):
+def _compared_rates(text: str) -> dict[int, tuple[str, int]] | None:
+    """Pair matching units across seasons. A percentage can't stand in for a count."""
+    if not (split := _PAST.search(text)):
         return {}
     now, last = [], []
     for number in _NUMBER.finditer(text):
-        if number["percent"] or per36 and "." in number[0]:
-            (now if number.start() < split.start() else last).append(number)
+        if number[0] == "36" and text[: number.start()].lower().endswith("per "):
+            continue
+        (now if number.start() < split.start() else last).append(number)
     if len(now) != len(last):
-        return {}
+        # Extra sample sizes or attempts don't change the rates being compared.
+        rates = [n for n in now if n["percent"]]
+        prior = [n for n in last if n["percent"]]
+        now, last = (rates, prior) if rates and prior else (now[-1:], last[:1])
     pairs = {}
-    for current, previous in zip(now, last, strict=True):
+    for current, previous in zip(now, last, strict=False):
+        if current["percent"] != previous["percent"]:
+            return None
         unit = _UNIT.match(text, current.end())
-        if unit and (unit.lastgroup in _RATES or unit.lastgroup == "points36"):
+        if unit and unit.lastgroup:
             pairs[current.start()] = (unit.lastgroup, 0)
             pairs[previous.start()] = (unit.lastgroup, 1)
     return pairs
@@ -104,17 +99,11 @@ _MAKES = re.compile(r"\bmak(?:es|ing) (?:\w+ )?(?:fewer|more|less)\b", re.I)
 # Percentages, starts and minutes describe outcomes, not assignments, coverage or fault.
 _INFERENCE = re.compile(
     r"\b(?:"
-    # Role and defensive attention.
+    # Role.
     r"(?:roles?|usage|responsibilities|assignment) (?:[\w']+ ){0,3}"
     r"(?:chang\w*|different|same|unchanged|steady|stable|shr\w*|grew|expanded|reduced|cut)|"
     r"(?:same|different|new|smaller|bigger|reduced|expanded|unchanged) (?:\w+ )?roles?|"
     r"not (?:his|their|the|a change in (?:his|their)) roles?|"
-    r"(?:defenses?|defenders?|opponents?|teams?|guys|they) (?:[\w']+ ){0,3}"
-    r"(?:sag\w*|back\w* off|help\w* off|play\w* off|ignor\w*|cheat\w* off|"
-    r"double(?:d|s|[- ]team\w*)?|doubling|trap\w*|blitz\w*|pack\w* the paint|"
-    r"(?:leave|leaving|left|give|giving|gave) (?:\w+ ){1,3}(?:open|space|room))|"
-    r"(?:gets?|got|getting|being|been|is|was|are|were|he's|they're) (?:[\w']+ ){0,2}"
-    r"(?:left open|wide open|doubled|trapped|beaten (?:on defense|off the dribble))|"
     # Shot difficulty, as distinct from conversion.
     r"(?:more|fewer|less|same|extra) (?:touches|(?:late[- ]clock|contested) shots)|"
     r"(?:touches|mid[- ]?range (?:shooting|efficiency)|rim (?:shooting|finishing)) "
@@ -138,7 +127,8 @@ _INFERENCE = re.compile(
     re.I,
 )
 _QUALIFIED = re.compile(
-    r"\b(?:if|maybe|might|could|may|would|probably|possibly|perhaps|seems?|suspect|"
+    r"\b(?:if(?! anything\b)|whether|maybe|might|could|may|would|probably|possibly|"
+    r"perhaps|seems?|suspect|"
     r"i'd|i wouldn't|can (?:get|be|give|leave)|i (?:don't )?(?:think|guess|believe|bet)|"
     r"my (?:guess|read|take|hunch)|(?:goal|point|plan|idea|aim) is to|"
     r"(?:can't|cannot|couldn't|don't|doesn't|won't|wouldn't|not|never) "
@@ -168,8 +158,8 @@ def unqualified(text: str, claim: re.Pattern[str]) -> bool:
     return False
 
 
-def unsupported_inference(text: str) -> bool:
-    return unqualified(text, _INFERENCE)
+def unsupported_inference(text: str, *, review_coverage: bool = False) -> bool:
+    return unqualified(text, _INFERENCE) or (not review_coverage and unqualified(text, COVERAGE))
 
 
 _ACQUIRE = re.compile(
@@ -178,7 +168,7 @@ _ACQUIRE = re.compile(
 
 
 _MOVED = re.compile(
-    r"\b(?P<stat>minutes|scoring|rebounds|rebounding|boards|assists|passing|"
+    r"\b(?P<stat>minutes|scoring|rebounds|rebounding|boards|assists|passing|turnovers|"
     r"true shooting|plus-minus)"
     r"(?: (?:is|are|has|have|been|getting|keep|also|still|all|really|just|way|well|even))* "
     r"(?:(?P<down>down|slid|slipped|slipping|dropped|dropping|fallen|fell|shrunk|shrinking|squeezed|cut)"
@@ -217,7 +207,7 @@ class Line:
         if self.player and metric == "bench_games":
             return value == self.player.games - self.player.starts
         return any(
-            (key == metric or not metric and key not in {"points36", "fga"})
+            (key == metric or not metric and key not in {"points36", "fga", "turnovers"})
             and (not match["percent"] or key in _RATES)
             and abs(actual - value) <= rounding
             for key, actual in self.values.items()
@@ -342,6 +332,8 @@ class Sheet:
                 return False
         rest = _LABELS.sub(" ", _RECORD.sub(" ", sentence))
         paired = _compared_rates(rest) if past and len(set(named)) == 1 else {}
+        if paired is None:
+            return False
         for match in _NUMBER.finditer(rest):
             unit = _UNIT.match(rest, match.end())
             metric = unit.lastgroup if unit else None
