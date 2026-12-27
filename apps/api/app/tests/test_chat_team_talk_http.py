@@ -64,6 +64,10 @@ async def test_the_chat_is_told_both_seasons_and_every_kind_of_record(runtime):
         "Bridges is shooting 44.0% from three.",
         "Bridges is averaging 28.0 points.",  # his minutes, not his scoring
         "Bridges is averaging 10.0 points per 36 minutes.",  # per game, not per 36
+        "Bridges' volume is flat (10.0 field goal attempts per game vs. 50.0% last season).",
+        "Bridges is at 10.0 field goal attempts a game versus 40.0% from three last year.",
+        "Bridges is at 25.0% from three vs 14.0 field goal attempts last year.",
+        "Bridges is at 10.0 FGA per game vs. 33.0 last year.",  # prior minutes
         "Hart is getting 8.0 touches per game.",  # points, not tracking
         "Bridges is at 25.0% true shooting.",  # his three-point percentage
         "Bridges has a plus-minus of -1.0.",  # correct magnitude, wrong sign
@@ -119,6 +123,9 @@ async def test_same_numbers_are_valid_for_the_right_metrics_and_players(runtime)
         "Hart is at 50.0% true shooting and 20.0% from three, "
         "versus 40.0% from three and 50.0% true shooting last season.",
         "We're 1-7 in close games, after going 6-2 last season.",
+        "Bridges takes 10.0 field goal attempts per game vs. 14.0 last season.",
+        "Bridges is at 25.0% from three on 4.0 attempts a game vs. 40.0% on 5.0 last year.",
+        "Bridges takes 10.0 field goal attempts a game. His true shooting is 50.0%.",
     ],
 )
 async def test_joined_rates_and_explicit_scopes_are_preserved(runtime, draft):

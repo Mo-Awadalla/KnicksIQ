@@ -3,7 +3,9 @@
 import httpx
 import pytest
 from app.tests.support.chat_client import plan, runtime, state, text_call, token
+from app.tests.support.play_calls import PASS
 from app.tests.test_chat_fan_journeys import exchange
+from app.tests.test_chat_measure_set_http import seed_measure_sets
 from app.tests.test_chat_team_talk_http import talk
 
 __all__ = ["runtime"]
@@ -136,6 +138,42 @@ async def test_a_usage_opinion_can_reference_shot_attempts_but_not_invent_touche
         "Is Mikal being frozen out or should he just demand the ball more?",
     )
     assert replies == [idea]
+
+
+async def test_conditional_lineup_read_is_not_evidence_of_actual_coverage(runtime):
+    choice = "Yes, I'd still close with Hart."
+    claim = f"{choice} His defender sags off him, so Hart screens for Brunson."
+    counter = f"{choice} If his defender sags off him, I'd have Hart screen for Brunson."
+    check = "No. That's the premise you gave me, not a coverage I can verify."
+    replies, _ = await talk(
+        runtime,
+        [text_call(claim), text_call(counter), text_call(PASS), text_call(check)],
+        "Would you still close with Hart if nobody respects his jumper?",
+        "Do we actually know teams leave him open?",
+    )
+    assert replies == [counter, check]
+
+
+async def test_passing_tradeoff_uses_turnovers_not_another_counting_stat(runtime):
+    await seed_measure_sets(runtime.url)
+    wrong = "Brunson averages 5.0 assists and 5.0 turnovers per game."
+    take = "I'd live with 5.0 assists and 1.0 turnover per game from Brunson."
+    await plan(runtime, [text_call(wrong), text_call(take)])
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
+    ) as client:
+        headers = token()
+        answer, rev = await exchange(
+            client,
+            headers,
+            "Is Brunson forcing passes or would you live with the turnovers for the assists?",
+            0,
+        )
+        assert answer == take
+        ratio, _ = await exchange(client, headers, "What's his assist to turnover ratio?", rev)
+    assert "Brunson" in ratio and "5.0" in ratio and "assists per turnover" in ratio
+    requests = (await state(runtime))["requests"]
+    assert "1.0 turnover" in requests[0]["messages"][0]["content"]
 
 
 async def test_a_repeated_sentence_does_not_cost_the_fan_the_rest_of_the_answer(runtime):
