@@ -157,7 +157,7 @@ async def test_conditional_lineup_read_is_not_evidence_of_actual_coverage(runtim
 async def test_passing_tradeoff_uses_turnovers_not_another_counting_stat(runtime):
     await seed_measure_sets(runtime.url)
     wrong = "Brunson averages 5.0 assists and 5.0 turnovers per game."
-    take = "I'd live with 5.0 assists and 1.0 turnover per game from Brunson."
+    take = "I'd live with 5.0 assists against 1.0 turnover per game from Brunson."
     await plan(runtime, [text_call(wrong), text_call(take)])
     async with httpx.AsyncClient(
         base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
