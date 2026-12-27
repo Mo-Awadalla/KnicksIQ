@@ -21,6 +21,7 @@ from app.evaluation.candidate_proof import (  # noqa: E402
     PREFLIGHT_PATH,
     PROOF_HEADER,
     ProofSigner,
+    RunProofKey,
     canonical_digest,
     encode_header,
     preflight_body,
@@ -38,7 +39,8 @@ from eval_scenarios_budget_support import proof_key_for
 
 
 class StageCandidate(BaseHTTPRequestHandler):
-    signer: Any = None
+    signer: ProofSigner | None = None
+    refuse_preflight = False
     on_turn: Callable[[int], None] | None = None
 
     def do_POST(self) -> None:  # noqa: N802
@@ -92,7 +94,7 @@ class StageCandidate(BaseHTTPRequestHandler):
 
     def _preflight(self, challenge: dict[str, Any]) -> None:
         signer = self.signer
-        if signer is None:
+        if signer is None or self.refuse_preflight:
             self._reply(404, {"error": {"code": "no_preflight"}}, None)
             return
         nonce = str(challenge.get("nonce") or "")
@@ -127,26 +129,34 @@ class StageCandidate(BaseHTTPRequestHandler):
         return
 
 
+def signer_of(binding: RunBinding, key: RunProofKey) -> ProofSigner:
+    return ProofSigner(
+        key,
+        run_id=binding.run_id,
+        approval_sha256=binding.approval_sha256,
+        config_sha256=binding.config_sha256,
+        scope=binding.scope,
+    )
+
+
 @contextmanager
 def candidate(
     binding: RunBinding | None = None,
     *,
     on_turn: Callable[[int], None] | None = None,
+    key: RunProofKey | None = None,
+    refuse_preflight: bool = False,
 ) -> Iterator[tuple[str, list[dict[str, Any]]]]:
     """Serve a stand-in candidate; bound to a run, it signs like the real entrypoint."""
-    signer = None
-    if binding is not None:
-        signer = ProofSigner(
-            proof_key_for(binding),
-            run_id=binding.run_id,
-            approval_sha256=binding.approval_sha256,
-            config_sha256=binding.config_sha256,
-            scope=binding.scope,
-        )
+    signer = signer_of(binding, key or proof_key_for(binding)) if binding is not None else None
     handler = type(
         "StageCandidateForRun",
         (StageCandidate,),
-        {"signer": signer, "on_turn": staticmethod(on_turn) if on_turn else None},
+        {
+            "signer": signer,
+            "on_turn": staticmethod(on_turn) if on_turn else None,
+            "refuse_preflight": refuse_preflight,
+        },
     )
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     server.requests = []  # type: ignore[attr-defined]
@@ -205,9 +215,44 @@ def service_collect(
     )
 
 
+def service_score(
+    questions: Path,
+    expectations: Path,
+    mapping: Path,
+    responses: Path,
+    config: Path,
+    announced: str,
+    output: Path,
+) -> subprocess.CompletedProcess[str]:
+    return run_cli(
+        [
+            "score",
+            "--questions",
+            str(questions),
+            "--expectations",
+            str(expectations),
+            "--mapping",
+            str(mapping),
+            "--responses",
+            str(responses),
+            "--profile",
+            "service",
+            "--run-config",
+            str(config),
+            "--run-config-sha256",
+            announced,
+            "--output",
+            str(output),
+        ],
+        cwd=output.parent,
+    )
+
+
 __all__ = [
     "StageCandidate",
     "candidate",
     "service_collect",
+    "service_score",
+    "signer_of",
     "synthetic_identity",
 ]

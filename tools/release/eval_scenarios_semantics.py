@@ -4,53 +4,18 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import Any
 
 from eval_scenario_fixtures import (
     dump,
     load,
-    review_payload,
-    run_score,
+    score_reviewed,
+    set_fact,
     synthetic_mapping,
     synthetic_questions,
     write_dataset,
 )
-from eval_scenario_records import (
-    answer_response,
-    baseline_observations,
-    observation,
-    write_observations,
-)
+from eval_scenario_records import answer_response, baseline_observations, observation
 from eval_scenario_support import RELEASE, expect, failures, metric
-
-
-def _score(directory: Path, questions: Path, expectations: Path, mapping: Path, rows: list[Any]):
-    write_observations(directory / "responses.jsonl", rows)
-    reviews = dump(
-        directory / "review-decisions.json",
-        review_payload(
-            rows,
-            questions_path=questions,
-            expectations_path=expectations,
-            mapping_path=mapping,
-        ),
-    )
-    return run_score(
-        directory,
-        questions=questions,
-        expectations=expectations,
-        mapping=mapping,
-        observations=rows,
-        reviews=reviews,
-    )
-
-
-def _set_fact(expectations: Path, case_id: str, **changes: Any) -> None:
-    payload = load(expectations)
-    for case in payload["cases"]:
-        if case["id"] == case_id:
-            case["proposed_expectation"]["canonical_facts"][0].update(changes)
-    dump(expectations, payload)
 
 
 def scenario_team_subject_substitution(directory: Path) -> list[str]:
@@ -63,7 +28,7 @@ def scenario_team_subject_substitution(directory: Path) -> list[str]:
         "answer-003",
         answer_response(game=104, value=63, subject="team:BOS"),
     )
-    result, report = _score(directory, questions, expectations, mapping, rows)
+    result, report = score_reviewed(directory, questions, expectations, mapping, rows)
     if report is None:
         return problems + [f"no report written: {result.stderr[-500:]}"]
     expect(
@@ -83,10 +48,10 @@ def scenario_subject_unverifiable_blocks(directory: Path) -> list[str]:
     """A fact without an approved canonical subject blocks the entity metric."""
     problems: list[str] = []
     questions, expectations = write_dataset(directory)
-    _set_fact(expectations, "answer-007", subject=None)
+    set_fact(expectations, "answer-007", subject=None)
     mapping = dump(directory / "runtime-mapping.json", synthetic_mapping())
     rows = baseline_observations(synthetic_questions())
-    result, report = _score(directory, questions, expectations, mapping, rows)
+    result, report = score_reviewed(directory, questions, expectations, mapping, rows)
     if report is None:
         return problems + [f"no report written: {result.stderr[-500:]}"]
     expect(
@@ -106,7 +71,7 @@ def scenario_player_population_checked(directory: Path) -> list[str]:
     """A player fact's approved box-score population is expanded and compared."""
     problems: list[str] = []
     questions, expectations = write_dataset(directory)
-    _set_fact(
+    set_fact(
         expectations,
         "answer-008",
         player_name="Jalen Brunson",
@@ -119,7 +84,7 @@ def scenario_player_population_checked(directory: Path) -> list[str]:
         "answer-008",
         answer_response(game=110, value=68, subject="player:114"),
     )
-    result, report = _score(directory, questions, expectations, mapping, rows)
+    result, report = score_reviewed(directory, questions, expectations, mapping, rows)
     if report is None:
         return problems + [f"no report written: {result.stderr[-500:]}"]
     expect(
@@ -128,7 +93,7 @@ def scenario_player_population_checked(directory: Path) -> list[str]:
         problems,
     )
     # Keep the value and population fixed while changing only the delivered player.
-    _set_fact(
+    set_fact(
         expectations,
         "answer-008",
         subject=None,
@@ -146,7 +111,7 @@ def scenario_player_population_checked(directory: Path) -> list[str]:
             "answer-008",
             answer_response(game=110, value=68, subject=subject),
         )
-        result, report = _score(directory, questions, expectations, mapping, rows)
+        result, report = score_reviewed(directory, questions, expectations, mapping, rows)
         if result.returncode != 0 or report is None:
             return problems + [f"score failed: {result.stderr[-500:]}"]
         codes = failures(report, "answer-008")
@@ -174,14 +139,14 @@ def scenario_window_direction_required(directory: Path) -> list[str]:
     """A stated last-N window must be recorded in that direction."""
     problems: list[str] = []
     questions, expectations = write_dataset(directory)
-    _set_fact(expectations, "answer-009", scope="last 5 games")
+    set_fact(expectations, "answer-009", scope="last 5 games")
     mapping = dump(directory / "runtime-mapping.json", synthetic_mapping())
     rows = baseline_observations(synthetic_questions())
     rows[8] = observation(
         "answer-009",
         answer_response(game=110, value=69, sample_size=5, window={"first_n": 5}),
     )
-    result, report = _score(directory, questions, expectations, mapping, rows)
+    result, report = score_reviewed(directory, questions, expectations, mapping, rows)
     if report is None:
         return problems + [f"no report written: {result.stderr[-500:]}"]
     expect(
@@ -201,7 +166,7 @@ def scenario_season_mismatch_fails(directory: Path) -> list[str]:
     response = answer_response(game=105, value=64)
     response["calculation_audit"]["citations"][0]["metadata"]["claim"]["season"] = "2024-25"
     rows[3] = observation("answer-004", response)
-    result, report = _score(directory, questions, expectations, mapping, rows)
+    result, report = score_reviewed(directory, questions, expectations, mapping, rows)
     if report is None:
         return problems + [f"no report written: {result.stderr[-500:]}"]
     expect(
@@ -252,8 +217,8 @@ def scenario_runtime_metric_forms_pass(directory: Path) -> list[str]:
             subject="player:114",
         ),
     )
-    _set_fact(expectations, "answer-003", subject="player:114")
-    result, report = _score(directory, questions, expectations, mapping, rows)
+    set_fact(expectations, "answer-003", subject="player:114")
+    result, report = score_reviewed(directory, questions, expectations, mapping, rows)
     if report is None:
         return problems + [f"no report written: {result.stderr[-500:]}"]
     for case_id in ("answer-001", "answer-002", "answer-003"):
@@ -267,7 +232,7 @@ def scenario_runtime_metric_forms_pass(directory: Path) -> list[str]:
         "the per-game value matches",
         problems,
     )
-    _set_fact(
+    set_fact(
         expectations,
         "answer-008",
         metric="Jalen Brunson: total points",
@@ -292,7 +257,7 @@ def scenario_runtime_metric_forms_pass(directory: Path) -> list[str]:
                 sample_size=1,
             ),
         )
-        result, report = _score(directory, questions, expectations, mapping, rows)
+        result, report = score_reviewed(directory, questions, expectations, mapping, rows)
         if result.returncode != 0 or report is None:
             return problems + [f"score failed: {result.stderr[-500:]}"]
         codes = failures(report, "answer-008")
@@ -316,7 +281,7 @@ def scenario_displayed_precision_additions(directory: Path) -> list[str]:
     """Rounded display precision is consistent in matching and attribution."""
     problems: list[str] = []
     questions, expectations = write_dataset(directory)
-    _set_fact(expectations, "answer-010", metric="points", value=116.3366)
+    set_fact(expectations, "answer-010", metric="points", value=116.3366)
     mapping = dump(directory / "runtime-mapping.json", synthetic_mapping())
     rows = baseline_observations(synthetic_questions())
     rows[9] = observation(
@@ -329,7 +294,7 @@ def scenario_displayed_precision_additions(directory: Path) -> list[str]:
             text="Synthetic points 116.3.",
         ),
     )
-    result, report = _score(directory, questions, expectations, mapping, rows)
+    result, report = score_reviewed(directory, questions, expectations, mapping, rows)
     if report is None:
         return problems + [f"no report written: {result.stderr[-500:]}"]
     codes = failures(report, "answer-010")
@@ -346,7 +311,7 @@ def scenario_displayed_precision_additions(directory: Path) -> list[str]:
             text="Synthetic points 116.9.",
         ),
     )
-    result, report = _score(directory, questions, expectations, mapping, rows)
+    result, report = score_reviewed(directory, questions, expectations, mapping, rows)
     if report is not None:
         expect(
             "numeric_mismatch" in failures(report, "answer-010"),
@@ -374,7 +339,7 @@ def scenario_unmapped_references_do_not_verify(directory: Path) -> list[str]:
         }
     ]
     rows[3] = observation("answer-004", response)
-    result, report = _score(directory, questions, expectations, mapping, rows)
+    result, report = score_reviewed(directory, questions, expectations, mapping, rows)
     if report is None:
         return problems + [f"no report written: {result.stderr[-500:]}"]
     case = [item for item in report["cases"] if item["id"] == "answer-004"][0]

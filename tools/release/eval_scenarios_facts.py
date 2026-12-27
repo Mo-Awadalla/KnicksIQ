@@ -9,8 +9,8 @@ from pathlib import Path
 from eval_scenario_fixtures import (
     dump,
     load,
-    review_payload,
     run_score,
+    score_reviewed,
     synthetic_mapping,
     synthetic_questions,
     synthetic_scoreline,
@@ -37,22 +37,8 @@ def scenario_clean(directory: Path) -> list[str]:
     observations = baseline_observations(synthetic_questions())
     for row in observations:
         row.pop("calculation_audit", None)
-    reviews = dump(
-        directory / "review-decisions.json",
-        review_payload(
-            observations,
-            questions_path=questions_path,
-            expectations_path=expectations_path,
-            mapping_path=mapping,
-        ),
-    )
-    result, report = run_score(
-        directory,
-        questions=questions_path,
-        expectations=expectations_path,
-        mapping=mapping,
-        observations=observations,
-        reviews=reviews,
+    result, report = score_reviewed(
+        directory, questions_path, expectations_path, mapping, observations
     )
     expect(result.returncode == 0, f"cli failed: {result.stderr[-800:]}", problems)
     if report is None:
@@ -97,22 +83,8 @@ def scenario_clean(directory: Path) -> list[str]:
     )
     payload["rows"]["game:0022500001"].pop("source_row")
     dump(mapping, payload)
-    dump(
-        reviews,
-        review_payload(
-            observations,
-            questions_path=questions_path,
-            expectations_path=expectations_path,
-            mapping_path=mapping,
-        ),
-    )
-    result, incomplete = run_score(
-        directory,
-        questions=questions_path,
-        expectations=expectations_path,
-        mapping=mapping,
-        observations=observations,
-        reviews=reviews,
+    result, incomplete = score_reviewed(
+        directory, questions_path, expectations_path, mapping, observations
     )
     expect(result.returncode == 0, f"cli failed: {result.stderr[-800:]}", problems)
     if incomplete is not None:

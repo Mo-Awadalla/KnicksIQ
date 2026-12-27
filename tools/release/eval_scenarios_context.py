@@ -31,13 +31,12 @@ from eval_scenario_fixtures import (
     dump,
     freeze_artifact,
     load,
-    review_payload,
-    run_score,
+    score_reviewed,
     synthetic_expectations,
     synthetic_mapping,
     synthetic_questions,
 )
-from eval_scenario_records import baseline_observations, bind_fixture_response, write_observations
+from eval_scenario_records import baseline_observations, bind_fixture_response
 from eval_scenario_support import (
     SEMANTIC_CASES,
     canonical,
@@ -125,26 +124,8 @@ def _score(
     directory: Path, questions: Path, expectations: Path, observations: list[dict[str, Any]]
 ) -> tuple[Any, dict[str, Any] | None]:
     """Score with a review bound to the exact artifacts and the same 120 responses."""
-    responses = write_observations(directory / "responses.jsonl", observations)
     mapping = dump(directory / "runtime-mapping.json", synthetic_mapping())
-    rows = [json.loads(line) for line in responses.read_text(encoding="utf-8").splitlines() if line]
-    reviews = dump(
-        directory / "review-decisions.json",
-        review_payload(
-            rows,
-            questions_path=questions,
-            expectations_path=expectations,
-            mapping_path=mapping,
-        ),
-    )
-    return run_score(
-        directory,
-        questions=questions,
-        expectations=expectations,
-        mapping=mapping,
-        observations=observations,
-        reviews=reviews,
-    )
+    return score_reviewed(directory, questions, expectations, mapping, observations)
 
 
 def _report_case(report: dict[str, Any], case_id: str) -> dict[str, Any]:

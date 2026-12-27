@@ -206,16 +206,9 @@ def main(argv: list[str] | None = None) -> int:
             )
             proof_key = key.private_key
         # Only the candidate needs the provider credential or private signing key.
-        env = clean_env(db_url, loop_enabled=args.evidence_loop)
+        env = clean_env(db_url)
         candidate_env = (
-            clean_env(
-                db_url,
-                loop_enabled=args.evidence_loop,
-                service=service,
-                proof_key=proof_key,
-            )
-            if service is not None
-            else env
+            clean_env(db_url, service=service, proof_key=proof_key) if service is not None else env
         )
         entrypoint = SERVICE_ENTRYPOINT if service is not None else DISABLED_ENTRYPOINT
 

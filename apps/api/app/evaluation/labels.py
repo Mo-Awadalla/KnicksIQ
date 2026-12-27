@@ -217,18 +217,6 @@ class LabelSet:
         return len(self.cases)
 
     @property
-    def answer_cases(self) -> tuple[ExpectationCase, ...]:
-        return tuple(case for case in self.cases if case.disposition == "answer")
-
-    @property
-    def clarify_cases(self) -> tuple[ExpectationCase, ...]:
-        return tuple(case for case in self.cases if case.disposition == "clarify")
-
-    @property
-    def refuse_cases(self) -> tuple[ExpectationCase, ...]:
-        return tuple(case for case in self.cases if case.disposition == "refuse")
-
-    @property
     def semantic_cases(self) -> tuple[ExpectationCase, ...]:
         return tuple(case for case in self.cases if case.semantic_member)
 
