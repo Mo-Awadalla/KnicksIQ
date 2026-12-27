@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from app.models.box_score import PlayerGameStat
 from app.models.game import Game
-from app.services.analyst_claim_support import team_claim
+from app.services.analyst_claim_support import team_claim, team_measure, team_totals
 from app.services.analyst_player_stats import metric_id_for
 from app.services.evidence_contracts import ToolResult, VerifiedClaim
 from app.services.query_comparison_specs import (
@@ -88,14 +88,8 @@ def _team_claims(
     """One scalar claim per requested team metric, over this group's own games."""
     spec = scope.comparison
     assert spec is not None
-    pairs = [tools.score(game) for game in games]
-    count = len(pairs)
-    wins = sum(own > other for own, other in pairs)
-    totals = {
-        "points": sum(own for own, _ in pairs),
-        "points_allowed": sum(other for _, other in pairs),
-    }
-    totals["margin"] = totals["points"] - totals["points_allowed"]
+    totals = team_totals(tools, games)
+    count = len(games)
     eligibility = _group_eligibility(scope, group, games)
     evidence = [tools.receipt(game) for game in games]
     limitations = [_COMPARISON_LIMITATION]
@@ -106,20 +100,15 @@ def _team_claims(
         )
     claims: list[VerifiedClaim] = []
     for metric in team_claim_metrics(spec):
+        value, unit, numerator = team_measure(totals, metric)
+        per_game = metric.endswith("_per_game")
         if metric in {"wins", "losses"}:
             won = metric == "wins"
-            value: float | int = wins if won else count - wins
-            unit, numerator, decimals = metric, None, 0
             statement = (
                 f"{group.label}: {value} {'win' if won else 'loss'}(s) in {count} archived game(s)."
             )
         else:
-            per_game = metric.endswith("_per_game")
-            component = metric[: -len("_per_game")] if per_game else metric
-            numerator = totals[component]
-            value = round(numerator / count, 1) if per_game else numerator
-            unit = "points per game" if per_game else "points"
-            decimals = 1 if per_game else 0
+            component = metric.removesuffix("_per_game")
             label = _COMPONENT_LABELS[component]
             if component == "margin":
                 statement = (
@@ -145,7 +134,7 @@ def _team_claims(
                 games=games,
                 evidence=evidence,
                 numerator=numerator,
-                decimals=decimals,
+                decimals=1 if per_game else 0,
                 eligibility=dict(eligibility),
                 filters=_group_filters(scope, group),
                 window=_group_window(scope, group, games),
@@ -266,20 +255,6 @@ _PERCENTAGE_COLUMNS = {
     "three_point_percentage": ("three_pointers_made", "three_pointers_attempted"),
     "free_throw_percentage": ("free_throws_made", "free_throws_attempted"),
 }
-
-
-def player_claim_metrics(spec: ComparisonSpec) -> frozenset[str]:
-    """The exact metric ids one player group of this comparison can carry.
-
-    `_player_claim` reads the same rules, so claim relevance validates against what the
-    comparison emits instead of a list of every stat a player claim might ever name.
-    """
-    if spec.stat is None:
-        aggregation = spec.aggregation or "average"
-        return frozenset({f"{spec.metric or 'points'}:{aggregation}"})
-    if STAT_REGISTRY[spec.stat].kind in {"count", "minutes"}:
-        return frozenset({f"{spec.stat}:average", f"{spec.stat}:total"})
-    return frozenset({metric_id_for(spec.stat)})
 
 
 def _player_claim(

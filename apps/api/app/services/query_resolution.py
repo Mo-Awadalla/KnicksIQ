@@ -24,6 +24,7 @@ from app.services.query_comparison_windows import (
 from app.services.query_comparisons import all_star_break, appearance_window, resolve_comparison
 from app.services.query_operation_decisions import classify_operation
 from app.services.query_operations import (
+    CLOSEST_GAME,
     Operation,
     RequestedAggregation,
     RequestedMeasure,
@@ -52,7 +53,6 @@ from app.services.season_scope import (
     season_filter,
 )
 from app.services.team_aliases import team_ids_in_text
-from app.services.team_scope import best_defensive_game, closest_games
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -98,19 +98,6 @@ class ResolvedQuery(BaseModel):
             and self.operation in {None, "player_metric", "player_threshold"}
         )
 
-    def retrieval_filters(self) -> dict[str, object]:
-        filters: dict[str, object] = {
-            "player_ids": self.player_ids,
-            "team_ids": self.team_ids,
-            "game_ids": self.game_ids,
-            "periods": self.periods,
-            "season_types": phase_values(self.season_type),
-            "dates": [],
-        }
-        if self.date_start and self.date_end and self.date_start == self.date_end:
-            filters["dates"] = [self.date_start.isoformat()]
-        return filters
-
     def planner_filters(self) -> dict[str, list[object]]:
         """Return the exact filter schema shared by lexical and dense retrieval."""
         return {
@@ -125,13 +112,6 @@ class ResolvedQuery(BaseModel):
             "periods": list(self.periods),
             "season_types": phase_values(self.season_type),
         }
-
-
-UNSUPPORTED_OPERATION = (
-    "This archive answers records, win and loss counts, season totals and averages, "
-    "largest win and loss margins, losing and winning streaks, and score-margin swings; "
-    "it cannot answer that specific ranking."
-)
 
 
 async def _active_release(
@@ -303,12 +283,21 @@ async def resolve_query(
             )
         ]
         descriptive_reference = True
-    closest = closest_games(q, candidates)
-    if closest is not None:
-        candidates = closest
+    if candidates and CLOSEST_GAME.search(q):
+        margin = min(abs(g.home_score - g.away_score) for g in candidates)
+        candidates = [g for g in candidates if abs(g.home_score - g.away_score) == margin]
         descriptive_reference = True
-    if "best defensive game" in q and candidates:
-        candidates = [best_defensive_game(candidates)]
+    if candidates and "best defensive game" in q:
+        candidates = [
+            min(
+                candidates,
+                key=lambda g: (
+                    g.away_score if g.home_team_id == "NYK" else g.home_score,
+                    g.game_date,
+                    g.id,
+                ),
+            )
+        ]
         descriptive_reference = True
     if "overtime game" in q and game_ids:
         overtime_ids = set(

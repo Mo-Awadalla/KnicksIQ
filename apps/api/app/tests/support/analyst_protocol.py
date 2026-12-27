@@ -1,4 +1,4 @@
-"""Redis process, seeded tools and scripted model fixtures for analyst integration."""
+"""Redis process and seeded tools for analyst integration."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import subprocess
 
 import pytest
 from app.services import analyst_budget
-from app.services.analyst_tools import AnalystTools
+from app.tests.support.analytics_workflows import prepare_tools
 from app.tests.support.player_archive import _seed_release_stats
 from redis.asyncio import Redis
 
@@ -53,8 +53,7 @@ async def local_redis(monkeypatch, tmp_path):
                 await asyncio.sleep(0.01)
             except Exception:
                 await asyncio.sleep(0.01)
-        for module in (analyst_budget,):
-            monkeypatch.setattr(module, "_redis", connection)
+        monkeypatch.setattr(analyst_budget, "_redis", connection)
         yield redis
     finally:
         await redis.aclose()
@@ -64,6 +63,4 @@ async def local_redis(monkeypatch, tmp_path):
 
 async def make_tools(db, question="Give me an interesting stat", state=None):
     release, player = await _seed_release_stats(db)
-    tools = AnalystTools(db, release, question, release.season, state or {})
-    await tools.prepare()
-    return tools, player
+    return await prepare_tools(db, release, question, state), player

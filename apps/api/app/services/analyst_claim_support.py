@@ -23,6 +23,34 @@ def margin(tools: AnalystTools, game: Game) -> int:
     return own - other
 
 
+def team_totals(tools: AnalystTools, games: list[Game]) -> dict[str, int]:
+    """Count a selected population once, always from the Knicks' perspective."""
+    wins = points = allowed = 0
+    for game in games:
+        own, other = tools.score(game)
+        wins += own > other
+        points += own
+        allowed += other
+    return {
+        "games": len(games),
+        "wins": wins,
+        "losses": len(games) - wins,
+        "points": points,
+        "points_allowed": allowed,
+        "margin": points - allowed,
+    }
+
+
+def team_measure(totals: dict[str, int], metric: str) -> tuple[float | int, str, int | None]:
+    """Value, unit and original numerator for a score-based claim."""
+    if metric in {"wins", "losses", "games"}:
+        return totals[metric], metric, None
+    if metric.endswith("_per_game"):
+        total = totals[metric.removesuffix("_per_game")]
+        return round(total / totals["games"], 1), "points per game", total
+    return totals[metric], "points", None
+
+
 def team_claim(
     tools: AnalystTools,
     scope: ResolvedQuery,

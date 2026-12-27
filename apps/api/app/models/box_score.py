@@ -23,18 +23,7 @@ class PeriodScore(Base, TimestampMixin):
     points: Mapped[int] = mapped_column(Integer)
 
 
-class TeamGameStat(Base, TimestampMixin):
-    __tablename__ = "team_game_stats"
-    __table_args__ = (
-        UniqueConstraint("release_id", "game_id", "team_id"),
-        Index("ix_team_stats_release_team_game", "release_id", "team_id", "game_id"),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    release_id: Mapped[int] = mapped_column(ForeignKey("dataset_releases.id"), index=True)
-    game_id: Mapped[int] = mapped_column(ForeignKey("games.id", ondelete="CASCADE"))
-    team_id: Mapped[str] = mapped_column(ForeignKey("teams.id"))
-    points: Mapped[int] = mapped_column(Integer)
+class _BoxScoreTotals:
     field_goals_made: Mapped[int] = mapped_column(Integer, default=0)
     field_goals_attempted: Mapped[int] = mapped_column(Integer, default=0)
     three_pointers_made: Mapped[int] = mapped_column(Integer, default=0)
@@ -52,7 +41,21 @@ class TeamGameStat(Base, TimestampMixin):
     plus_minus: Mapped[int] = mapped_column(Integer, default=0)
 
 
-class PlayerGameStat(Base, TimestampMixin):
+class TeamGameStat(Base, _BoxScoreTotals, TimestampMixin):
+    __tablename__ = "team_game_stats"
+    __table_args__ = (
+        UniqueConstraint("release_id", "game_id", "team_id"),
+        Index("ix_team_stats_release_team_game", "release_id", "team_id", "game_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    release_id: Mapped[int] = mapped_column(ForeignKey("dataset_releases.id"), index=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("games.id", ondelete="CASCADE"))
+    team_id: Mapped[str] = mapped_column(ForeignKey("teams.id"))
+    points: Mapped[int] = mapped_column(Integer)
+
+
+class PlayerGameStat(Base, _BoxScoreTotals, TimestampMixin):
     __tablename__ = "player_game_stats"
     __table_args__ = (
         UniqueConstraint("release_id", "game_id", "player_id"),
@@ -69,19 +72,4 @@ class PlayerGameStat(Base, TimestampMixin):
     position: Mapped[str | None] = mapped_column(String(8))
     minutes: Mapped[float] = mapped_column(Float, default=0)
     points: Mapped[int] = mapped_column(Integer, default=0)
-    field_goals_made: Mapped[int] = mapped_column(Integer, default=0)
-    field_goals_attempted: Mapped[int] = mapped_column(Integer, default=0)
-    three_pointers_made: Mapped[int] = mapped_column(Integer, default=0)
-    three_pointers_attempted: Mapped[int] = mapped_column(Integer, default=0)
-    free_throws_made: Mapped[int] = mapped_column(Integer, default=0)
-    free_throws_attempted: Mapped[int] = mapped_column(Integer, default=0)
-    offensive_rebounds: Mapped[int] = mapped_column(Integer, default=0)
-    defensive_rebounds: Mapped[int] = mapped_column(Integer, default=0)
-    rebounds: Mapped[int] = mapped_column(Integer, default=0)
-    assists: Mapped[int] = mapped_column(Integer, default=0)
-    steals: Mapped[int] = mapped_column(Integer, default=0)
-    blocks: Mapped[int] = mapped_column(Integer, default=0)
-    turnovers: Mapped[int] = mapped_column(Integer, default=0)
-    personal_fouls: Mapped[int] = mapped_column(Integer, default=0)
-    plus_minus: Mapped[int] = mapped_column(Integer, default=0)
     player: Mapped[Player] = relationship()  # type: ignore[name-defined]  # noqa: F821

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-from app.tests.test_metric_authority import _claims, _deterministic, _seed
+from app.tests.support.analyst_archive import seed_metrics
+from app.tests.support.analytics_workflows import run_lookup
+from app.tests.support.factual_queries import grouped_claims
 
 
 async def test_assist_threshold_counts_and_describes_assists(db_session):
-    release = await _seed(
+    release = await seed_metrics(
         db_session,
         [
             ("2025-11-01", "NYK", "BOS", 110, 100),
@@ -13,10 +15,10 @@ async def test_assist_threshold_counts_and_describes_assists(db_session):
         ],
         box={"Jalen Brunson": [(35, 30, 5, 1, 3), (35, 30, 10, 1, 3), (35, 30, 12, 1, 3)]},
     )
-    _, _, result = await _deterministic(
+    _, result = await run_lookup(
         db_session, release, "How many games did Brunson have at least 10 assists?"
     )
-    claim = _claims(result)["assists:threshold"][0]
+    claim = grouped_claims(result)["assists:threshold"][0]
     assert claim["value"] == 2
     assert claim["denominator"] == 3
     assert "assists" in claim["statement"]

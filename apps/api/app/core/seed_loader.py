@@ -1,8 +1,4 @@
-"""Seed loader — reads JSON files in this directory and inserts them.
-
-Used both by the lifespan startup (when running in dev) and by tests
-to populate an in-memory database.
-"""
+"""Load the local game fixtures for the seed command and tests."""
 
 from __future__ import annotations
 
@@ -140,18 +136,18 @@ def _expand_seed_events_to_full_game(game_row: dict, events: list[dict]) -> list
     return expanded
 
 
-async def seed_teams(db: AsyncSession) -> None:
+async def seed_teams(db: AsyncSession) -> int:
     rows = _load("teams.json")
-    for row in rows:
-        db.add(Team(**row))
+    db.add_all(Team(**row) for row in rows)
     await db.commit()
+    return len(rows)
 
 
-async def seed_players(db: AsyncSession) -> None:
+async def seed_players(db: AsyncSession) -> int:
     rows = _load("players.json")
-    for row in rows:
-        db.add(Player(**row))
+    db.add_all(Player(**row) for row in rows)
     await db.commit()
+    return len(rows)
 
 
 async def seed_games(db: AsyncSession) -> int:
@@ -161,7 +157,6 @@ async def seed_games(db: AsyncSession) -> int:
     """
     games = _load("games.json")
     player_lookup = await _seed_player_lookup(db)
-    count = 0
     for game_row in games:
         events_raw = _attach_seed_player_ids(
             _expand_seed_events_to_full_game(game_row, game_row.get("events", [])),
@@ -183,18 +178,14 @@ async def seed_games(db: AsyncSession) -> int:
             event_rows.append(event_row)
         await db.flush()
         await upsert_game_documents(db, game, event_rows)
-        count += 1
     await db.commit()
-    return count
+    return len(games)
 
 
 async def seed_all(db: AsyncSession) -> dict[str, int]:
     """Seed teams, players, and games in dependency order."""
-    await seed_teams(db)
-    await seed_players(db)
-    n_games = await seed_games(db)
     return {
-        "teams": len(_load("teams.json")),
-        "players": len(_load("players.json")),
-        "games": n_games,
+        "teams": await seed_teams(db),
+        "players": await seed_players(db),
+        "games": await seed_games(db),
     }

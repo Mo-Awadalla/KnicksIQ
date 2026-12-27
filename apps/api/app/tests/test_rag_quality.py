@@ -5,10 +5,7 @@ from __future__ import annotations
 from datetime import date
 from types import SimpleNamespace
 
-from app.services.possession_chunks import (
-    build_possession_chunks,
-    expand_neighboring_sequences,
-)
+from app.services.possession_chunks import build_possession_chunks
 
 
 def _game() -> SimpleNamespace:
@@ -219,52 +216,6 @@ def test_period_end_closes_the_current_possession_without_an_orphan_window():
     )
     assert [[row["sequence"] for row in chunk.rows] for chunk in chunks] == [[1, 2]]
     assert chunks[0].metadata["end_clock"] == "0:00"
-
-
-def test_expanded_window_metadata_describes_every_member():
-    chunks = build_possession_chunks(
-        _game(),
-        [
-            _event(
-                sequence=1,
-                team_id="NYK",
-                player_id=1,
-                player_name="Brunson",
-                event_type="made_shot",
-            ),
-            _event(
-                id=2,
-                sequence=2,
-                team_id="TOR",
-                player_id=2,
-                player_name="Barnes",
-                event_type="turnover",
-            ),
-        ],
-    )
-    window = expand_neighboring_sequences([chunks[0]], chunks)[0]
-    assert window.metadata["player_ids"] == [1, 2]
-    assert window.metadata["player_names"] == ["Barnes", "Brunson"]
-    assert window.metadata["team_ids"] == ["NYK", "TOR"]
-    assert window.metadata["normalized_event_types"] == ["made_shot", "turnover"]
-
-
-def test_neighbor_expansion_happens_after_selection_and_merges_overlap():
-    chunks = build_possession_chunks(
-        _game(),
-        [
-            _event(sequence=1, team_id="NYK", event_type="turnover"),
-            _event(id=2, sequence=2, team_id="TOR", event_type="turnover"),
-            _event(id=3, sequence=3, team_id="NYK", event_type="turnover"),
-            _event(id=4, sequence=4, team_id="TOR", event_type="turnover"),
-        ],
-    )
-
-    expanded = expand_neighboring_sequences([chunks[1], chunks[2]], chunks)
-
-    assert len(expanded) == 1
-    assert expanded[0].metadata["citation_sequence_ids"] == [chunk.chunk_id for chunk in chunks]
-    assert len(expanded[0].rows) == 4
 
 
 def test_possession_evidence_carries_missing_scores_and_preserves_score_corrections():

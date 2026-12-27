@@ -9,9 +9,9 @@ from app.tests.support.analytics_workflows import ask, claims, comparison_archiv
 from app.tests.support.factual_queries import text
 
 
-async def test_unique_first_name_keeps_player_average_not_team_score(client, monkeypatch):
-    version, ids = await comparison_archive(monkeypatch)
-    body = await ask(client, "How many points did Mikal average against Toronto?", version)
+async def test_unique_first_name_keeps_player_average_not_team_score(db_session):
+    version, ids = await comparison_archive(db_session)
+    body = await ask("How many points did Mikal average against Toronto?", version)
     claim = claims(body)["points:average"]
     assert claim["value"] == 10
     assert claim["sample_size"] == 1
@@ -21,10 +21,8 @@ async def test_unique_first_name_keeps_player_average_not_team_score(client, mon
 
 
 @pytest.mark.parametrize("other_team", ["NYK", "BOS"])
-async def test_shared_first_name_clarifies_without_selecting_player(
-    client, monkeypatch, other_team
-):
-    version, ids = await comparison_archive(monkeypatch)
+async def test_shared_first_name_clarifies_without_selecting_player(db_session, other_team):
+    version, ids = await comparison_archive(db_session)
     async with AsyncSessionLocal() as db:
         players = [
             Player(nba_player_id=999_101, full_name="Alex One", team_id="NYK"),
@@ -48,15 +46,15 @@ async def test_shared_first_name_clarifies_without_selecting_player(
             ]
         )
         await db.commit()
-    body = await ask(client, "How many points did Alex score?", version)
+    body = await ask("How many points did Alex score?", version)
     assert body.status == "ambiguous_entity"
     assert not claims(body)
     assert "Alex One" in text(body) and "Alex Two" in text(body)
 
 
-async def test_broad_player_performance_keeps_opponent_population(client, monkeypatch):
-    version, ids = await comparison_archive(monkeypatch)
-    body = await ask(client, "Did Mikal play well against Toronto?", version)
+async def test_broad_player_performance_keeps_opponent_population(db_session):
+    version, ids = await comparison_archive(db_session)
+    body = await ask("Did Mikal play well against Toronto?", version)
     claim = claims(body)["points:average"]
     assert claim["value"] == 10
     assert claim["sample_size"] == 1

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from collections.abc import Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from functools import lru_cache
@@ -15,11 +16,6 @@ from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
 
-VECTOR_SIZE = 384
-DISTANCE = "Cosine"
-GAMES_COLLECTION = "knicks_games"
-POSSESSIONS_COLLECTION = "knicks_possessions"
-ROSTER_COLLECTION = "knicks_roster"
 QDRANT_NAMESPACE = uuid.UUID("f5af0efd-b2f7-4f7c-b0fd-09d2e5166c90")
 
 
@@ -341,7 +337,7 @@ def build_qdrant_filter(filters: dict[str, Any] | None):
 
 def upsert_points(
     collection_name: str,
-    records: list[dict[str, Any]],
+    records: Sequence[dict[str, Any]],
     embeddings: list[list[float]] | None = None,
     *,
     documents: list[str] | None = None,
@@ -380,58 +376,6 @@ def upsert_points(
 def qdrant_point_id(source_id: str) -> uuid.UUID:
     """Map local stable string IDs to Qdrant-compatible UUID point IDs."""
     return uuid.uuid5(QDRANT_NAMESPACE, source_id)
-
-
-def search_collection(
-    collection_name: str,
-    query_embedding: list[float] | str,
-    filters: dict[str, Any] | None,
-    top_k: int,
-    *,
-    client: Any | None = None,
-) -> list[QdrantSearchResult]:
-    resolved: Any = client or get_qdrant_client()
-    query_filter = build_qdrant_filter(filters)
-    if isinstance(query_embedding, str):
-        from qdrant_client import models
-
-        hits = resolved.query_points(
-            collection_name=collection_name,
-            query=models.Document(
-                text=query_embedding,
-                model=get_settings().rag_embedding_model,
-            ),
-            query_filter=query_filter,
-            limit=top_k,
-            with_payload=True,
-        ).points
-        return [
-            QdrantSearchResult(
-                id=str(hit.id), score=float(hit.score), payload=dict(hit.payload or {})
-            )
-            for hit in hits
-        ]
-    search = getattr(resolved, "search", None)
-    if search is not None:
-        hits = search(
-            collection_name=collection_name,
-            query_vector=query_embedding,
-            query_filter=query_filter,
-            limit=top_k,
-            with_payload=True,
-        )
-    else:
-        hits = resolved.query_points(
-            collection_name=collection_name,
-            query=query_embedding,
-            query_filter=query_filter,
-            limit=top_k,
-            with_payload=True,
-        ).points
-    return [
-        QdrantSearchResult(id=str(hit.id), score=float(hit.score), payload=dict(hit.payload or {}))
-        for hit in hits
-    ]
 
 
 def search_collection_batch(
@@ -484,11 +428,6 @@ def versioned_collection(alias: str, data_version: str) -> str:
     return f"{alias}__{safe_version}"
 
 
-def switch_alias(alias: str, collection_name: str, *, client: Any | None = None) -> None:
-    """Atomically point one stable read alias at a validated physical collection."""
-    switch_aliases({alias: collection_name}, client=client)
-
-
 def switch_aliases(aliases: dict[str, str], *, client: Any | None = None) -> None:
     """Promote every release collection in one Qdrant alias transaction."""
     from qdrant_client import models
@@ -517,35 +456,3 @@ def switch_aliases(aliases: dict[str, str], *, client: Any | None = None) -> Non
             )
         )
     resolved.update_collection_aliases(change_aliases_operations=operations)
-
-
-def search_games(
-    query_embedding: list[float] | str,
-    filters: dict[str, Any] | None,
-    top_k: int,
-    *,
-    client: Any | None = None,
-) -> list[QdrantSearchResult]:
-    return search_collection(
-        get_settings().rag_qdrant_games_collection,
-        query_embedding,
-        filters,
-        top_k,
-        client=client,
-    )
-
-
-def search_possessions(
-    query_embedding: list[float] | str,
-    filters: dict[str, Any] | None,
-    top_k: int,
-    *,
-    client: Any | None = None,
-) -> list[QdrantSearchResult]:
-    return search_collection(
-        get_settings().rag_qdrant_possessions_collection,
-        query_embedding,
-        filters,
-        top_k,
-        client=client,
-    )

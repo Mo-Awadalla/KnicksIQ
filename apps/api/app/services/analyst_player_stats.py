@@ -35,13 +35,6 @@ METRICS = (
 _METRIC_IDS = {
     "three_point_percentage": "three_pointers_made:percentage",
     "free_throw_percentage": "free_throws_made:percentage",
-    "field_goal_percentage": "field_goal_percentage",
-    "true_shooting_percentage": "true_shooting_percentage",
-    "effective_field_goal_percentage": "effective_field_goal_percentage",
-    "assist_turnover_ratio": "assist_turnover_ratio",
-    "double_doubles": "double_doubles",
-    "triple_doubles": "triple_doubles",
-    "starts": "starts",
 }
 _APPEARANCE_LIMITATION = "Only observed appearances in the available archive."
 
@@ -77,6 +70,17 @@ def observed_appearances(
     if scope and scope.player_window:
         observed = window_games(observed, scope)
     return observed, absent, dropped
+
+
+def _appearance_limitations(absent: list[int], dropped: int = 0) -> list[str]:
+    limitations = [_APPEARANCE_LIMITATION]
+    if dropped:
+        limitations.append(
+            f"{dropped} archived game(s) recorded zero minutes and are not counted as appearances."
+        )
+    if absent:
+        limitations.append(f"Missing player rows for archived game IDs: {absent}.")
+    return limitations
 
 
 def _derived_value(
@@ -123,20 +127,13 @@ def _derived_player_claims(
         count = len(observed)
         receipts = [tools.receipt(game_map[s.game_id], s, p) for s, p in observed]
         evidence.extend(receipts)
-        limitations = [_APPEARANCE_LIMITATION]
-        if dropped:
-            limitations.append(
-                f"{dropped} archived game(s) recorded zero minutes and are not counted as "
-                "appearances."
-            )
-        if absent:
-            missing = True
-            limitations.append(f"Missing player rows for archived game IDs: {absent}.")
+        limitations = _appearance_limitations(absent, dropped)
+        missing |= bool(absent)
         name = observed[0][1].full_name
         label = STAT_REGISTRY[stat].label
         if value is None:
             denominator = (
-                "attempt count" if STAT_REGISTRY[stat].kind == "percentage" else ("denominator")
+                "attempt count" if STAT_REGISTRY[stat].kind == "percentage" else "denominator"
             )
             undefined.append(
                 f"{name}'s {label.lower()} is undefined across {count} observed appearances: "
@@ -227,10 +224,8 @@ def player(
         value = total / count if aggregation == "average" else total
         receipts = [tools.receipt(game_map[s.game_id], s, p) for s, p in rows]
         evidence.extend(receipts)
-        limitations = [_APPEARANCE_LIMITATION]
-        if absent:
-            missing = True
-            limitations.append(f"Missing player rows for archived game IDs: {absent}.")
+        limitations = _appearance_limitations(absent)
+        missing |= bool(absent)
         name = rows[0][1].full_name
         unit = f"{metric} per appearance" if aggregation == "average" else metric
         if count == 1 and len(game_map) == 1:
@@ -308,15 +303,8 @@ def player_threshold(tools: AnalystTools, scope: ResolvedQuery) -> ToolResult:
         count = len(observed)
         receipts = [tools.receipt(game_map[s.game_id], s, p) for s, p in observed]
         evidence.extend(receipts)
-        limitations = [_APPEARANCE_LIMITATION]
-        if dropped:
-            limitations.append(
-                f"{dropped} archived game(s) recorded zero minutes and are not counted as "
-                "appearances."
-            )
-        if absent:
-            missing = True
-            limitations.append(f"Missing player rows for archived game IDs: {absent}.")
+        limitations = _appearance_limitations(absent, dropped)
+        missing |= bool(absent)
         name = observed[0][1].full_name
         statement = (
             f"{name} met the cutoff of {spec.describe(unit=metric.replace('_', ' '))} "

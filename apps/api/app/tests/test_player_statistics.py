@@ -11,10 +11,10 @@ from app.tests.support.player_archive import _seed_release_stats
 from sqlalchemy import select, update
 
 
-async def test_totals_and_averages_use_observed_appearances(client, monkeypatch):
-    version, ids = await player_archive(monkeypatch)
-    total = await ask(client, "How many points did JB score this season?", version)
-    average = await ask(client, "What did JB average per game in points this season?", version)
+async def test_totals_and_averages_use_observed_appearances(db_session):
+    version, ids = await player_archive(db_session)
+    total = await ask("How many points did JB score this season?", version)
+    average = await ask("What did JB average per game in points this season?", version)
     total_claim = claims(total)["points:total"]
     average_claim = claims(average)["points:average"]
     assert total_claim["value"] == 50
@@ -54,12 +54,10 @@ async def test_default_leaderboard_excludes_opponents(db_session):
     assert claims(leaders)["points:leader"]["value"] == {"name": "Karl-Anthony Towns", "total": 51}
 
 
-async def test_leader_totals_and_explicit_average_rank_different_players(client, monkeypatch):
-    version, _ = await player_archive(monkeypatch)
-    total = claims(await ask(client, "Who led the Knicks in points?", version))["points:leader"]
-    average = claims(await ask(client, "Who led the Knicks in average points?", version))[
-        "points:leader"
-    ]
+async def test_leader_totals_and_explicit_average_rank_different_players(db_session):
+    version, _ = await player_archive(db_session)
+    total = claims(await ask("Who led the Knicks in points?", version))["points:leader"]
+    average = claims(await ask("Who led the Knicks in average points?", version))["points:leader"]
     assert total["value"] == {"name": "Karl-Anthony Towns", "total": 51}
     assert average["value"] == {"name": "Jalen Brunson", "average": 25}
     assert total["release_id"] == average["release_id"] == version

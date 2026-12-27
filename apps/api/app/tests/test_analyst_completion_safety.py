@@ -3,10 +3,10 @@ from __future__ import annotations
 import re
 
 import pytest
-from app.services.analyst_tools import AnalystTools
 from app.services.evidence_contracts import ToolCall
-from app.tests.support.factual_queries import lookup, text
-from app.tests.test_metric_authority import _claims, _deterministic, _seed, _tools
+from app.tests.support.analyst_archive import seed_metrics
+from app.tests.support.analytics_workflows import prepare_tools, run_lookup
+from app.tests.support.factual_queries import grouped_claims, lookup, text
 
 GAMES = [
     ("2025-11-01", "NYK", "BOS", 80, 70),
@@ -17,26 +17,26 @@ GAMES = [
 
 
 async def test_exploratory_subset_cannot_answer_season_average(db_session):
-    release = await _seed(
+    release = await seed_metrics(
         db_session,
         [("2026-01-01", "NYK", "BOS", 80, 70), ("2026-02-01", "NYK", "DET", 120, 110)],
     )
-    tools, loop = await _tools(db_session, release, "What was the Knicks' average scoring?")
+    tools = await prepare_tools(db_session, release, "What was the Knicks' average scoring?")
     await tools.execute(
         ToolCall(name="get_team_stats", question="What was the Knicks' average scoring in January?")
     )
     result = await lookup(tools)
-    claim = _claims(result)["points_per_game"][0]
+    claim = grouped_claims(result)["points_per_game"][0]
     assert claim["value"] == 100
     assert claim["sample_size"] == 2
 
 
 async def test_grouped_comparison_preserves_shared_last_two_games(db_session):
-    release = await _seed(db_session, GAMES)
-    tools, _, result = await _deterministic(
+    release = await seed_metrics(db_session, GAMES)
+    tools, result = await run_lookup(
         db_session, release, "Compare home and away scoring over the last 2 games."
     )
-    claims = _claims(result)["points_per_game"]
+    claims = grouped_claims(result)["points_per_game"]
     by_group = {claim["eligibility"]["comparison_group"]: claim for claim in claims}
     assert by_group["home"]["value"] == 100
     assert by_group["away"]["value"] == 110
@@ -46,7 +46,7 @@ async def test_grouped_comparison_preserves_shared_last_two_games(db_session):
 
 
 async def test_narrowed_leaderboard_cannot_answer_the_season(db_session):
-    release = await _seed(
+    release = await seed_metrics(
         db_session,
         [
             ("2026-01-05", "NYK", "BOS", 100, 90),
@@ -70,11 +70,10 @@ async def test_narrowed_leaderboard_cannot_answer_the_season(db_session):
         },
     )
     question = "Who led the Knicks in assists this season?"
-    tools, loop = await _tools(db_session, release, question)
-    exploratory = await tools.execute(
+    tools = await prepare_tools(db_session, release, question)
+    january = await tools.execute(
         ToolCall(name="get_player_stats", question="Who led the Knicks in assists in January?")
     )
-    january = exploratory
     names: set[str] = set()
     for claim in january.claims:
         value = claim.value
@@ -89,66 +88,60 @@ async def test_narrowed_leaderboard_cannot_answer_the_season(db_session):
         for claim in january.claims
     )
     result = await lookup(tools)
-    leaders = _claims(result)["assists:leader"]
+    leaders = grouped_claims(result)["assists:leader"]
     assert {claim["value"]["name"] for claim in leaders} == {"Karl-Anthony Towns"}
     assert "Jalen Brunson led" not in text(result)
 
 
 async def test_compound_total_and_average_keep_independent_aggregations(db_session):
-    release = await _seed(db_session, GAMES)
-    _, _, result = await _deterministic(
+    release = await seed_metrics(db_session, GAMES)
+    _, result = await run_lookup(
         db_session, release, "What were the Knicks' total points and average margin this season?"
     )
-    claims = _claims(result)
+    claims = grouped_claims(result)
     assert claims["points"][0]["value"] == 380
     assert claims["points"][0]["denominator"] is None
     assert claims["margin_per_game"][0]["value"] == 12.5
 
 
 async def test_pronoun_threshold_counts_inherited_player_appearances(db_session):
-    release = await _seed(
+    release = await seed_metrics(
         db_session,
         GAMES[:3],
         box={"Jalen Brunson": [(36, 30, 5, 1, 3), (36, 20, 5, 1, 3), (36, 26, 5, 1, 3)]},
     )
-    first_tools, _, first = await _deterministic(
-        db_session, release, "What was Brunson's average points?"
+    first_tools, _ = await run_lookup(db_session, release, "What was Brunson's average points?")
+    _, result = await run_lookup(
+        db_session, release, "And how many games did he score at least 25?", first_tools.state
     )
-    tools = AnalystTools(
-        db_session,
-        release,
-        "And how many games did he score at least 25?",
-        release.season,
-        first_tools.state,
-    )
-    await tools.prepare()
-    result = await lookup(tools)
-    claim = _claims(result)["points:threshold"][0]
+    claim = grouped_claims(result)["points:threshold"][0]
     assert claim["value"] == 2
     assert claim["denominator"] == 3
     assert claim["subject_id"].startswith("player:")
 
 
 async def test_recent_appearance_comparison_ignores_storage_order(db_session):
-    release = await _seed(
+    release = await seed_metrics(
         db_session,
         GAMES[:3],
         box={"Jalen Brunson": [(36, 10, 5, 1, 3), (36, 20, 5, 1, 3), (36, 30, 5, 1, 3)]},
     )
-    tools, loop = await _tools(
+    tools = await prepare_tools(
         db_session,
         release,
         "Compare Brunson's scoring in the last 2 games with his season average.",
     )
     tools.rows.reverse()
     result = await lookup(tools)
-    recent = next(claim for claim in _claims(result)["points:average"] if claim["sample_size"] == 2)
+    recent = next(
+        claim for claim in grouped_claims(result)["points:average"] if claim["sample_size"] == 2
+    )
     assert recent["value"] == 25
     assert recent["game_ids"] == sorted(game.id for game in tools.games[-2:])
 
 
 async def test_partial_comparison_delivers_missing_group_explanation(db_session):
-    release = await _seed(
+    release = await seed_metrics(
         db_session,
         GAMES,
         box={
@@ -160,10 +153,10 @@ async def test_partial_comparison_delivers_missing_group_explanation(db_session)
             ]
         },
     )
-    _, _, result = await _deterministic(
+    _, result = await run_lookup(
         db_session, release, "Compare Mikal Bridges' three-point percentage at home and away."
     )
-    claim = _claims(result)["three_pointers_made:percentage"][0]
+    claim = grouped_claims(result)["three_pointers_made:percentage"][0]
     assert claim["value"] == pytest.approx(50)
     assert result.status == "incomplete_coverage"
     assert "home" in text(result).lower()

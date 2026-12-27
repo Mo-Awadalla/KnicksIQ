@@ -6,8 +6,6 @@ from functools import lru_cache
 
 from app.core.config import get_settings
 
-BGE_LARGE_DIMENSION = 1024
-
 
 def _preferred_device() -> str | None:
     configured = get_settings().rag_embedding_device
@@ -41,7 +39,7 @@ def _load_model():
 
 
 def embed_texts(texts: list[str]) -> list[list[float]]:
-    """Embed text with a cached local BGE model."""
+    """Embed text with the configured local model."""
     if not texts:
         return []
     settings = get_settings()

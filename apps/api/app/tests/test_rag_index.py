@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from datetime import date, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 
 from app.core.config import get_settings
 from app.models.game import Game
@@ -74,14 +73,8 @@ async def test_build_rag_artifacts_does_not_reset_qdrant_unless_requested(
         "app.services.rag_index.build_possession_chunks",
         lambda *_args, **_kwargs: [],
     )
-    monkeypatch.setattr(
-        "app.services.rag_index.get_settings",
-        lambda: SimpleNamespace(
-            openrouter_api_key=None,
-            rag_qdrant_enabled=True,
-            rag_qdrant_possessions_collection="knicks_possessions",
-        ),
-    )
+    settings = get_settings().model_copy(update={"rag_qdrant_enabled": True})
+    monkeypatch.setattr("app.services.rag_index.get_settings", lambda: settings)
     monkeypatch.setattr(
         "app.services.rag_index.recreate_collection",
         lambda collection: reset_calls.append(collection),

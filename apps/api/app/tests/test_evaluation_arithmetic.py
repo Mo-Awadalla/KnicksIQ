@@ -59,12 +59,7 @@ async def test_team_per_game_claim_recomputes_the_mean(db_session, tmp_path) -> 
 async def test_player_average_claim_recomputes_from_box_rows(db_session, tmp_path) -> None:
     tools = await _tools(db_session, "How many points per game did Brunson average?")
     result = await tools.execute(
-        ToolCall(
-            name="get_player_stats",
-            question=tools.question,
-            metric="points",
-            aggregation="average",
-        )
+        ToolCall(name="get_player_stats", question=tools.question, aggregation="average")
     )
     (claim,) = result.claims
     mapping = _mapping(tools, tmp_path)

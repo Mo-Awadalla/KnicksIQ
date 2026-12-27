@@ -5,10 +5,9 @@ from app.tests.support.analytics_workflows import ask, comparison_archive, group
 from app.tests.support.factual_queries import text
 
 
-async def test_shared_appearance_window_truncates_before_the_split(client, monkeypatch):
-    version, ids = await comparison_archive(monkeypatch)
+async def test_shared_appearance_window_truncates_before_the_split(db_session):
+    version, ids = await comparison_archive(db_session)
     body = await ask(
-        client,
         "Compare Mikal Bridges' scoring at home and away over his last 2 appearances.",
         version,
     )
@@ -22,10 +21,9 @@ async def test_shared_appearance_window_truncates_before_the_split(client, monke
     assert all(claim["release_id"] == version for claim in claims.values())
 
 
-async def test_shared_appearance_window_applies_before_the_opponent_split(client, monkeypatch):
-    version, ids = await comparison_archive(monkeypatch)
+async def test_shared_appearance_window_applies_before_the_opponent_split(db_session):
+    version, ids = await comparison_archive(db_session)
     body = await ask(
-        client,
         "Compare Mikal Bridges' scoring against Boston and Toronto over his last 3 appearances.",
         version,
     )
@@ -37,11 +35,9 @@ async def test_shared_appearance_window_applies_before_the_opponent_split(client
     assert "against bos" in text(body).lower() and "no observed" in text(body).lower()
 
 
-async def test_player_group_without_observed_rows_is_reported_incomplete(client, monkeypatch):
-    version, _ = await comparison_archive(monkeypatch)
-    body = await ask(
-        client, "Compare Donte DiVincenzo's scoring against Boston and Toronto.", version
-    )
+async def test_player_group_without_observed_rows_is_reported_incomplete(db_session):
+    version, _ = await comparison_archive(db_session)
+    body = await ask("Compare Donte DiVincenzo's scoring against Boston and Toronto.", version)
     claims = grouped(body, "points:average")
     assert set(claims) == {"BOS"}
     assert claims["BOS"]["sample_size"] == 2

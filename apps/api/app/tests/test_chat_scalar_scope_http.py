@@ -3,65 +3,30 @@ from __future__ import annotations
 import re
 from datetime import date
 
-import httpx
-from app.models.box_score import PlayerGameStat
 from app.models.game import Game
-from app.models.player import Player
-from app.tests.support.chat_client import (
-    current,
-    message,
-    plan,
-    public_only,
-    runtime,
-    settled,
-    state,
-    text_call,
-    token,
-    turn,
-)
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from app.tests.support.chat_client import public_only, runtime, settled, state
+from app.tests.support.player_archive import scalar_turn, towns_stats
 
 __all__ = ["runtime"]
 
 
 async def test_one_observed_appearance_does_not_make_the_considered_scope_one_game(runtime):
-    engine = create_async_engine(runtime.url)
-    try:
-        async with async_sessionmaker(engine)() as session, session.begin():
-            rows = (
-                (
-                    await session.execute(
-                        select(PlayerGameStat)
-                        .join(Player)
-                        .join(Game, Game.id == PlayerGameStat.game_id)
-                        .where(
-                            Player.full_name == "Karl-Anthony Towns",
-                            Game.game_date >= date(2026, 1, 1),
-                            Game.game_date <= date(2026, 1, 3),
-                            (Game.home_team_id == "BOS") | (Game.away_team_id == "BOS"),
-                        )
-                        .order_by(Game.game_date)
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            assert len(rows) == 3
-            for row in rows[1:]:
-                row.minutes = 0
-    finally:
-        await engine.dispose()
-    await plan(runtime, [text_call("Towns had 16 points in that one. [[f1]]"), text_call("[[f1]]")])
-    headers = token()
+    async with towns_stats(runtime) as (session, query):
+        games = query.where(
+            Game.game_date >= date(2026, 1, 1),
+            Game.game_date <= date(2026, 1, 3),
+            (Game.home_team_id == "BOS") | (Game.away_team_id == "BOS"),
+        ).order_by(Game.game_date)
+        rows = (await session.execute(games)).scalars().all()
+        assert len(rows) == 3
+        for row in rows[1:]:
+            row.minutes = 0
     question = (
         "What do you think of Karl-Anthony Towns's average points against Boston in January 2026?"
     )
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
-    ) as client:
-        updates = await turn(client, headers, message(question))
-        persisted = await current(client, headers)
+    updates, persisted = await scalar_turn(
+        runtime, question, "Towns had 16 points in that one. [[f1]]", "[[f1]]"
+    )
     public_only(updates)
     reply = persisted["exchanges"][0]["reply"]
     assert reply["status"] == "complete"

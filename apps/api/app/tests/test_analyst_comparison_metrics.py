@@ -4,9 +4,9 @@ import pytest
 from app.tests.support.analytics_workflows import ask, comparison_archive, grouped
 
 
-async def test_defense_comparison_reports_points_allowed(client, monkeypatch):
-    version, ids = await comparison_archive(monkeypatch)
-    body = await ask(client, "Compare the Knicks' defense at home and on the road.", version)
+async def test_defense_comparison_reports_points_allowed(db_session):
+    version, ids = await comparison_archive(db_session)
+    body = await ask("Compare the Knicks' defense at home and on the road.", version)
     claims = grouped(body, "points_allowed_per_game")
     assert set(claims) == {"home", "away"}
     assert claims["home"]["value"] == pytest.approx(104.5)
@@ -20,9 +20,9 @@ async def test_defense_comparison_reports_points_allowed(client, monkeypatch):
     assert all(claim["release_id"] == version for claim in claims.values())
 
 
-async def test_total_request_keeps_a_total_points_fact(client, monkeypatch):
-    version, _ = await comparison_archive(monkeypatch)
-    body = await ask(client, "Compare the Knicks' total points at home and on the road.", version)
+async def test_total_request_keeps_a_total_points_fact(db_session):
+    version, _ = await comparison_archive(db_session)
+    body = await ask("Compare the Knicks' total points at home and on the road.", version)
     claims = grouped(body, "points")
     assert set(claims) == {"home", "away"}
     assert (claims["home"]["value"], claims["away"]["value"]) == (439, 308)

@@ -1,4 +1,4 @@
-"""Small retrieval layer for season documents."""
+"""Write offline game documents when seeding or replacing play-by-play."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from app.models.chunk_model import DocumentChunk
 from app.models.document import Document
 from app.models.game import Game
 from app.models.game_event import GameEvent
-from app.services.rag_ranking import _knicks_result
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,8 +40,7 @@ async def upsert_game_documents(
     db: AsyncSession,
     game: Game,
     events: list[GameEvent],
-    embedding_json: str | None = None,
-) -> int:
+) -> None:
     """Replace generated RAG docs/chunks for one game."""
     existing = (
         (
@@ -72,11 +70,13 @@ async def upsert_game_documents(
     db.add(doc)
     await db.flush()
 
+    away = game.away_team_id == "NYK"
+    won = game.away_score > game.home_score if away else game.home_score > game.away_score
     metadata = {
         "game_id": game.id,
         "date": str(game.game_date),
-        "opponent": game.home_team_id if game.away_team_id == "NYK" else game.away_team_id,
-        "result": _knicks_result(game),
+        "opponent": game.home_team_id if away else game.away_team_id,
+        "result": "W" if won else "L",
         "season_type": game.season_type,
         "doc_type": doc_type,
         "data_status": game.data_status,
@@ -88,8 +88,6 @@ async def upsert_game_documents(
             document_id=doc.id,
             sequence=0,
             text=body,
-            embedding_json=embedding_json,
             metadata_json=json.dumps(metadata),
         )
     )
-    return 1

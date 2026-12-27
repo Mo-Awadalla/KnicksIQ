@@ -9,7 +9,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from app.core.config import get_settings as get_api_settings
 from app.models.game import Game
 from app.models.game_event import GameEvent
 from app.models.ingest_run import IngestRun
@@ -81,7 +80,6 @@ async def _cache_season(
     if team != "NYK":
         raise ValueError("Only NYK season caching is supported for the public demo")
     settings = get_settings()
-    api_settings = get_api_settings()
     if demo_ready and not settings.test_mode and settings.data_source != "nba_api":
         raise ValueError("Demo-ready caching requires NBA_DATA_SOURCE=nba_api")
 
@@ -146,9 +144,6 @@ async def _cache_season(
                     db,
                     season=season,
                     out_dir=Path(rag_out_dir),
-                    summary_model=api_settings.openrouter_summary_model,
-                    game_limit=None,
-                    game_order="date",
                     reset_qdrant=reset_qdrant,
                 )
         except Exception as exc:  # noqa: BLE001
@@ -281,7 +276,6 @@ async def _build_rag_index(
             db,
             season=season,
             out_dir=Path(out_dir),
-            summary_model=get_api_settings().openrouter_summary_model,
             game_limit=game_limit,
             game_order=game_order,
             reset_qdrant=reset_qdrant,
@@ -297,7 +291,7 @@ def _build_rag_index_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out-dir", default="rag-artifacts")
     parser.add_argument(
         "--data-version",
-        help="Validated release version; builds a physical collection then switches the alias.",
+        help="Validated release version; builds candidate collections without promoting aliases.",
     )
     parser.add_argument(
         "--game-limit",

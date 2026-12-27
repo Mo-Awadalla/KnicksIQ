@@ -1,12 +1,4 @@
-"""LLM adapter — abstract base + a deterministic mock.
-
-The mock generates a report by templating the actual game data:
-real scoring runs, real bad stretches, real play-by-play snippets.
-It produces a structured Postgame Autopsy without calling an LLM,
-which keeps the system deterministic in dev and tests.
-
-To swap in a real LLM, subclass `LLMAdapter` and inject it.
-"""
+"""Offline postgame reports from a configured provider or a deterministic template."""
 
 from __future__ import annotations
 
@@ -24,25 +16,13 @@ from app.core.config import get_settings
 class LLMAdapter(ABC):
     """Interface for a report-generating LLM."""
 
-    max_tokens: int = 500
-    timeout_seconds: float = 20
-    response_schema: dict[str, Any] | None = None
-    last_metadata: dict[str, Any] = {}
-    stage: str = "report_llm"
-
     @abstractmethod
     async def generate(self, *, system: str, user: str) -> str:
         """Return the raw LLM response. Implementations should return JSON."""
 
 
 class MockLLMAdapter(LLMAdapter):
-    """Deterministic, template-based report generator.
-
-    Given the structured context (game summary + runs + bad stretches +
-    snippets), it produces a JSON report. The output is intentionally
-    bland but factually correct — the structure is what matters for
-    Phase 5; the prose quality arrives when a real LLM is wired in.
-    """
+    """Build a report from the supplied game data without a provider."""
 
     async def generate(self, *, system: str, user: str) -> str:
         ctx = json.loads(user)
@@ -59,7 +39,6 @@ class OpenAICompatibleLLMAdapter(LLMAdapter):
         api_key: str,
         model: str,
         timeout_seconds: float = 20.0,
-        response_format_json: bool = True,
         max_tokens: int = 500,
         reasoning_effort: str | None = None,
     ) -> None:
@@ -67,11 +46,8 @@ class OpenAICompatibleLLMAdapter(LLMAdapter):
         self.api_key = api_key
         self.model = model
         self.timeout_seconds = timeout_seconds
-        self.response_format_json = response_format_json
         self.max_tokens = max_tokens
         self.reasoning_effort = reasoning_effort
-        self.response_schema: dict[str, Any] | None = None
-        self.last_metadata: dict[str, Any] = {}
 
     async def generate(self, *, system: str, user: str) -> str:
         import asyncio
@@ -90,15 +66,14 @@ class OpenAICompatibleLLMAdapter(LLMAdapter):
             ],
             "temperature": 0,
             "max_tokens": self.max_tokens,
+            "response_format": {"type": "json_object"},
         }
         if "openrouter.ai" in self.base_url:
-            # The configured OpenRouter account is allowed to use providers that
-            # collect data. Keep fallbacks enabled, while requiring parameter
-            # support below whenever a structured response is requested.
             payload_body["provider"] = {
                 "allow_fallbacks": True,
                 "sort": "latency",
                 "ignore": IGNORED_HOSTS,
+                "require_parameters": True,
             }
             if self.reasoning_effort is not None:
                 payload_body["reasoning"] = {"effort": self.reasoning_effort}
@@ -108,17 +83,6 @@ class OpenAICompatibleLLMAdapter(LLMAdapter):
             }
             if self.reasoning_effort != "none":
                 payload_body["reasoning_effort"] = self.reasoning_effort
-        if self.response_schema is not None:
-            payload_body["response_format"] = {
-                "type": "json_schema",
-                "json_schema": {"name": "analyst", "strict": True, "schema": self.response_schema},
-            }
-            if "openrouter.ai" in self.base_url:
-                payload_body["provider"]["require_parameters"] = True
-        elif self.response_format_json:
-            payload_body["response_format"] = {"type": "json_object"}
-            if "openrouter.ai" in self.base_url:
-                payload_body["provider"]["require_parameters"] = True
         if guard is not None:
             guard.prepare(payload_body)
         payload = json.dumps(payload_body).encode("utf-8")
@@ -134,7 +98,7 @@ class OpenAICompatibleLLMAdapter(LLMAdapter):
         admitted_seq = 0
         if guard is not None:
             admitted_seq = guard.admit(
-                stage=self.stage, model=self.model, base_url=self.base_url, request=payload
+                stage="report_llm", model=self.model, base_url=self.base_url, request=payload
             )
         try:
             with _open_provider(
@@ -165,7 +129,6 @@ class OpenAICompatibleLLMAdapter(LLMAdapter):
         content = message.get("content") if isinstance(message, dict) else None
         if not isinstance(content, str):
             raise RuntimeError("AI provider response omitted message content")
-        self.last_metadata = {key: body.get(key) for key in ("id", "model", "provider", "usage")}
         return content
 
 
@@ -194,7 +157,7 @@ def _open_provider(request: urllib.request.Request, *, guarded: bool, timeout: f
     return _guarded_opener().open(request, timeout=timeout)
 
 
-def get_llm_adapter(*, response_format_json: bool = True) -> LLMAdapter:
+def get_llm_adapter() -> LLMAdapter:
     settings = get_settings()
     if getattr(settings, "test_mode", False):
         return MockLLMAdapter()
@@ -207,7 +170,6 @@ def get_llm_adapter(*, response_format_json: bool = True) -> LLMAdapter:
         api_key=settings.ai_api_key,
         model=settings.ai_chat_model,
         timeout_seconds=settings.ai_request_timeout_seconds,
-        response_format_json=response_format_json,
         max_tokens=getattr(settings, "rag_generation_max_output_tokens", 500),
         reasoning_effort=settings.ai_reasoning_effort,
     )

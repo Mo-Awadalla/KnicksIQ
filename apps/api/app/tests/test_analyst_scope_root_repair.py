@@ -11,16 +11,12 @@ event interval fails here.
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
-
 import pytest
 from app.models.box_score import PlayerGameStat
 from app.models.dataset_release import DatasetRelease
-from app.models.game import Game
-from app.models.player import Player
-from app.services.analyst_tools import AnalystTools
-from app.tests.support.factual_queries import grouped_claims, lookup, text
-from sqlalchemy import select
+from app.tests.support.analyst_archive import add_schedule, numbered_release
+from app.tests.support.analytics_workflows import game_ids, run_lookup
+from app.tests.support.factual_queries import grouped_claims, text
 
 # date, home, away, home_score, away_score, season_type
 ARCHIVE = (
@@ -48,41 +44,8 @@ _SEED_COUNT = 0
 async def _seed_archive(db_session) -> DatasetRelease:
     global _SEED_COUNT
     _SEED_COUNT += 1
-    release = DatasetRelease(
-        version=f"scope-root-repair-{_SEED_COUNT}",
-        season="2025-26",
-        source="test",
-        manifest_sha256=f"{_SEED_COUNT:064x}",
-        validation_passed=True,
-        status="active",
-        activated_at=datetime.now(UTC),
-    )
-    db_session.add(release)
-    await db_session.flush()
-    players = {
-        player.full_name: player
-        for player in (await db_session.execute(select(Player))).scalars().all()
-    }
-    games: list[Game] = []
-    for index, (day, home, away, home_score, away_score, season_type) in enumerate(ARCHIVE):
-        game = Game(
-            release_id=release.id,
-            nba_game_id=f"scope-repair-{index}",
-            season="2025-26",
-            game_date=date.fromisoformat(day),
-            home_team_id=home,
-            away_team_id=away,
-            home_score=home_score,
-            away_score=away_score,
-            status="final",
-            season_type=season_type,
-            data_status="analysis_ready",
-            source_name="test",
-            source_game_id=f"scope-repair-{index}",
-        )
-        db_session.add(game)
-        await db_session.flush()
-        games.append(game)
+    release, players = await numbered_release(db_session, "scope-root-repair", _SEED_COUNT)
+    games = await add_schedule(db_session, release, "scope-repair", ARCHIVE)
     # One real appearance so the player is resolvable inside this release. The row is a
     # full-game line: a minute-level slice must never deliver it.
     db_session.add(
@@ -105,60 +68,45 @@ async def _seed_archive(db_session) -> DatasetRelease:
     return release
 
 
-async def _run(db_session, question: str, release=None):
-    release = release or await _seed_archive(db_session)
-    tools = AnalystTools(db_session, release, question, release.season, {})
-    await tools.prepare()
-    result = await lookup(tools)
-    return tools, result, result
-
-
-def _claims(result):
-    return grouped_claims(result)
-
-
-def _game_ids(tools: AnalystTools, *days: str) -> list[int]:
-    wanted = set(days)
-    return sorted(game.id for game in tools.games if game.game_date.isoformat() in wanted)
+async def _run(db_session, question: str):
+    return await run_lookup(db_session, await _seed_archive(db_session), question)
 
 
 # --- a stated opponent count is a premise about the requested scope -------------------
 
 
 async def test_stated_opponent_count_is_checked_inside_the_named_month(db_session):
-    tools, _, result = await _run(
+    tools, result = await _run(
         db_session, "How did the Knicks do in the two games against Boston in January?"
     )
     assert tools.scope is not None
     # Two January games match the stated count even though the release holds five.
     assert tools.scope.requires_clarification is False
-    claims = _claims(result)
+    claims = grouped_claims(result)
     assert claims["wins"][0]["value"] == 1
     assert claims["losses"][0]["value"] == 1
-    assert set(claims["wins"][0]["game_ids"]) == set(_game_ids(tools, *JANUARY_BOSTON))
+    assert set(claims["wins"][0]["game_ids"]) == set(game_ids(tools, *JANUARY_BOSTON))
     assert result.status in {"ok", "incomplete_coverage"}
 
 
 async def test_stated_opponent_count_is_checked_inside_the_named_phase(db_session):
-    tools, _, result = await _run(
+    tools, result = await _run(
         db_session, "How did the Knicks do in the two games against Boston in the playoffs?"
     )
     assert tools.scope is not None
     assert tools.scope.season_type == "playoffs"
     assert tools.scope.requires_clarification is False
-    claims = _claims(result)
+    claims = grouped_claims(result)
     assert claims["wins"][0]["value"] == 1
     assert claims["losses"][0]["value"] == 1
-    assert set(claims["wins"][0]["game_ids"]) == set(_game_ids(tools, *PLAYOFF_BOSTON))
+    assert set(claims["wins"][0]["game_ids"]) == set(game_ids(tools, *PLAYOFF_BOSTON))
 
 
 async def test_stated_opponent_count_still_questions_a_wrong_unscoped_count(db_session):
-    tools, loop, result = await _run(
-        db_session, "How did the Knicks do in the two games against Boston?"
-    )
+    tools, result = await _run(db_session, "How did the Knicks do in the two games against Boston?")
     assert tools.scope is not None
     assert result.status == "ambiguous_entity"
-    assert _claims(result) == {}
+    assert grouped_claims(result) == {}
     assert {result.status} == {"ambiguous_entity"}
     # The question offers the five Boston games the whole release actually holds.
     assert len(tools.scope.clarification_options) == 5
@@ -177,9 +125,9 @@ async def test_stated_opponent_count_still_questions_a_wrong_unscoped_count(db_s
 async def test_compound_measures_survive_the_punctuation_they_were_joined_with(
     db_session, question
 ):
-    tools, _, result = await _run(db_session, question)
+    tools, result = await _run(db_session, question)
     assert tools.scope is not None
-    claims = _claims(result)
+    claims = grouped_claims(result)
     # Both named measures are delivered, each with its own average.
     assert claims["points_per_game"][0]["value"] == pytest.approx(102.2)
     assert claims["margin_per_game"][0]["value"] == pytest.approx(6.0)
@@ -190,11 +138,11 @@ async def test_compound_measures_survive_the_punctuation_they_were_joined_with(
 
 
 async def test_points_allowed_defaults_to_the_per_game_mean(db_session):
-    tools, _, result = await _run(
+    tools, result = await _run(
         db_session, "What was the defense like over the last 5 games by points allowed?"
     )
     assert tools.scope is not None
-    claims = _claims(result)
+    claims = grouped_claims(result)
     assert set(claims) == {"points_allowed_per_game"}
     claim = claims["points_allowed_per_game"][0]
     # The delivered number is the per-game mean, not the summed points allowed (477).
@@ -204,11 +152,11 @@ async def test_points_allowed_defaults_to_the_per_game_mean(db_session):
 
 
 async def test_explicitly_requested_points_allowed_total_is_honoured(db_session):
-    tools, _, result = await _run(
+    tools, result = await _run(
         db_session, "How many points did the Knicks allow over the last 5 games?"
     )
     assert tools.scope is not None
-    claims = _claims(result)
+    claims = grouped_claims(result)
     assert set(claims) == {"points_allowed"}
     assert claims["points_allowed"][0]["value"] == LAST_FIVE_ALLOWED
 
@@ -225,35 +173,35 @@ async def test_explicitly_requested_points_allowed_total_is_honoured(db_session)
     ),
 )
 async def test_a_minute_slice_never_becomes_the_full_game_statline(db_session, question):
-    tools, loop, result = await _run(db_session, question)
+    tools, result = await _run(db_session, question)
     assert tools.scope is not None
     # The verified game stays anchored even though the slice cannot be answered.
-    assert tools.scope.game_ids == _game_ids(tools, "2026-01-22")
+    assert tools.scope.game_ids == game_ids(tools, "2026-01-22")
     assert tools.scope.requires_clarification is True
     assert result.status == "no_matching_results"
-    assert _claims(result) == {}
+    assert grouped_claims(result) == {}
     assert not result.evidence
-    assert result.scope["game_ids"] == _game_ids(tools, "2026-01-22")
+    assert result.scope["game_ids"] == game_ids(tools, "2026-01-22")
     answer = text(result).lower()
     assert "31" not in answer
 
 
 async def test_a_minute_slice_without_a_pinned_game_asks_for_the_game_and_interval(db_session):
-    tools, _, result = await _run(
+    tools, result = await _run(
         db_session, "What did Brunson do in the final two minutes over the last 5 games?"
     )
     assert tools.scope is not None
     assert result.status == "ambiguous_entity"
-    assert _claims(result) == {}
+    assert grouped_claims(result) == {}
     question = (tools.scope.clarification_question or "").lower()
     assert "game" in question and "interval" in question
 
 
 async def test_run_clarification_asks_for_the_missing_game_and_interval(db_session):
-    tools, _, result = await _run(db_session, "What was their biggest scoring run this season?")
+    tools, result = await _run(db_session, "What was their biggest scoring run this season?")
     assert tools.scope is not None
     assert result.status == "ambiguous_entity"
-    assert _claims(result) == {}
+    assert grouped_claims(result) == {}
     question = (tools.scope.clarification_question or "").lower()
     # A definition alone is not enough while the game and interval are unnamed.
     assert "definition" in question
