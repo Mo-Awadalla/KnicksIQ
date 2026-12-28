@@ -37,7 +37,7 @@ Migrate legacy names through an explicit maintenance operation first.
 Each collection receives payload indexes for every supported release/date/team/
 player/period filter, which Qdrant Cloud requires for filtered queries. Possession
 summaries are deterministic and provider-free; this command never calls OpenRouter.
-Rebuild candidates after changing possession boundaries or merged-window metadata.
+Rebuild candidates after changing possession boundaries or event-window metadata.
 
 `RAG_EMBEDDING_DEVICE=cpu` is a useful override on Apple Silicon when MPS is
 slower for this compact model. An optional paid deployment can use Qdrant Cloud Inference instead of

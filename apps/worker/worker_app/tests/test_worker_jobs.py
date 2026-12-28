@@ -6,31 +6,11 @@ that they correctly update the Job table.
 
 from __future__ import annotations
 
-import os
-from collections.abc import AsyncIterator
-
 import pytest
+from app.core.db import AsyncSessionLocal
+from app.models.job import Job
+from app.models.player import Player
 from sqlalchemy import select
-
-# Force test mode before any app imports.
-os.environ["TEST_MODE"] = "true"
-os.environ["LOG_JSON"] = "false"
-
-from app.core.db import AsyncSessionLocal, engine  # noqa: E402
-from app.models import Base  # noqa: E402
-from app.models.job import Job  # noqa: E402
-from app.models.player import Player  # noqa: E402
-
-
-@pytest.fixture(scope="function")
-async def worker_db() -> AsyncIterator:
-    """Yield a fresh DB with the worker's expected schema."""
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-        await conn.run_sync(Base.metadata.create_all)
-    yield
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
 
 
 async def test_ingest_game_detail_normalizes_events(worker_db):

@@ -354,19 +354,16 @@ def review_payload(
     reviewer: str = "scenario-fixture",
 ) -> dict[str, Any]:
     """A complete 120-case review bound to the exact artifacts and responses."""
-    expectations = load(expectations_path)
-    dispositions = {
-        case["id"]: case["proposed_expectation"]["disposition"] for case in expectations["cases"]
-    }
+    expectations = expectations_by_id(load(expectations_path))
     cases: list[dict[str, Any]] = []
     for row in rows:
         case_id = row["case_id"]
         response = row["response"]
-        disposition = dispositions[case_id]
+        expected = expectations[case_id]
+        disposition = expected["disposition"]
         assertions: list[dict[str, Any]] = []
         if disposition == "answer":
-            indices = list(range(len(expectations_by_id(expectations)[case_id]["canonical_facts"])))
-            for index in indices:
+            for index in range(len(expected["canonical_facts"])):
                 assertions.append(
                     {
                         "text": response["text"],
@@ -399,6 +396,37 @@ def review_payload(
 
 def expectations_by_id(expectations: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {case["id"]: case["proposed_expectation"] for case in expectations["cases"]}
+
+
+def set_fact(expectations: Path, case_id: str, **changes: Any) -> None:
+    payload = load(expectations)
+    for case in payload["cases"]:
+        if case["id"] == case_id:
+            case["proposed_expectation"]["canonical_facts"][0].update(changes)
+    dump(expectations, payload)
+
+
+def score_reviewed(
+    directory: Path,
+    questions: Path,
+    expectations: Path,
+    mapping: Path,
+    observations: list[dict[str, Any]],
+) -> tuple[Any, dict[str, Any] | None]:
+    decisions = review_payload(
+        observations,
+        questions_path=questions,
+        expectations_path=expectations,
+        mapping_path=mapping,
+    )
+    return run_score(
+        directory,
+        questions=questions,
+        expectations=expectations,
+        mapping=mapping,
+        observations=observations,
+        reviews=dump(directory / "review-decisions.json", decisions),
+    )
 
 
 def run_score(

@@ -9,15 +9,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, date, datetime
 from pathlib import Path
 
 from app.evaluation.mapping import RuntimeMapping, load_mapping
 from app.evaluation.observations import EvidenceRecord
-from app.models.box_score import PeriodScore, PlayerGameStat, TeamGameStat
-from app.models.dataset_release import DatasetRelease
-from app.models.game import Game
-from app.models.player import Player
+from app.models.box_score import PeriodScore
 from app.services.analyst_provenance import (
     PERIOD_SCORE_FIELDS,
     TEAM_GAME_STAT_FIELDS,
@@ -28,6 +24,8 @@ from app.services.analyst_provenance import (
 )
 from app.services.analyst_team_splits import period_scoring, result_split
 from app.services.analyst_tools import AnalystTools
+from app.tests.support.analyst_archive import OPENING_GAMES
+from app.tests.support.evaluation_archive import provenance_tools, team_box
 from sqlalchemy import select
 
 VERSION = "2025-26.row-provenance-test"
@@ -38,109 +36,11 @@ def calculation_reference(*, subject: str, metric: str, sources: list[str], valu
     return "calculation:" + hashlib.sha256(body.encode()).hexdigest()
 
 
-ARCHIVE = (
-    ("2025-11-05", "NYK", "BOS", 112, 104),
-    ("2025-11-20", "BOS", "NYK", 100, 108),
-    ("2025-12-05", "NYK", "BOS", 118, 110),
-    ("2025-12-15", "BOS", "NYK", 120, 99),
-    ("2025-12-31", "SAS", "NYK", 134, 132),
-    ("2026-01-02", "NYK", "ATL", 99, 111),
-    ("2026-01-05", "NYK", "MIA", 105, 98),
-)
-
-
-async def _seed(db_session) -> DatasetRelease:
-    release = DatasetRelease(
-        version=VERSION,
-        season="2025-26",
-        source="test",
-        manifest_sha256="d" * 64,
-        validation_passed=True,
-        status="active",
-        activated_at=datetime.now(UTC),
-    )
-    db_session.add(release)
-    await db_session.flush()
-    player = (
-        await db_session.execute(select(Player).where(Player.full_name == "Jalen Brunson"))
-    ).scalar_one()
-    for index, (day, home, away, home_score, away_score) in enumerate(ARCHIVE):
-        game = Game(
-            release_id=release.id,
-            nba_game_id=f"00225000{index:02d}",
-            season="2025-26",
-            game_date=date.fromisoformat(day),
-            home_team_id=home,
-            away_team_id=away,
-            home_score=home_score,
-            away_score=away_score,
-            status="final",
-            season_type="regular",
-            data_status="analysis_ready",
-            source_name="test",
-            source_game_id=f"00225000{index:02d}",
-            source_url="https://example.test/game",
-            source_payload_hash="0" * 64,
-            source_fetched_at=datetime.now(UTC),
-        )
-        db_session.add(game)
-        await db_session.flush()
-        db_session.add(
-            PlayerGameStat(
-                release_id=release.id,
-                game_id=game.id,
-                player_id=player.id,
-                team_id="NYK",
-                starter=True,
-                position="G",
-                minutes=34.0,
-                points=20 + index,
-                rebounds=4,
-                assists=6,
-                turnovers=2,
-                three_pointers_made=2,
-                three_pointers_attempted=5,
-                field_goals_made=7,
-                field_goals_attempted=15,
-                free_throws_made=4,
-                free_throws_attempted=4,
-            )
-        )
-        db_session.add(
-            TeamGameStat(
-                release_id=release.id,
-                game_id=game.id,
-                team_id="NYK",
-                points=home_score if home == "NYK" else away_score,
-                field_goals_made=7 + index,
-                field_goals_attempted=15 + index,
-                three_pointers_made=2,
-                three_pointers_attempted=5,
-                free_throws_made=4,
-                free_throws_attempted=5,
-                offensive_rebounds=3,
-                defensive_rebounds=9,
-                rebounds=12,
-                assists=8,
-                steals=2,
-                blocks=1,
-                turnovers=3,
-                personal_fouls=4,
-                plus_minus=index - 2,
-            )
-        )
-        db_session.add(
-            PeriodScore(release_id=release.id, game_id=game.id, team_id="NYK", period=1, points=25)
-        )
-    await db_session.commit()
-    return release
+ARCHIVE = (*OPENING_GAMES, ("2026-01-05", "NYK", "MIA", 105, 98))
 
 
 async def _tools(db_session, question: str) -> AnalystTools:
-    release = await _seed(db_session)
-    tools = AnalystTools(db_session, release, question, release.season, {})
-    await tools.prepare()
-    return tools
+    return await provenance_tools(db_session, question, VERSION, ARCHIVE, team_stats=team_box)
 
 
 def _period_snapshot(points: int = 25, *, period: int = 1) -> dict[str, object]:

@@ -20,7 +20,8 @@ from app.models.game_event import GameEvent
 from app.models.scoring_run import ScoringRun
 from basketball_core.detectors.bad_stretch import detect_bad_stretches
 from basketball_core.detectors.scoring_run import detect_scoring_runs
-from basketball_core.parsers.play_by_play import parse_events
+from basketball_core.models.event import GameEvent as DomainEvent
+from basketball_core.parsers.play_by_play import parse_event
 from sqlalchemy import select
 
 from mcp_app.logging_middleware import tool_call
@@ -106,59 +107,47 @@ async def knicks_get_box_score(game_id: int) -> dict[str, Any]:
             }
 
 
+def _event_query(game_id: int, period: int | None = None):
+    stmt = (
+        select(GameEvent)
+        .where(GameEvent.game_id == game_id)
+        .order_by(GameEvent.period, GameEvent.sequence)
+    )
+    if period is not None:
+        stmt = stmt.where(GameEvent.period == period)
+    return stmt
+
+
 async def knicks_get_play_by_play(game_id: int, period: int | None = None) -> list[dict[str, Any]]:
     """Get the normalized play-by-play events for a game."""
     with tool_call("knicks.get_play_by_play", game_id=game_id, period=period):
         async with AsyncSessionLocal() as db:
-            stmt = (
-                select(GameEvent)
-                .where(GameEvent.game_id == game_id)
-                .order_by(GameEvent.period, GameEvent.sequence)
-            )
-            if period is not None:
-                stmt = stmt.where(GameEvent.period == period)
-            events = (await db.execute(stmt)).scalars().all()
+            events = await db.scalars(_event_query(game_id, period))
             return [
-                GameEventModel(
-                    sequence=e.sequence,
-                    period=e.period,
-                    clock=e.clock,
-                    team_id=e.team_id,
-                    player_id=e.player_id,
-                    event_type=e.event_type,
-                    description=e.description,
-                    home_score=e.home_score,
-                    away_score=e.away_score,
-                    score_margin=e.score_margin,
-                ).model_dump()
-                for e in events
+                GameEventModel.model_validate(event, from_attributes=True).model_dump()
+                for event in events
             ]
 
 
-async def _events_as_domain(game_id: int):
+async def _events_as_domain(game_id: int) -> list[DomainEvent]:
     """Load events as basketball-core domain models (used by detectors)."""
     async with AsyncSessionLocal() as db:
-        stmt = (
-            select(GameEvent)
-            .where(GameEvent.game_id == game_id)
-            .order_by(GameEvent.period, GameEvent.sequence)
-        )
-        rows = (await db.execute(stmt)).scalars().all()
+        rows = await db.scalars(_event_query(game_id))
+        # Keep the original single-event parsing semantics, including sequence 1.
         return [
-            parse_events(
+            parse_event(
                 game_id,
-                [
-                    {
-                        "event_type": e.event_type,
-                        "description": e.description,
-                        "period": e.period,
-                        "clock": e.clock,
-                        "team_id": e.team_id,
-                        "home_score": e.home_score,
-                        "away_score": e.away_score,
-                    }
-                ],
-            )[0]
+                1,
+                {
+                    "event_type": e.event_type,
+                    "description": e.description,
+                    "period": e.period,
+                    "clock": e.clock,
+                    "team_id": e.team_id,
+                    "home_score": e.home_score,
+                    "away_score": e.away_score,
+                },
+            )
             for e in rows
         ]
 
@@ -181,41 +170,13 @@ async def knicks_find_scoring_runs(
             )
             if team_id:
                 stmt = stmt.where(ScoringRun.team_id == team_id)
-            cached = (await db.execute(stmt)).scalars().all()
-            if cached:
-                return [
-                    ScoringRunModel(
-                        team_id=r.team_id,
-                        period=r.period,
-                        start_clock=r.start_clock,
-                        end_clock=r.end_clock,
-                        points_for=r.points_for,
-                        points_against=r.points_against,
-                        score_delta=r.score_delta,
-                        event_count=r.event_count,
-                        summary=r.summary,
-                    ).model_dump()
-                    for r in cached
-                ]
+            cached = (await db.scalars(stmt)).all()
 
-        # Fallback: run detector live.
-        events = await _events_as_domain(game_id)
-        runs = detect_scoring_runs(events)
-        if team_id:
-            runs = [r for r in runs if r.team_id == team_id]
+        runs = cached or detect_scoring_runs(await _events_as_domain(game_id))
         return [
-            ScoringRunModel(
-                team_id=r.team_id,
-                period=r.period,
-                start_clock=r.start_clock,
-                end_clock=r.end_clock,
-                points_for=r.points_for,
-                points_against=r.points_against,
-                score_delta=r.score_delta,
-                event_count=r.event_count,
-                summary=r.summary,
-            ).model_dump()
-            for r in runs
+            ScoringRunModel.model_validate(run, from_attributes=True).model_dump()
+            for run in runs
+            if not team_id or run.team_id == team_id
         ]
 
 
@@ -244,24 +205,14 @@ async def knicks_find_bad_stretches(game_id: int) -> list[dict[str, Any]]:
                     for s in cached
                 ]
 
-        events = await _events_as_domain(game_id)
-        stretches = detect_bad_stretches(events)
+        stretches = detect_bad_stretches(await _events_as_domain(game_id))
         return [
-            BadStretchModel(
-                period=s.period,
-                start_clock=s.start_clock,
-                end_clock=s.end_clock,
-                score_delta=s.score_delta,
-                summary=s.summary,
-                likely_causes=s.likely_causes,
-                knicks_turnovers=s.knicks_turnovers,
-                knicks_missed_shots=s.knicks_missed_shots,
-            ).model_dump()
-            for s in stretches
+            BadStretchModel.model_validate(stretch, from_attributes=True).model_dump()
+            for stretch in stretches
         ]
 
 
-# Tool registry — name → callable. FastMCP iterates this at startup.
+# Namespaced tool implementations used by the FastMCP transport.
 TOOLS = {
     "knicks.get_games": knicks_get_games,
     "knicks.get_game": knicks_get_game,

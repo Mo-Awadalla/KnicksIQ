@@ -70,7 +70,6 @@ PLAYER_SUBJECT_OPERATIONS = frozenset(
 # game's own box-score line: the basic statline plus the game's final score. The measures
 # are finite, and an ask that names one of its own keeps its own operation instead.
 GAME_SUMMARY_STATS: tuple[str, ...] = ("points", "rebounds", "assists")
-GAME_SUMMARY_METRICS = frozenset(f"{stat}:game" for stat in GAME_SUMMARY_STATS)
 GAME_SCORE_METRIC = "game_score"
 
 ThresholdSubject = Literal["own_points", "opponent_points", "margin", "deficit"]

@@ -15,18 +15,14 @@ from app.models.dataset_release import DatasetRelease
 from app.models.game import Game
 from app.models.player import Player
 from app.services.analyst_tools import AnalystTools
+from app.tests.support.analyst_archive import OPENING_GAMES, active_release
 from sqlalchemy import select
 
 VERSION = "2025-26.arithmetic-test"
 
 
 ARCHIVE = (
-    ("2025-11-05", "NYK", "BOS", 112, 104),
-    ("2025-11-20", "BOS", "NYK", 100, 108),
-    ("2025-12-05", "NYK", "BOS", 118, 110),
-    ("2025-12-15", "BOS", "NYK", 120, 99),
-    ("2025-12-31", "SAS", "NYK", 134, 132),
-    ("2026-01-02", "NYK", "ATL", 99, 111),
+    *OPENING_GAMES,
     ("2026-01-05", "NYK", "MIA", 98, 105),
     ("2026-01-08", "DET", "NYK", 96, 101),
 )
@@ -83,17 +79,7 @@ HART_GAMES = (7, 8, 9)
 
 
 async def _seed(db_session, archive=ARCHIVE) -> DatasetRelease:
-    release = DatasetRelease(
-        version=VERSION,
-        season="2025-26",
-        source="test",
-        manifest_sha256="a" * 64,
-        validation_passed=True,
-        status="active",
-        activated_at=datetime.now(UTC),
-    )
-    db_session.add(release)
-    await db_session.flush()
+    release = await active_release(db_session, VERSION, "a" * 64)
     player = (
         await db_session.execute(select(Player).where(Player.full_name == "Jalen Brunson"))
     ).scalar_one()
@@ -127,34 +113,79 @@ async def _seed(db_session, archive=ARCHIVE) -> DatasetRelease:
                 assists=2,
             )
         )
-        db_session.add(
-            TeamGameStat(
-                release_id=release.id,
-                game_id=game.id,
-                team_id="NYK",
-                points=home_score if home == "NYK" else away_score,
-                field_goals_made=7 + index,
-                field_goals_attempted=15 + index,
-                three_pointers_made=2,
-                three_pointers_attempted=5,
-                free_throws_made=4,
-                free_throws_attempted=5,
-                offensive_rebounds=3,
-                defensive_rebounds=9,
-                rebounds=12,
-                assists=8,
-                steals=2,
-                blocks=1,
-                turnovers=3,
-                personal_fouls=4,
-                plus_minus=index - 2,
-            )
-        )
-        db_session.add(
-            PeriodScore(release_id=release.id, game_id=game.id, team_id="NYK", period=1, points=25)
-        )
+        _add_team_rows(db_session, game, team_box(index))
     await db_session.commit()
     return release
+
+
+def team_box(index: int) -> dict[str, int]:
+    return {
+        "field_goals_made": 7 + index,
+        "field_goals_attempted": 15 + index,
+        "three_pointers_made": 2,
+        "three_pointers_attempted": 5,
+        "free_throws_made": 4,
+        "free_throws_attempted": 5,
+        "offensive_rebounds": 3,
+        "defensive_rebounds": 9,
+        "rebounds": 12,
+        "assists": 8,
+        "steals": 2,
+        "blocks": 1,
+        "turnovers": 3,
+        "personal_fouls": 4,
+        "plus_minus": index - 2,
+    }
+
+
+def _add_team_rows(db_session, game: Game, stats: dict[str, int]) -> None:
+    db_session.add(
+        TeamGameStat(
+            release_id=game.release_id,
+            game_id=game.id,
+            team_id="NYK",
+            points=game.home_score if game.home_team_id == "NYK" else game.away_score,
+            **stats,
+        )
+    )
+    db_session.add(
+        PeriodScore(release_id=game.release_id, game_id=game.id, team_id="NYK", period=1, points=25)
+    )
+
+
+async def provenance_tools(
+    db_session, question: str, version: str, archive, *, team_stats=None
+) -> AnalystTools:
+    release = await active_release(db_session, version, "d" * 64)
+    player = (
+        await db_session.execute(select(Player).where(Player.full_name == "Jalen Brunson"))
+    ).scalar_one()
+    for index, fixture in enumerate(archive):
+        game = await _game(db_session, release, index, *fixture)
+        db_session.add(
+            PlayerGameStat(
+                release_id=release.id,
+                game_id=game.id,
+                player_id=player.id,
+                team_id="NYK",
+                starter=True,
+                position="G",
+                minutes=34.0,
+                points=20 + index,
+                rebounds=4,
+                assists=6,
+                turnovers=2,
+                three_pointers_made=2,
+                three_pointers_attempted=5,
+                field_goals_made=7,
+                field_goals_attempted=15,
+                free_throws_made=4,
+                free_throws_attempted=4,
+            )
+        )
+        _add_team_rows(db_session, game, team_stats(index) if team_stats else {})
+    await db_session.commit()
+    return await _prepare(db_session, release, question)
 
 
 async def _game(db_session, release, index: int, day, home, away, home_score, away_score) -> Game:
@@ -182,17 +213,7 @@ async def _game(db_session, release, index: int, day, home, away, home_score, aw
 
 
 async def _seed_discovery(db_session) -> DatasetRelease:
-    release = DatasetRelease(
-        version=VERSION,
-        season="2025-26",
-        source="test",
-        manifest_sha256="b" * 64,
-        validation_passed=True,
-        status="active",
-        activated_at=datetime.now(UTC),
-    )
-    db_session.add(release)
-    await db_session.flush()
+    release = await active_release(db_session, VERSION, "b" * 64)
     players = {}
     for name in DISCOVERY_BOX:
         player = (
@@ -229,18 +250,19 @@ async def _seed_discovery(db_session) -> DatasetRelease:
     return release
 
 
-async def _tools(db_session, question: str, archive=ARCHIVE) -> AnalystTools:
-    release = await _seed(db_session, archive)
+async def _prepare(db_session, release, question: str) -> AnalystTools:
     tools = AnalystTools(db_session, release, question, release.season, {})
     await tools.prepare()
     return tools
 
 
+async def _tools(db_session, question: str, archive=ARCHIVE) -> AnalystTools:
+    return await _prepare(db_session, await _seed(db_session, archive), question)
+
+
 async def _discovery_tools(db_session) -> AnalystTools:
     release = await _seed_discovery(db_session)
-    tools = AnalystTools(db_session, release, "Give me an interesting stat", release.season, {})
-    await tools.prepare()
-    return tools
+    return await _prepare(db_session, release, "Give me an interesting stat")
 
 
 def _appearances(tools: AnalystTools, player_id: int) -> list:

@@ -49,8 +49,6 @@ services:
         value: "20"
       - key: OPENROUTER_ALLOWED_MODELS
         value: '["deepseek/deepseek-v4.1-flash"]'
-      - key: OPENROUTER_SUMMARY_MODEL
-        value: deepseek/deepseek-v4.1-flash
       - key: OPENROUTER_MONTHLY_CUTOFF_USD
         value: "2"
       - key: SENTRY_DSN

@@ -61,10 +61,6 @@ class RuntimeMapping:
         row = self.rows.get(f"game:{canonical_id}")
         return row.game_id if row is not None else None
 
-    def runtime_for_canonical_player(self, canonical_player_id: Any) -> int | None:
-        key = str(canonical_player_id)
-        return next((r for r, c in self.player_canonical_ids.items() if c == key), None)
-
     def resolve_document(self, possession_id: str) -> CitationResolution:
         """Resolve one possession document, or record why the mapping cannot place it."""
         return mapping_citation.resolve_document(self, possession_id)

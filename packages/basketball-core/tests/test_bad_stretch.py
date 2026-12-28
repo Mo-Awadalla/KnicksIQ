@@ -6,31 +6,8 @@ from basketball_core.detectors.bad_stretch import (
     BadStretchConfig,
     detect_bad_stretches,
 )
-from basketball_core.models.event import EventType, GameEvent, ShotResult, ShotType
-
-
-def make_event(
-    seq: int,
-    period: int,
-    clock: str,
-    team_id: str | None,
-    event_type: EventType,
-    points: int = 0,
-) -> GameEvent:
-    shot_type = (
-        ShotType.TWO_POINT if points == 2 else (ShotType.THREE_POINT if points == 3 else None)
-    )
-    shot_result = ShotResult.MADE if points > 0 else None
-    return GameEvent(
-        game_id=1,
-        sequence=seq,
-        period=period,
-        clock=clock,
-        team_id=team_id,
-        event_type=event_type,
-        shot_type=shot_type,
-        shot_result=shot_result,
-    )
+from basketball_core.models.event import EventType
+from detector_events import make_event
 
 
 def test_empty_events_returns_no_stretches():

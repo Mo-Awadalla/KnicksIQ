@@ -37,8 +37,8 @@ from eval_scenarios_budget_support import (
     proof_key_for,
     reported,
 )
-from eval_scenarios_proof_support import call_asgi, signer_of, signing_candidate
-from eval_scenarios_service_support import service_collect, synthetic_identity
+from eval_scenarios_proof_support import call_asgi
+from eval_scenarios_service_support import candidate, service_collect, signer_of, synthetic_identity
 
 
 def scenario_proof_protocol_roundtrip(directory: Path) -> list[str]:
@@ -175,7 +175,7 @@ def scenario_collect_requires_live_proof(directory: Path) -> list[str]:
     )
     expect(reported(claimed, problems).get("claimed") is True, "the claim is written", problems)
 
-    with signing_candidate(binding, key, refuse_preflight=True) as (base_url, requests_seen):
+    with candidate(binding, key=key, refuse_preflight=True) as (base_url, requests_seen):
         refused = service_collect(
             directory, base_url, questions, expectations, responses, config, announced
         )
@@ -183,7 +183,7 @@ def scenario_collect_requires_live_proof(directory: Path) -> list[str]:
     expect(requests_seen == [], f"no analyst POST before a proof: {len(requests_seen)}", problems)
     expect(not responses.exists(), "a refused collection writes no responses", problems)
 
-    with signing_candidate(binding, generate_keypair()) as (base_url, requests_seen):
+    with candidate(binding, key=generate_keypair()) as (base_url, requests_seen):
         wrong = service_collect(
             directory, base_url, questions, expectations, responses, config, announced
         )

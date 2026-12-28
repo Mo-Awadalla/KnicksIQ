@@ -17,15 +17,6 @@ from sqlalchemy import Float, cast, func, literal, select, union_all
 if TYPE_CHECKING:
     from app.services.analyst_tools import AnalystTools
 
-_METRIC_TYPES = {
-    "appearances": "per_game",
-    "minutes": "per_36",
-    "field_goals_attempted": "share_rate",
-    "three_pointers_attempted": "accuracy",
-    "free_throws_attempted": "accuracy",
-    "true_shooting_attempts": "efficiency",
-}
-
 
 @dataclass(frozen=True)
 class CohortMetric:
@@ -33,79 +24,34 @@ class CohortMetric:
     numerator: str
     denominator: str
     scale: int
-    confound_checks: tuple[str, ...]
-
-    @property
-    def formula(self) -> str:
-        return f"sum({self.numerator}) / {self.denominator} * {self.scale}"
-
-    @property
-    def metric_type(self) -> str:
-        if self.numerator == "field_goals_made":
-            return "accuracy"
-        if self.numerator == "effective_makes":
-            return "efficiency"
-        if self.numerator == "free_throws_attempted":
-            return "attempt_rate"
-        return _METRIC_TYPES[self.denominator]
 
 
 METRICS = {
     "3pa_per_game": CohortMetric(
-        "Three-point attempts per appearance",
-        "three_pointers_attempted",
-        "appearances",
-        1,
-        ("3pa_per_36", "3pa_rate"),
+        "Three-point attempts per appearance", "three_pointers_attempted", "appearances", 1
     ),
     "3pa_per_36": CohortMetric(
-        "Three-point attempts per 36 minutes",
-        "three_pointers_attempted",
-        "minutes",
-        36,
-        ("3pa_rate",),
+        "Three-point attempts per 36 minutes", "three_pointers_attempted", "minutes", 36
     ),
     "3pa_rate": CohortMetric(
-        "Three-point attempt share",
-        "three_pointers_attempted",
-        "field_goals_attempted",
-        100,
-        (),
+        "Three-point attempt share", "three_pointers_attempted", "field_goals_attempted", 100
     ),
-    "points_per_game": CohortMetric(
-        "Points per appearance",
-        "points",
-        "appearances",
-        1,
-        ("points_per_36",),
-    ),
-    "points_per_36": CohortMetric("Points per 36 minutes", "points", "minutes", 36, ()),
-    "minutes_per_game": CohortMetric("Minutes per appearance", "minutes", "appearances", 1, ()),
-    "assists_per_game": CohortMetric(
-        "Assists per appearance",
-        "assists",
-        "appearances",
-        1,
-        ("assists_per_36",),
-    ),
-    "assists_per_36": CohortMetric("Assists per 36 minutes", "assists", "minutes", 36, ()),
+    "points_per_game": CohortMetric("Points per appearance", "points", "appearances", 1),
+    "points_per_36": CohortMetric("Points per 36 minutes", "points", "minutes", 36),
+    "minutes_per_game": CohortMetric("Minutes per appearance", "minutes", "appearances", 1),
+    "assists_per_game": CohortMetric("Assists per appearance", "assists", "appearances", 1),
+    "assists_per_36": CohortMetric("Assists per 36 minutes", "assists", "minutes", 36),
     "fg3_pct": CohortMetric(
-        "Three-point percentage",
-        "three_pointers_made",
-        "three_pointers_attempted",
-        100,
-        ("3pa_rate",),
+        "Three-point percentage", "three_pointers_made", "three_pointers_attempted", 100
     ),
     **{
         f"{name}_per_game": CohortMetric(
-            f"{name.capitalize()} per appearance", name, "appearances", 1, (f"{name}_per_36",)
+            f"{name.capitalize()} per appearance", name, "appearances", 1
         )
         for name in ("rebounds", "turnovers", "steals", "blocks")
     },
     **{
-        f"{name}_per_36": CohortMetric(
-            f"{name.capitalize()} per 36 minutes", name, "minutes", 36, ()
-        )
+        f"{name}_per_36": CohortMetric(f"{name.capitalize()} per 36 minutes", name, "minutes", 36)
         for name in ("rebounds", "turnovers", "steals", "blocks")
     },
 }
@@ -113,28 +59,18 @@ METRICS = {
 
 RADAR_METRICS = {
     "fg_pct": CohortMetric(
-        "Field goal percentage", "field_goals_made", "field_goals_attempted", 100, ()
+        "Field goal percentage", "field_goals_made", "field_goals_attempted", 100
     ),
     "ft_pct": CohortMetric(
-        "Free throw percentage", "free_throws_made", "free_throws_attempted", 100, ()
+        "Free throw percentage", "free_throws_made", "free_throws_attempted", 100
     ),
     "ft_rate": CohortMetric(
-        "Free throw attempts per 100 shots",
-        "free_throws_attempted",
-        "field_goals_attempted",
-        100,
-        (),
+        "Free throw attempts per 100 shots", "free_throws_attempted", "field_goals_attempted", 100
     ),
     "efg_pct": CohortMetric(
-        "Effective field goal percentage",
-        "effective_makes",
-        "field_goals_attempted",
-        100,
-        ("3pa_rate",),
+        "Effective field goal percentage", "effective_makes", "field_goals_attempted", 100
     ),
-    "ts_pct": CohortMetric(
-        "True shooting percentage", "points", "true_shooting_attempts", 100, ("efg_pct",)
-    ),
+    "ts_pct": CohortMetric("True shooting percentage", "points", "true_shooting_attempts", 100),
 }
 
 

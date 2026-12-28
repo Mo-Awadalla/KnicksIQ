@@ -16,7 +16,6 @@ from basketball_core.radar.features import (
 
 SIDES = ("player", "offense", "defense")
 SWEEP = (4, 6, 8, 10, 12, 16, 24)
-WINDOWS = ("season", "pre_asb", "post_asb", "rolling_15g", "playoffs")
 ROLLING_GAMES = 15
 CONSTANT_TOLERANCE = 1e-9
 

@@ -21,131 +21,10 @@ on the previous behaviour:
 from __future__ import annotations
 
 import pytest
-from app.models.box_score import PeriodScore, PlayerGameStat, TeamGameStat
-from app.models.dataset_release import DatasetRelease
-from app.models.game import Game
-from app.models.player import Player
-from app.services.analyst_tools import AnalystTools
 from app.services.evidence_contracts import ToolCall
+from app.tests.support.analyst_archive import seed_metrics
+from app.tests.support.analytics_workflows import game_ids, grouped, prepare_tools, run_lookup
 from app.tests.support.factual_queries import grouped_claims, lookup, text
-from sqlalchemy import select
-
-_SEED_COUNT = 0
-
-
-async def _seed(
-    db_session,
-    games: list[tuple[str, str, str, int, int]],
-    *,
-    box: dict[str, list[tuple[int, int, int, int, int]]] | None = None,
-    team: list[tuple[int, int, int, int, int, int]] | None = None,
-    periods: dict[int, list[int]] | None = None,
-) -> DatasetRelease:
-    """Seed one release. `box` rows are minutes, points, assists, 3PM, 3PA per game.
-
-    `team` rows are FGM, FGA, 3PM, 3PA, points, turnovers per game for the Knicks.
-    """
-    global _SEED_COUNT
-    _SEED_COUNT += 1
-    release = DatasetRelease(
-        version=f"metric-authority-test-{_SEED_COUNT}",
-        season="2025-26",
-        source="test",
-        manifest_sha256=f"{_SEED_COUNT:064x}",
-        validation_passed=True,
-        status="active",
-    )
-    db_session.add(release)
-    await db_session.flush()
-    players = {
-        player.full_name: player
-        for player in (await db_session.execute(select(Player))).scalars().all()
-    }
-    for index, (day, home, away, home_score, away_score) in enumerate(games):
-        game = Game(
-            release_id=release.id,
-            nba_game_id=f"authority-{_SEED_COUNT}-{index}",
-            season="2025-26",
-            game_date=__import__("datetime").date.fromisoformat(day),
-            home_team_id=home,
-            away_team_id=away,
-            home_score=home_score,
-            away_score=away_score,
-            status="final",
-            season_type="regular",
-            data_status="analysis_ready",
-            source_name="test",
-            source_game_id=f"authority-{_SEED_COUNT}-{index}",
-        )
-        db_session.add(game)
-        await db_session.flush()
-        for name, rows in (box or {}).items():
-            minutes, points, assists, made, attempted = rows[index]
-            db_session.add(
-                PlayerGameStat(
-                    release_id=release.id,
-                    game_id=game.id,
-                    player_id=players[name].id,
-                    team_id="NYK",
-                    starter=True,
-                    minutes=minutes,
-                    points=points,
-                    assists=assists,
-                    three_pointers_made=made,
-                    three_pointers_attempted=attempted,
-                )
-            )
-        if team is not None:
-            fgm, fga, tpm, tpa, points, turnovers = team[index]
-            db_session.add(
-                TeamGameStat(
-                    release_id=release.id,
-                    game_id=game.id,
-                    team_id="NYK",
-                    points=points,
-                    field_goals_made=fgm,
-                    field_goals_attempted=fga,
-                    three_pointers_made=tpm,
-                    three_pointers_attempted=tpa,
-                    free_throws_made=0,
-                    free_throws_attempted=0,
-                    turnovers=turnovers,
-                )
-            )
-        for period, series in (periods or {}).items():
-            db_session.add(
-                PeriodScore(
-                    release_id=release.id,
-                    game_id=game.id,
-                    team_id="NYK",
-                    period=period,
-                    points=series[index],
-                )
-            )
-    await db_session.commit()
-    return release
-
-
-async def _tools(db_session, release: DatasetRelease, question: str) -> tuple[AnalystTools, None]:
-    tools = AnalystTools(db_session, release, question, release.season, {})
-    await tools.prepare()
-    return tools, None
-
-
-async def _deterministic(db_session, release: DatasetRelease, question: str):
-    tools, loop = await _tools(db_session, release, question)
-    result = await lookup(tools)
-    return tools, result, result
-
-
-def _claims(result):
-    return grouped_claims(result)
-
-
-def _ids(tools: AnalystTools, *days: str) -> list[int]:
-    wanted = set(days)
-    return sorted(game.id for game in tools.games if game.game_date.isoformat() in wanted)
-
 
 # Unequal three-point attempts across home and away, so only aggregate makes divided by
 # aggregate attempts can produce the two percentages.
@@ -165,15 +44,10 @@ _GROUP_BOX = {
 }
 
 
-async def test_grouped_three_point_percentage_uses_weighted_attempts(client, monkeypatch):
-    from app.core.db import AsyncSessionLocal
-    from app.tests.support.analytics_workflows import ask, grouped
-
-    async with AsyncSessionLocal() as db:
-        release = await _seed(db, _GROUP_GAMES, box=_GROUP_BOX)
-        version = release.version
-    result = await ask(
-        client, "Compare Mikal Bridges' three-point percentage at home and away.", version
+async def test_grouped_three_point_percentage_uses_weighted_attempts(db_session):
+    release = await seed_metrics(db_session, _GROUP_GAMES, box=_GROUP_BOX)
+    _, result = await run_lookup(
+        db_session, release, "Compare Mikal Bridges' three-point percentage at home and away."
     )
     by_group = grouped(result, "three_pointers_made:percentage")
     assert set(by_group) == {"home", "away"}
@@ -188,17 +62,17 @@ async def test_grouped_three_point_percentage_uses_weighted_attempts(client, mon
         by_group["away"]["eligibility"]["made"],
         by_group["away"]["eligibility"]["attempted"],
     ) == (4, 6)
-    assert all(claim["release_id"] == version for claim in by_group.values())
+    assert all(claim["release_id"] == release.version for claim in by_group.values())
 
 
 async def test_grouped_total_points_stays_a_total(db_session):
-    release = await _seed(db_session, _GROUP_GAMES, box=_GROUP_BOX)
-    tools, _, result = await _deterministic(
+    release = await seed_metrics(db_session, _GROUP_GAMES, box=_GROUP_BOX)
+    tools, result = await run_lookup(
         db_session, release, "Compare Mikal Bridges' total points at home and away."
     )
     assert tools.scope is not None and tools.scope.comparison is not None
     assert tools.scope.comparison.aggregation == "total"
-    claims = _claims(result)["points:total"]
+    claims = grouped_claims(result)["points:total"]
     by_group = {claim["eligibility"]["comparison_group"]: claim for claim in claims}
     assert by_group["home"]["value"] == 30
     assert by_group["away"]["value"] == 25
@@ -212,51 +86,53 @@ _THRESHOLD_GAMES = [
 
 
 async def test_player_threshold_counts_qualifying_appearances(db_session):
-    release = await _seed(
+    release = await seed_metrics(
         db_session,
         _THRESHOLD_GAMES,
         box={"Jalen Brunson": [(36, 30, 5, 1, 3), (36, 20, 5, 1, 3), (36, 26, 5, 1, 3)]},
     )
-    tools, _, result = await _deterministic(
+    tools, result = await run_lookup(
         db_session, release, "How many games did Brunson score at least 25?"
     )
     assert tools.scope is not None and tools.scope.operation == "player_threshold"
-    claim = _claims(result)["points:threshold"][0]
+    claim = grouped_claims(result)["points:threshold"][0]
     assert claim["value"] == 2
     assert claim["denominator"] == 3
     assert claim["subject_id"] == f"player:{tools.scope.player_ids[0]}"
-    assert claim["game_ids"] == _ids(tools, "2025-11-01", "2025-11-05", "2025-11-09")
-    assert claim["eligibility"]["qualifying_game_ids"] == _ids(tools, "2025-11-01", "2025-11-09")
-    assert "games" not in _claims(result)
+    assert claim["game_ids"] == game_ids(tools, "2025-11-01", "2025-11-05", "2025-11-09")
+    assert claim["eligibility"]["qualifying_game_ids"] == game_ids(
+        tools, "2025-11-01", "2025-11-09"
+    )
+    assert "games" not in grouped_claims(result)
 
 
 async def test_margin_thresholds_require_the_requested_outcome(db_session):
-    release = await _seed(db_session, _THRESHOLD_GAMES)
-    tools, _, win_result = await _deterministic(
+    release = await seed_metrics(db_session, _THRESHOLD_GAMES)
+    tools, win_result = await run_lookup(
         db_session, release, "How many games did the Knicks win by fewer than 10?"
     )
-    win_claim = _claims(win_result)["games"][0]
+    win_claim = grouped_claims(win_result)["games"][0]
     assert win_claim["value"] == 1
     assert win_claim["denominator"] == 3
-    assert win_claim["game_ids"] == _ids(tools, "2025-11-01")
+    assert win_claim["game_ids"] == game_ids(tools, "2025-11-01")
 
-    tools, _ = await _tools(
+    tools = await prepare_tools(
         db_session, release, "How many games did the Knicks lose by fewer than 10?"
     )
     loss_result = await lookup(tools)
-    loss_claim = _claims(loss_result)["games"][0]
+    loss_claim = grouped_claims(loss_result)["games"][0]
     assert loss_claim["value"] == 1
     assert loss_claim["denominator"] == 3
     assert loss_claim["eligibility"]["subject"] == "deficit"
-    assert loss_claim["game_ids"] == _ids(tools, "2025-11-05")
+    assert loss_claim["game_ids"] == game_ids(tools, "2025-11-05")
 
 
 async def test_zero_match_threshold_claim_cites_the_population(db_session):
-    release = await _seed(db_session, _THRESHOLD_GAMES)
-    _, _, result = await _deterministic(
+    release = await seed_metrics(db_session, _THRESHOLD_GAMES)
+    _, result = await run_lookup(
         db_session, release, "How many games did the Knicks score at least 200?"
     )
-    claim = _claims(result)["games"][0]
+    claim = grouped_claims(result)["games"][0]
     assert claim["value"] == 0
     assert claim["denominator"] == 3
     assert claim["supporting_evidence_ids"]
@@ -273,7 +149,7 @@ _RATIO_GAMES = [
 
 
 async def test_zero_attempt_percentage_is_undefined_coverage(db_session):
-    release = await _seed(
+    release = await seed_metrics(
         db_session,
         _RATIO_GAMES,
         box={
@@ -281,39 +157,39 @@ async def test_zero_attempt_percentage_is_undefined_coverage(db_session):
             "Karl-Anthony Towns": [(34, 10, 2, 0, 3), (34, 8, 2, 0, 3), (34, 12, 3, 0, 3)],
         },
     )
-    bridges, _, undefined = await _deterministic(
+    _, undefined = await run_lookup(
         db_session, release, "What was Mikal Bridges' three-point percentage?"
     )
-    assert "three_pointers_made:percentage" not in _claims(undefined)
+    assert "three_pointers_made:percentage" not in grouped_claims(undefined)
     assert "undefined" in text(undefined).lower()
     assert "attempt" in text(undefined).lower()
     assert undefined.status != "unsupported_metric_or_scope"
 
-    towns, _ = await _tools(
+    towns = await prepare_tools(
         db_session, release, "What was Karl-Anthony Towns' three-point percentage?"
     )
     measured = await lookup(towns)
-    claim = _claims(measured)["three_pointers_made:percentage"][0]
+    claim = grouped_claims(measured)["three_pointers_made:percentage"][0]
     assert claim["value"] == 0
     assert claim["sample_size"] == 3
 
 
 async def test_compound_average_points_and_margin_deliver_both_measures(db_session):
-    release = await _seed(db_session, _THRESHOLD_GAMES)
-    tools, _, result = await _deterministic(
+    release = await seed_metrics(db_session, _THRESHOLD_GAMES)
+    tools, result = await run_lookup(
         db_session, release, "What were the Knicks' average points and average margin this season?"
     )
     assert tools.scope is not None
     assert len(getattr(tools.scope, "requested_measures", ())) == 2
-    claims = _claims(result)
+    claims = grouped_claims(result)
     assert claims["points_per_game"][0]["value"] == pytest.approx(315 / 3, abs=0.05)
     assert claims["margin_per_game"][0]["value"] == pytest.approx(25 / 3, abs=0.05)
     assert "points" in text(result) and "margin" in text(result)
 
 
 async def test_operation_implied_total_cannot_become_a_model_average(db_session):
-    release = await _seed(db_session, _THRESHOLD_GAMES)
-    tools, _ = await _tools(
+    release = await seed_metrics(db_session, _THRESHOLD_GAMES)
+    tools = await prepare_tools(
         db_session, release, "How many points did the Knicks score this season?"
     )
     result = await tools.execute(
@@ -326,7 +202,7 @@ async def test_operation_implied_total_cannot_become_a_model_average(db_session)
 
 
 async def test_conflicting_model_stat_and_window_paraphrase_cannot_override(db_session):
-    release = await _seed(
+    release = await seed_metrics(
         db_session,
         [
             ("2025-11-01", "NYK", "BOS", 100, 95),
@@ -343,7 +219,7 @@ async def test_conflicting_model_stat_and_window_paraphrase_cannot_override(db_s
             ]
         },
     )
-    tools, _ = await _tools(
+    tools = await prepare_tools(
         db_session, release, "What was Jalen Brunson's average scoring in the first 3 games?"
     )
     assert tools.scope is not None
@@ -360,7 +236,7 @@ async def test_conflicting_model_stat_and_window_paraphrase_cannot_override(db_s
     assert "true_shooting_percentage" not in claims
     claim = claims["points:average"]
     assert claim.value == pytest.approx(20)
-    assert claim.game_ids == _ids(tools, "2025-11-01", "2025-11-05", "2025-11-09")
+    assert claim.game_ids == game_ids(tools, "2025-11-01", "2025-11-05", "2025-11-09")
 
 
 _SPLIT_GAMES = [
@@ -376,11 +252,11 @@ _SPLIT_TEAM = [
 
 
 async def test_result_split_keeps_three_point_specificity(db_session):
-    release = await _seed(db_session, _SPLIT_GAMES, team=_SPLIT_TEAM)
-    _, _, result = await _deterministic(
+    release = await seed_metrics(db_session, _SPLIT_GAMES, team=_SPLIT_TEAM)
+    _, result = await run_lookup(
         db_session, release, "Did the Knicks shoot better from three in wins or losses?"
     )
-    claims = _claims(result)
+    claims = grouped_claims(result)
     assert "field_goal_percentage" not in claims
     by_result = {
         claim["filters"]["game_result"]: claim for claim in claims["three_pointers_made:percentage"]
@@ -391,12 +267,12 @@ async def test_result_split_keeps_three_point_specificity(db_session):
 
 
 async def test_result_split_margin_keeps_both_outcomes(db_session):
-    release = await _seed(db_session, _SPLIT_GAMES)
-    tools, _, result = await _deterministic(
+    release = await seed_metrics(db_session, _SPLIT_GAMES)
+    tools, result = await run_lookup(
         db_session, release, "Compare the Knicks' average point differential in wins and losses."
     )
     assert tools.scope is not None and tools.scope.operation == "result_split"
-    claims = _claims(result)["margin:average"]
+    claims = grouped_claims(result)["margin:average"]
     by_result = {claim["filters"]["game_result"]: claim for claim in claims}
     assert set(by_result) == {"win", "loss"}
     assert by_result["win"]["value"] == pytest.approx(10)
@@ -415,13 +291,13 @@ async def test_every_tied_leader_survives_deterministic_delivery(db_session):
         "Karl-Anthony Towns",
         "Mikal Bridges",
     ]
-    release = await _seed(
+    release = await seed_metrics(
         db_session,
         [("2025-11-01", "NYK", "BOS", 100, 90)],
         box={name: [(30, 5, 10, 0, 1)] for name in players},
     )
-    _, _, result = await _deterministic(db_session, release, "Who led the Knicks in assists?")
-    claims = _claims(result)["assists:leader"]
+    _, result = await run_lookup(db_session, release, "Who led the Knicks in assists?")
+    claims = grouped_claims(result)["assists:leader"]
     assert len(claims) == 8
     assert {claim["value"]["name"] for claim in claims} == set(players)
     assert result.status in {"ok", "incomplete_coverage"}
@@ -429,11 +305,9 @@ async def test_every_tied_leader_survives_deterministic_delivery(db_session):
 
 async def test_every_tied_extreme_survives_beyond_thirty(db_session):
     games = [(f"2025-10-{day:02d}", "NYK", "BOS", 100, 80 + day) for day in range(1, 32)]
-    release = await _seed(db_session, games)
-    tools, _, result = await _deterministic(
-        db_session, release, "What was their highest-scoring game?"
-    )
-    claims = _claims(result)["points"]
+    release = await seed_metrics(db_session, games)
+    tools, result = await run_lookup(db_session, release, "What was their highest-scoring game?")
+    claims = grouped_claims(result)["points"]
     delivered = {game_id for claim in claims for game_id in (claim["game_ids"] or [])}
     assert delivered == {game.id for game in tools.games}
     assert len(claims) == 31
@@ -442,7 +316,7 @@ async def test_every_tied_extreme_survives_beyond_thirty(db_session):
 
 
 async def test_first_quarter_scoring_uses_period_rows(db_session):
-    release = await _seed(
+    release = await seed_metrics(
         db_session,
         [
             ("2025-11-01", "NYK", "BOS", 100, 90),
@@ -450,25 +324,25 @@ async def test_first_quarter_scoring_uses_period_rows(db_session):
         ],
         periods={1: [28, 30], 4: [25, 26]},
     )
-    tools, _, result = await _deterministic(
+    tools, result = await run_lookup(
         db_session, release, "What was the Knicks' average first-quarter scoring?"
     )
     assert tools.scope is not None and tools.scope.operation == "period_scoring"
-    claim = _claims(result)["period:points"][0]
+    claim = grouped_claims(result)["period:points"][0]
     assert claim["filters"]["periods"] == [1]
     assert claim["value"] == pytest.approx(29)
     assert claim["denominator"] == 2
 
 
 async def test_zero_turnover_ratio_is_undefined_coverage(db_session):
-    release = await _seed(
+    release = await seed_metrics(
         db_session,
         [("2025-11-01", "NYK", "BOS", 100, 90), ("2025-11-05", "NYK", "DET", 105, 100)],
         box={"Jalen Brunson": [(36, 20, 8, 1, 3), (36, 18, 6, 1, 3)]},
     )
-    _, _, result = await _deterministic(
+    _, result = await run_lookup(
         db_session, release, "What was Jalen Brunson's assist-to-turnover ratio?"
     )
-    assert "assist_turnover_ratio" not in _claims(result)
+    assert "assist_turnover_ratio" not in grouped_claims(result)
     assert "undefined" in text(result).lower()
     assert result.status != "unsupported_metric_or_scope"

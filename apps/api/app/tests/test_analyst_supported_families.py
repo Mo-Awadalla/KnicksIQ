@@ -9,15 +9,13 @@ split fail on the previous behaviour, which refused them for using words such as
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
-
 import pytest
 from app.models.box_score import PeriodScore, PlayerGameStat, TeamGameStat
 from app.models.dataset_release import DatasetRelease
-from app.models.game import Game
 from app.models.player import Player
-from app.services.analyst_tools import AnalystTools
-from app.tests.support.factual_queries import grouped_claims, lookup, text
+from app.tests.support.analyst_archive import add_game, numbered_release
+from app.tests.support.analytics_workflows import game_ids, run_lookup
+from app.tests.support.factual_queries import grouped_claims, text
 from sqlalchemy import select
 
 ARCHIVE = (
@@ -87,39 +85,10 @@ _SEED_COUNT = 0
 async def _seed_archive(db_session) -> DatasetRelease:
     global _SEED_COUNT
     _SEED_COUNT += 1
-    release = DatasetRelease(
-        version=f"supported-families-test-{_SEED_COUNT}",
-        season="2025-26",
-        source="test",
-        manifest_sha256=f"{_SEED_COUNT:064x}",
-        validation_passed=True,
-        status="active",
-        activated_at=datetime.now(UTC),
-    )
-    db_session.add(release)
-    await db_session.flush()
-    players = {
-        player.full_name: player
-        for player in (await db_session.execute(select(Player))).scalars().all()
-    }
-    for index, (day, home, away, home_score, away_score) in enumerate(ARCHIVE):
-        game = Game(
-            release_id=release.id,
-            nba_game_id=f"families-{index}",
-            season="2025-26",
-            game_date=date.fromisoformat(day),
-            home_team_id=home,
-            away_team_id=away,
-            home_score=home_score,
-            away_score=away_score,
-            status="final",
-            season_type="regular",
-            data_status="analysis_ready",
-            source_name="test",
-            source_game_id=f"families-{index}",
-        )
-        db_session.add(game)
-        await db_session.flush()
+    release, players = await numbered_release(db_session, "supported-families-test", _SEED_COUNT)
+    for index, fixture in enumerate(ARCHIVE):
+        _, home, _, home_score, away_score = fixture
+        game = await add_game(db_session, release, f"families-{index}", (*fixture, "regular"))
         for name, games in BOX.items():
             minutes, points, rebounds, assists, steals, made, attempted, starter = games[index]
             db_session.add(
@@ -169,61 +138,48 @@ async def _seed_archive(db_session) -> DatasetRelease:
 
 
 async def _deterministic(db_session, question: str):
-    release = await _seed_archive(db_session)
-    tools = AnalystTools(db_session, release, question, release.season, {})
-    await tools.prepare()
-    result = await lookup(tools)
-    return tools, result, result
-
-
-def _claims(result):
-    return grouped_claims(result)
-
-
-def _game_ids(tools: AnalystTools, *days: str) -> list[int]:
-    wanted = set(days)
-    return sorted(game.id for game in tools.games if game.game_date.isoformat() in wanted)
+    return await run_lookup(db_session, await _seed_archive(db_session), question)
 
 
 async def test_score_threshold_counts_games_over_a_cutoff(db_session):
-    tools, _, result = await _deterministic(
+    tools, result = await _deterministic(
         db_session, "How many games did the Knicks score at least 120?"
     )
-    claim = _claims(result)["games"][0]
+    claim = grouped_claims(result)["games"][0]
     assert claim["value"] == 3
     assert claim["unit"] == "games"
     assert claim["denominator"] == 6 and claim["sample_size"] == 3
-    assert claim["game_ids"] == _game_ids(tools, "2025-11-01", "2025-11-15", "2025-11-25")
+    assert claim["game_ids"] == game_ids(tools, "2025-11-01", "2025-11-15", "2025-11-25")
     assert "3 of 6" in text(result)
     assert result.status in {"ok", "incomplete_coverage"}
 
 
 async def test_opponent_threshold_counts_points_allowed(db_session):
-    tools, _, result = await _deterministic(
+    tools, result = await _deterministic(
         db_session, "How many games did the Knicks hold opponents under 100?"
     )
-    claim = _claims(result)["games"][0]
+    claim = grouped_claims(result)["games"][0]
     assert claim["value"] == 3
     assert claim["denominator"] == 6
-    assert claim["game_ids"] == _game_ids(tools, "2025-11-05", "2025-11-15", "2025-11-25")
+    assert claim["game_ids"] == game_ids(tools, "2025-11-05", "2025-11-15", "2025-11-25")
     assert claim["eligibility"]["subject"] == "opponent_points"
     assert result.status in {"ok", "incomplete_coverage"}
 
 
 async def test_margin_threshold_counts_wins_by_margin(db_session):
-    tools, _, result = await _deterministic(
+    tools, result = await _deterministic(
         db_session, "How many games did the Knicks win by at least 20?"
     )
-    claim = _claims(result)["games"][0]
+    claim = grouped_claims(result)["games"][0]
     assert claim["value"] == 2
-    assert claim["game_ids"] == _game_ids(tools, "2025-11-15", "2025-11-25")
+    assert claim["game_ids"] == game_ids(tools, "2025-11-15", "2025-11-25")
     assert claim["eligibility"]["subject"] == "margin"
     assert result.status in {"ok", "incomplete_coverage"}
 
 
 async def test_assists_leaderboard_names_the_leader_with_totals(db_session):
-    tools, _, result = await _deterministic(db_session, "Who led the Knicks in assists?")
-    claim = _claims(result)["assists:leader"][0]
+    tools, result = await _deterministic(db_session, "Who led the Knicks in assists?")
+    claim = grouped_claims(result)["assists:leader"][0]
     brunson = (
         await db_session.execute(select(Player).where(Player.full_name == "Jalen Brunson"))
     ).scalar_one()
@@ -236,19 +192,17 @@ async def test_assists_leaderboard_names_the_leader_with_totals(db_session):
 
 
 async def test_leaderboard_window_restricts_to_requested_games(db_session):
-    _, _, result = await _deterministic(
+    _, result = await _deterministic(
         db_session, "Who led the team in scoring over the last 3 games?"
     )
-    claim = _claims(result)["points:leader"][0]
+    claim = grouped_claims(result)["points:leader"][0]
     assert claim["value"] == {"name": "Jalen Brunson", "total": 66}
     assert claim["sample_size"] == 3
 
 
 async def test_three_point_percentage_is_a_ratio_not_a_total(db_session):
-    _, _, result = await _deterministic(
-        db_session, "What was Mikal Bridges' three-point percentage?"
-    )
-    claim = _claims(result)["three_pointers_made:percentage"][0]
+    _, result = await _deterministic(db_session, "What was Mikal Bridges' three-point percentage?")
+    claim = grouped_claims(result)["three_pointers_made:percentage"][0]
     assert claim["value"] == pytest.approx(100 * 15 / 39)
     assert claim["unit"] == "percent"
     assert claim["value"] != 15
@@ -256,8 +210,8 @@ async def test_three_point_percentage_is_a_ratio_not_a_total(db_session):
 
 
 async def test_double_doubles_are_derived_from_appearances(db_session):
-    _, _, result = await _deterministic(db_session, "How many double-doubles did Towns have?")
-    claim = _claims(result)["double_doubles"][0]
+    _, result = await _deterministic(db_session, "How many double-doubles did Towns have?")
+    claim = grouped_claims(result)["double_doubles"][0]
     assert claim["value"] == 3
     assert claim["unit"] == "count"
     assert claim["sample_size"] == 5
@@ -265,10 +219,10 @@ async def test_double_doubles_are_derived_from_appearances(db_session):
 
 
 async def test_period_scoring_comparison_uses_period_rows(db_session):
-    _, _, result = await _deterministic(
+    _, result = await _deterministic(
         db_session, "Compare the Knicks' third-quarter and fourth-quarter scoring."
     )
-    claims = _claims(result)["period:points"]
+    claims = grouped_claims(result)["period:points"]
     by_period = {tuple(claim["filters"]["periods"]): claim for claim in claims}
     assert by_period[(3,)]["value"] == pytest.approx(165 / 6)
     assert by_period[(4,)]["value"] == pytest.approx(150 / 6)
@@ -277,10 +231,8 @@ async def test_period_scoring_comparison_uses_period_rows(db_session):
 
 
 async def test_shooting_split_reports_both_results(db_session):
-    _, _, result = await _deterministic(
-        db_session, "Did the Knicks shoot better in wins or losses?"
-    )
-    claims = _claims(result)["field_goal_percentage"]
+    _, result = await _deterministic(db_session, "Did the Knicks shoot better in wins or losses?")
+    claims = grouped_claims(result)["field_goal_percentage"]
     by_result = {claim["filters"]["game_result"]: claim for claim in claims}
     assert by_result["win"]["value"] == pytest.approx(100 * 176 / 358)
     assert by_result["loss"]["value"] == pytest.approx(100 * 73 / 169)
@@ -290,26 +242,26 @@ async def test_shooting_split_reports_both_results(db_session):
 
 
 async def test_result_split_reports_requested_counts(db_session):
-    _, _, result = await _deterministic(
+    _, result = await _deterministic(
         db_session, "Compare wins and losses by average turnover count."
     )
-    claims = _claims(result)["turnovers:average"]
+    claims = grouped_claims(result)["turnovers:average"]
     by_result = {claim["filters"]["game_result"]: claim for claim in claims}
     assert by_result["win"]["value"] == pytest.approx(49 / 4)
     assert by_result["loss"]["value"] == pytest.approx(28 / 2)
 
 
 async def test_best_defensive_game_ranks_fewest_points_allowed(db_session):
-    tools, _, result = await _deterministic(db_session, "Explain the Knicks' best defensive game.")
-    claim = _claims(result)["opponent_points"][0]
+    tools, result = await _deterministic(db_session, "Explain the Knicks' best defensive game.")
+    claim = grouped_claims(result)["opponent_points"][0]
     assert claim["value"] == 95
-    assert claim["game_ids"] == _game_ids(tools, "2025-11-15")
+    assert claim["game_ids"] == game_ids(tools, "2025-11-15")
     assert result.status in {"ok", "incomplete_coverage"}
     assert all(item.game_id in claim["game_ids"] for item in result.evidence)
 
 
 async def test_undefined_superlative_clarifies_instead_of_refusing(db_session):
-    _, loop, result = await _deterministic(db_session, "Describe the Knicks' worst third quarter.")
+    _, result = await _deterministic(db_session, "Describe the Knicks' worst third quarter.")
     assert result.status == "ambiguous_entity"
     assert "quarter" in text(result).lower()
     assert {result.status} == {"ambiguous_entity"}
@@ -321,9 +273,9 @@ async def test_live_and_betting_questions_refuse_honestly(db_session):
         "What is the best betting line for tonight?",
         "Will the Knicks win their next game?",
     ):
-        _, loop, result = await _deterministic(db_session, question)
+        _, result = await _deterministic(db_session, question)
         assert result.status == "unsupported_metric_or_scope", question
         assert not result.claims, question
         assert "archive" in text(result).lower(), question
-        assert _claims(result) == {}, question
+        assert grouped_claims(result) == {}, question
         assert {result.status} == {"unsupported_metric_or_scope"}

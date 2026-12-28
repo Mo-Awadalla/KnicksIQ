@@ -66,12 +66,6 @@ class StaticSeedDataSource:
                 return g
         return None
 
-    def list_teams(self) -> list[dict[str, Any]]:
-        return self._read("teams.json")
-
-    def list_players(self) -> list[dict[str, Any]]:
-        return self._read("players.json")
-
 
 def get_data_source(settings: Settings, seed_dir: Path) -> NBADataSource:
     """Construct the data source selected by `settings.data_source`.

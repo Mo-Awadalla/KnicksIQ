@@ -301,11 +301,8 @@ def discover(tools: AnalystTools, scope: ResolvedQuery, games: list[Game]) -> To
             }.values()
         )
         pool.append((40 * fact["total_score"], candidate, fact_claims, support))
-    families = set(tools.state.get("delivered_families", []))
-    pool.sort(key=lambda row: (row[1].fact_family in families, -row[0], row[1].fact_id))
+    pool.sort(key=lambda row: (-row[0], row[1].fact_id))
     chosen = pool[:10]
-    for _, candidate, _, _ in chosen:
-        tools.candidates[candidate.fact_id] = candidate
     return ToolResult(
         status="ok" if chosen else "no_matching_results",
         message="Choose a relevant candidate and explain its observed meaning."

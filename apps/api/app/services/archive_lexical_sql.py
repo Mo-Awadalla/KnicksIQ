@@ -349,7 +349,7 @@ async def possession_evidence(
                 continue
             chunks.append(chunk)
 
-    ranked, _ = lexical_rank_chunks(query, chunks)
+    ranked = lexical_rank_chunks(query, chunks)
     return [
         possession_document(chunk, data_version).evidence(
             score=score,

@@ -2,31 +2,12 @@
 
 from __future__ import annotations
 
-import os
-from collections.abc import AsyncIterator
-
-import pytest
+from app.core.db import AsyncSessionLocal
+from app.models.bad_stretch import BadStretch
+from app.models.game_event import GameEvent
+from app.models.job import Job
+from app.models.scoring_run import ScoringRun
 from sqlalchemy import select
-
-os.environ["TEST_MODE"] = "true"
-os.environ["LOG_JSON"] = "false"
-
-from app.core.db import AsyncSessionLocal, engine  # noqa: E402
-from app.models import Base  # noqa: E402
-from app.models.bad_stretch import BadStretch  # noqa: E402
-from app.models.game_event import GameEvent  # noqa: E402
-from app.models.job import Job  # noqa: E402
-from app.models.scoring_run import ScoringRun  # noqa: E402
-
-
-@pytest.fixture(scope="function")
-async def worker_db() -> AsyncIterator:
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-        await conn.run_sync(Base.metadata.create_all)
-    yield
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
 
 
 async def _seed_game_with_events() -> int:

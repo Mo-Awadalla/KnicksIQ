@@ -1,24 +1,9 @@
 from __future__ import annotations
 
-import httpx
 import pytest
-from app.models.box_score import PlayerGameStat
 from app.models.game import Game
-from app.models.player import Player
-from app.tests.support.chat_client import (
-    current,
-    message,
-    plan,
-    public_only,
-    runtime,
-    settled,
-    state,
-    text_call,
-    token,
-    turn,
-)
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from app.tests.support.chat_client import public_only, runtime, settled, state
+from app.tests.support.player_archive import scalar_turn, towns_stats
 
 __all__ = ["runtime"]
 
@@ -42,34 +27,16 @@ async def test_source_names_and_signed_values_preserve_checked_meaning(
     runtime, draft, metric, expected_calls
 ):
     if metric == "plus minus":
-        engine = create_async_engine(runtime.url)
-        try:
-            async with async_sessionmaker(engine)() as session, session.begin():
-                row = (
-                    await session.execute(
-                        select(PlayerGameStat)
-                        .join(Player)
-                        .join(Game, Game.id == PlayerGameStat.game_id)
-                        .where(
-                            Player.full_name == "Karl-Anthony Towns",
-                            Game.nba_game_id == "analytics-1",
-                        )
-                    )
-                ).scalar_one()
-                row.plus_minus = -5
-        finally:
-            await engine.dispose()
-    repair = "[[f1]]" if expected_calls == 2 else draft + " [[f1]]"
-    await plan(runtime, [text_call(draft + " [[f1]]"), text_call(repair)])
-    headers = token()
+        async with towns_stats(runtime) as (session, query):
+            game = query.where(Game.nba_game_id == "analytics-1")
+            row = (await session.execute(game)).scalar_one()
+            row.plus_minus = -5
+    cited = draft + " [[f1]]"
+    repair = "[[f1]]" if expected_calls == 2 else cited
     question = (
         f"What do you think of Karl-Anthony Towns's {metric} against Boston on January 1, 2026?"
     )
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
-    ) as client:
-        updates = await turn(client, headers, message(question))
-        persisted = await current(client, headers)
+    updates, persisted = await scalar_turn(runtime, question, cited, repair)
     public_only(updates)
     reply = persisted["exchanges"][0]["reply"]
     assert reply["status"] == "complete"

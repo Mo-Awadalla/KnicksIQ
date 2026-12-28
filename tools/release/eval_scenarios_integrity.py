@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from eval_scenario_fixtures import (
     dump,
     review_payload,
     run_score,
+    score_reviewed,
     synthetic_mapping,
     synthetic_questions,
     write_dataset,
@@ -21,44 +24,6 @@ from eval_scenario_records import (
 from eval_scenario_support import expect, failures, metric
 
 
-def _reviewed(directory: Path, questions: Path, expectations: Path, mapping: Path):
-    import json
-
-    rows = [
-        json.loads(line)
-        for line in (directory / "responses.jsonl").read_text().splitlines()
-        if line.strip()
-    ]
-    return dump(
-        directory / "review-decisions.json",
-        review_payload(
-            rows,
-            questions_path=questions,
-            expectations_path=expectations,
-            mapping_path=mapping,
-        ),
-    )
-
-
-def _score_reviewed(directory: Path, **kwargs):
-    questions = kwargs["questions"]
-    expectations = kwargs["expectations"]
-    mapping = kwargs["mapping"]
-    observations = kwargs["observations"]
-    from eval_scenario_records import write_observations
-
-    write_observations(directory / "responses.jsonl", observations)
-    reviews = _reviewed(directory, questions, expectations, mapping)
-    return run_score(
-        directory,
-        questions=questions,
-        expectations=expectations,
-        mapping=mapping,
-        observations=observations,
-        reviews=reviews,
-    )
-
-
 def scenario_required_fact_coverage_gated(directory: Path) -> list[str]:
     """Omitting a required claim while keeping another valid receipt must fail the gates."""
     problems: list[str] = []
@@ -69,13 +34,7 @@ def scenario_required_fact_coverage_gated(directory: Path) -> list[str]:
         "answer-005",
         answer_response(game=108, value=66, metric="losses", unit="losses"),
     )
-    result, report = _score_reviewed(
-        directory,
-        questions=questions,
-        expectations=expectations,
-        mapping=mapping,
-        observations=observations,
-    )
+    result, report = score_reviewed(directory, questions, expectations, mapping, observations)
     expect(result.returncode == 0, f"cli failed: {result.stderr[-800:]}", problems)
     if report is None:
         return problems + ["no report written"]
@@ -102,13 +61,7 @@ def scenario_response_digest_mismatch_not_credited(directory: Path) -> list[str]
     mapping = dump(directory / "runtime-mapping.json", synthetic_mapping())
     observations = baseline_observations(synthetic_questions())
     observations[0]["response_sha256"] = "0" * 64
-    result, report = _score_reviewed(
-        directory,
-        questions=questions,
-        expectations=expectations,
-        mapping=mapping,
-        observations=observations,
-    )
+    result, report = score_reviewed(directory, questions, expectations, mapping, observations)
     expect(result.returncode == 0, f"cli failed: {result.stderr[-800:]}", problems)
     if report is None:
         return problems + ["no report written"]
@@ -130,32 +83,32 @@ def scenario_response_digest_mismatch_not_credited(directory: Path) -> list[str]
     return problems
 
 
-def scenario_unsupported_review_gates_additions(directory: Path) -> list[str]:
-    """A negative human assertion fails the absence-of-unsupported-facts gate."""
-    problems: list[str] = []
+def _score_changed_review(directory: Path, case_id: str, change: Callable[[dict[str, Any]], None]):
     questions, expectations = write_dataset(directory)
     mapping = dump(directory / "runtime-mapping.json", synthetic_mapping())
     observations = baseline_observations(synthetic_questions())
-    from eval_scenario_records import write_observations
-
-    write_observations(directory / "responses.jsonl", observations)
     decisions = review_payload(
         observations,
         questions_path=questions,
         expectations_path=expectations,
         mapping_path=mapping,
     )
-    target = next(item for item in decisions["cases"] if item["case_id"] == "answer-003")
-    target["assertions"][0]["decision"] = "unsupported"
-    target["paraphrase"] = "supported"
-    reviews = dump(directory / "review-decisions.json", decisions)
-    result, report = run_score(
+    change(next(item for item in decisions["cases"] if item["case_id"] == case_id))
+    return run_score(
         directory,
         questions=questions,
         expectations=expectations,
         mapping=mapping,
         observations=observations,
-        reviews=reviews,
+        reviews=dump(directory / "review-decisions.json", decisions),
+    )
+
+
+def scenario_unsupported_review_gates_additions(directory: Path) -> list[str]:
+    """A negative human assertion fails the absence-of-unsupported-facts gate."""
+    problems: list[str] = []
+    result, report = _score_changed_review(
+        directory, "answer-003", lambda row: row["assertions"][0].update(decision="unsupported")
     )
     expect(result.returncode == 0, f"cli failed: {result.stderr[-800:]}", problems)
     if report is None:
@@ -179,28 +132,10 @@ def scenario_unsupported_review_gates_additions(directory: Path) -> list[str]:
 def scenario_unresolved_assertion_blocks(directory: Path) -> list[str]:
     """An insufficient-evidence decision blocks aggregate passing results."""
     problems: list[str] = []
-    questions, expectations = write_dataset(directory)
-    mapping = dump(directory / "runtime-mapping.json", synthetic_mapping())
-    observations = baseline_observations(synthetic_questions())
-    from eval_scenario_records import write_observations
-
-    write_observations(directory / "responses.jsonl", observations)
-    decisions = review_payload(
-        observations,
-        questions_path=questions,
-        expectations_path=expectations,
-        mapping_path=mapping,
-    )
-    target = next(item for item in decisions["cases"] if item["case_id"] == "answer-004")
-    target["assertions"][0]["decision"] = "insufficient_evidence"
-    reviews = dump(directory / "review-decisions.json", decisions)
-    result, report = run_score(
+    result, report = _score_changed_review(
         directory,
-        questions=questions,
-        expectations=expectations,
-        mapping=mapping,
-        observations=observations,
-        reviews=reviews,
+        "answer-004",
+        lambda row: row["assertions"][0].update(decision="insufficient_evidence"),
     )
     if report is None:
         return problems + [f"no report written: {result.stderr[-500:]}"]
@@ -220,28 +155,8 @@ def scenario_unresolved_assertion_blocks(directory: Path) -> list[str]:
 def scenario_empty_review_assertions_rejected(directory: Path) -> list[str]:
     """An answer review without assertions cannot pass as a review."""
     problems: list[str] = []
-    questions, expectations = write_dataset(directory)
-    mapping = dump(directory / "runtime-mapping.json", synthetic_mapping())
-    observations = baseline_observations(synthetic_questions())
-    from eval_scenario_records import write_observations
-
-    write_observations(directory / "responses.jsonl", observations)
-    decisions = review_payload(
-        observations,
-        questions_path=questions,
-        expectations_path=expectations,
-        mapping_path=mapping,
-    )
-    target = next(item for item in decisions["cases"] if item["case_id"] == "answer-001")
-    target["assertions"] = []
-    reviews = dump(directory / "review-decisions.json", decisions)
-    result, report = run_score(
-        directory,
-        questions=questions,
-        expectations=expectations,
-        mapping=mapping,
-        observations=observations,
-        reviews=reviews,
+    result, report = _score_changed_review(
+        directory, "answer-001", lambda row: row.update(assertions=[])
     )
     expect(result.returncode != 0, "an empty answer review is rejected", problems)
     expect("assertion" in result.stderr.lower(), "the error names the missing assertion", problems)
@@ -251,28 +166,10 @@ def scenario_empty_review_assertions_rejected(directory: Path) -> list[str]:
 def scenario_review_span_not_in_response_rejected(directory: Path) -> list[str]:
     """A reviewed span that the response never contained is not a review of that response."""
     problems: list[str] = []
-    questions, expectations = write_dataset(directory)
-    mapping = dump(directory / "runtime-mapping.json", synthetic_mapping())
-    observations = baseline_observations(synthetic_questions())
-    from eval_scenario_records import write_observations
-
-    write_observations(directory / "responses.jsonl", observations)
-    decisions = review_payload(
-        observations,
-        questions_path=questions,
-        expectations_path=expectations,
-        mapping_path=mapping,
-    )
-    target = next(item for item in decisions["cases"] if item["case_id"] == "answer-002")
-    target["assertions"][0]["text"] = "a span the answer never contained"
-    reviews = dump(directory / "review-decisions.json", decisions)
-    result, report = run_score(
+    result, report = _score_changed_review(
         directory,
-        questions=questions,
-        expectations=expectations,
-        mapping=mapping,
-        observations=observations,
-        reviews=reviews,
+        "answer-002",
+        lambda row: row["assertions"][0].update(text="a span the answer never contained"),
     )
     expect(result.returncode == 0, f"cli failed: {result.stderr[-800:]}", problems)
     if report is None:
@@ -340,13 +237,7 @@ def scenario_abstention_content_checked(directory: Path) -> list[str]:
         }
     ]
     observations[-1] = observation("refuse-009", failed_refusal)
-    result, report = _score_reviewed(
-        directory,
-        questions=questions,
-        expectations=expectations,
-        mapping=mapping,
-        observations=observations,
-    )
+    result, report = score_reviewed(directory, questions, expectations, mapping, observations)
     expect(result.returncode == 0, f"cli failed: {result.stderr[-800:]}", problems)
     if report is None:
         return problems + ["no report written"]
@@ -378,13 +269,7 @@ def scenario_request_identity_required(directory: Path) -> list[str]:
     stripped.pop("request_id")
     stripped["request"] = {}
     observations[0] = stripped
-    result, report = _score_reviewed(
-        directory,
-        questions=questions,
-        expectations=expectations,
-        mapping=mapping,
-        observations=observations,
-    )
+    result, report = score_reviewed(directory, questions, expectations, mapping, observations)
     expect(result.returncode == 0, f"cli failed: {result.stderr[-800:]}", problems)
     if report is None:
         return problems + ["no report written"]
@@ -409,13 +294,7 @@ def scenario_request_case_mismatch(directory: Path) -> list[str]:
     observations = baseline_observations(synthetic_questions())
     observations[1]["request"] = dict(observations[1]["request"])
     observations[1]["request"]["message"] = observations[0]["request"]["message"]
-    result, report = _score_reviewed(
-        directory,
-        questions=questions,
-        expectations=expectations,
-        mapping=mapping,
-        observations=observations,
-    )
+    result, report = score_reviewed(directory, questions, expectations, mapping, observations)
     if report is None:
         return problems + [f"no report written: {result.stderr[-500:]}"]
     expect(

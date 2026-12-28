@@ -14,7 +14,7 @@ from app.models.dataset_release import DatasetRelease
 from app.models.game import Game
 from app.models.player import Player
 from app.services.analyst_citations import requested_sources
-from app.services.analyst_context import admitted, capability_manifest, load_archive
+from app.services.analyst_context import load_archive
 from app.services.analyst_dispatch import execute_call
 from app.services.analyst_player_stats import METRICS
 from app.services.analyst_provenance import (
@@ -39,7 +39,7 @@ from app.services.archive_retrieval import (
     search_archive_lexical,
     search_archive_vectors,
 )
-from app.services.evidence_contracts import Candidate, Evidence, ToolCall, ToolResult, VerifiedClaim
+from app.services.evidence_contracts import Evidence, ToolCall, ToolResult, VerifiedClaim
 from app.services.query_comparisons import group_games
 from app.services.query_operations import (
     RANKING_OPERATIONS,
@@ -66,12 +66,8 @@ class AnalystTools:
         self.state = state
         self.claims: dict[str, VerifiedClaim] = {}
         self.evidence: dict[str, Evidence] = {}
-        self.candidates: dict[str, Candidate] = {}
-        self.issued_evidence_ids: set[str] = set()
         self.provenance = ProvenanceCapture.from_settings(get_settings())
         self.retrieval_traces: list[dict[str, Any]] = []
-        # Bound by the loop from the route's request id; a retrieval trace is never
-        # recorded against a synthetic or empty id.
         self.request_id: str | None = None
         self.games: list[Game] = []
         self.rows: list[tuple[PlayerGameStat, Player]] = []
@@ -125,31 +121,10 @@ class AnalystTools:
         self.state["scope_origin"] = "user" if not followup else "verified_followup"
         # The raw question is not conversation authority; drop a legacy stored copy.
         self.state.pop("intent", None)
-        # Immutable release references are revalidated for identity and integrity at admission.
-        if self.state.get("release") == self.release.version:
-            claims, evidence = admitted(
-                self.state,
-                version=self.release.version,
-                permitted_games={g.id for g in self.selected_games(self.scope)},
-                subjects={f"player:{pid}" for pid in self.scope.player_ids},
-                different=self.different,
-                another=bool(re.search(r"\b(another|one more)\b", self.question, re.I)),
-            )
-            self.claims.update(claims)
-            self.evidence.update(evidence)
-            self.issued_evidence_ids.update(evidence.keys())
-        else:
+        # The chat carries scope across turns, never prior claims or receipts.
+        if self.state.get("release") != self.release.version:
             self.state["delivered_fact_ids"] = []
         self.state["release"] = self.release.version
-
-    def manifest(self) -> dict[str, Any]:
-        manifest = capability_manifest(self.release, self.games, self.rows, self.scope)
-        collections = {item.metadata.get("document_collection") for item in self.evidence.values()}
-        if "possessions" in collections:
-            manifest["data_types"].append("play_by_play")
-        if "reports" in collections:
-            manifest["data_types"].append("reviewed_game_reports")
-        return manifest
 
     def comparison_populations(self, scope: ResolvedQuery) -> dict[str, list[Game]]:
         """The games each typed comparison group selects, keyed by group identity."""
@@ -346,6 +321,7 @@ class AnalystTools:
             )
             self.evidence[identity] = receipt
             evidence = [receipt]
+        phases = {game.season_type for game in games}
         claim = VerifiedClaim.create(
             subject_id=subject,
             metric_id=metric,
@@ -353,16 +329,12 @@ class AnalystTools:
             unit=unit,
             metric_definition_version="box-score-v1",
             population=population,
-            filters={
-                key: value
-                for key, value in scope.model_dump(mode="json").items()
-                if key in ("opponent_id", "home_away", "game_result", "periods")
-            }
+            filters=scope.model_dump(
+                mode="json", include={"opponent_id", "home_away", "game_result", "periods"}
+            )
             | (filters or {}),
             season=self.release.season,
-            season_type=next(iter({g.season_type for g in games}))
-            if len({g.season_type for g in games}) == 1
-            else None,
+            season_type=next(iter(phases)) if len(phases) == 1 else None,
             game_ids=[g.id for g in games],
             window=window,
             sample_size=sample,
@@ -381,13 +353,7 @@ class AnalystTools:
     async def execute(self, call: ToolCall) -> ToolResult:
         try:
             result = await execute_call(self, call)
-            for item in result.evidence:
-                self.evidence[item.evidence_id] = item
-                self.issued_evidence_ids.add(item.evidence_id)
-                self.issued_evidence_ids.update(item.metadata.get("source_evidence_ids", []))
-            self.issued_evidence_ids.update(
-                ref for c in result.claims for ref in c.supporting_evidence_ids
-            )
+            self.evidence.update((item.evidence_id, item) for item in result.evidence)
             return result
         except Exception as exc:
             # Do not disclose provider/database errors or turn failure into absence.

@@ -12,9 +12,7 @@ A run is closed when:
 The opponent's scoring event is the *terminator* of the run — it is
 NOT counted in the run's points_against. A run reports the points
 the running team scored, the events they used to do it, and the
-clock window they spanned. `points_against` is the points the
-opponent scored in the SAME window before the run started (useful
-context, defaults to 0 for runs that begin at a period start).
+clock window they spanned. `points_against` is always zero.
 
 This is a pure function — no I/O, no DB — so it can be unit tested
 with a sequence of mock events.
@@ -58,28 +56,20 @@ def detect_scoring_runs(
     while i < n:
         ev = sorted_events[i]
 
-        # Period boundaries don't start a run themselves; skip them.
-        if ev.event_type.value in ("period_start", "period_end"):
-            i += 1
-            continue
-
         # A run begins at a scoring event by some team.
-        if ev.points_scored == 0 or ev.team_id is None:
+        points_for = ev.points_scored
+        if not points_for or ev.team_id is None:
             i += 1
             continue
 
         run_team_id = ev.team_id
-        start = i
-        start_clock = ev.clock
         period = ev.period
-        points_for = 0
-        points_against = 0
         # Track the index of the last event that *belongs to* the run
         # (i.e. the last event credited to the running team before
         # a terminator or period change). The terminator event itself
         # is excluded from the run's clock window.
         last_run_event_idx = i
-        j = i
+        j = i + 1
         # Walk forward counting only the running team's points.
         # Stop when the opponent scores, the period changes, or we
         # reach the end of the stream.
@@ -92,36 +82,31 @@ def detect_scoring_runs(
             if cur.team_id == run_team_id:
                 points_for += cur.points_scored
                 last_run_event_idx = j
-                j += 1
             elif cur.team_id is not None and cur.points_scored > 0:
                 # Opponent scoring — terminator, not part of the run.
                 break
-            else:
-                # Defensive/offensive rebounds, fouls, timeouts, etc.
-                # They don't break the run; they just don't add points.
-                j += 1
+            j += 1
 
         end_event = sorted_events[last_run_event_idx]
-        event_count = last_run_event_idx - start + 1
-        score_delta = points_for - points_against
+        event_count = last_run_event_idx - i + 1
 
-        if score_delta >= cfg.min_run_points and event_count >= cfg.min_events:
+        if points_for >= cfg.min_run_points and event_count >= cfg.min_events:
             runs.append(
                 ScoringRun(
                     game_id=game_id,
                     team_id=run_team_id,
                     period=period,
-                    start_sequence=sorted_events[start].sequence,
+                    start_sequence=ev.sequence,
                     end_sequence=end_event.sequence,
-                    start_clock=start_clock,
+                    start_clock=ev.clock,
                     end_clock=end_event.clock,
                     points_for=points_for,
-                    points_against=points_against,
-                    score_delta=score_delta,
+                    points_against=0,
+                    score_delta=points_for,
                     event_count=event_count,
                     summary=(
-                        f"{run_team_id} {points_for}-{points_against} run "
-                        f"in Q{period} from {start_clock} to {end_event.clock}"
+                        f"{run_team_id} {points_for}-0 run "
+                        f"in Q{period} from {ev.clock} to {end_event.clock}"
                     ),
                 )
             )
@@ -129,7 +114,7 @@ def detect_scoring_runs(
         # The opponent's score or first score of a new period can start the next run.
         i = j
 
-    return [r for r in runs if r.score_delta > 0]
+    return runs
 
 
 def detect_knicks_runs(

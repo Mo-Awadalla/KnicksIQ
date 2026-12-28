@@ -9,6 +9,7 @@ from eval_scenario_fixtures import (
     dump,
     review_payload,
     run_score,
+    score_reviewed,
     synthetic_mapping,
     synthetic_questions,
     write_dataset,
@@ -215,22 +216,8 @@ def scenario_review_decisions(directory: Path) -> list[str]:
     approved.mkdir()
     questions_path, expectations_path = write_dataset(approved, owner_approved=True)
     observations = baseline_observations(synthetic_questions())
-    reviews = dump(
-        approved / "review-decisions.json",
-        review_payload(
-            observations,
-            questions_path=questions_path,
-            expectations_path=expectations_path,
-            mapping_path=mapping,
-        ),
-    )
-    result, report = run_score(
-        approved,
-        questions=questions_path,
-        expectations=expectations_path,
-        mapping=mapping,
-        observations=observations,
-        reviews=reviews,
+    result, report = score_reviewed(
+        approved, questions_path, expectations_path, mapping, observations
     )
     expect(result.returncode == 0, f"cli failed: {result.stderr[-800:]}", problems)
     if report is not None:

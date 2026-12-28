@@ -10,16 +10,14 @@ summing comparison, or a per-appearance bench denominator fails here.
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import date
 
 import pytest
 from app.models.box_score import PlayerGameStat
 from app.models.dataset_release import DatasetRelease
-from app.models.game import Game
-from app.models.player import Player
-from app.services.analyst_tools import AnalystTools
-from app.tests.support.factual_queries import grouped_claims, lookup
-from sqlalchemy import select
+from app.tests.support.analyst_archive import add_schedule, numbered_release
+from app.tests.support.analytics_workflows import ask, comparison_archive, game_ids, run_lookup
+from app.tests.support.factual_queries import grouped_claims
 
 # date, home, away, home_score, away_score, season_type
 ARCHIVE = (
@@ -60,41 +58,8 @@ _SEED_COUNT = 0
 async def _seed_archive(db_session) -> DatasetRelease:
     global _SEED_COUNT
     _SEED_COUNT += 1
-    release = DatasetRelease(
-        version=f"comparison-test-{_SEED_COUNT}",
-        season="2025-26",
-        source="test",
-        manifest_sha256=f"{_SEED_COUNT:064x}",
-        validation_passed=True,
-        status="active",
-        activated_at=datetime.now(UTC),
-    )
-    db_session.add(release)
-    await db_session.flush()
-    players = {
-        player.full_name: player
-        for player in (await db_session.execute(select(Player))).scalars().all()
-    }
-    games: list[Game] = []
-    for index, (day, home, away, home_score, away_score, season_type) in enumerate(ARCHIVE):
-        game = Game(
-            release_id=release.id,
-            nba_game_id=f"comparison-{index}",
-            season="2025-26",
-            game_date=date.fromisoformat(day),
-            home_team_id=home,
-            away_team_id=away,
-            home_score=home_score,
-            away_score=away_score,
-            status="final",
-            season_type=season_type,
-            data_status="analysis_ready",
-            source_name="test",
-            source_game_id=f"comparison-{index}",
-        )
-        db_session.add(game)
-        await db_session.flush()
-        games.append(game)
+    release, players = await numbered_release(db_session, "comparison-test", _SEED_COUNT)
+    games = await add_schedule(db_session, release, "comparison", ARCHIVE)
     for name, rows in BOX.items():
         for index, (points, minutes, starter) in rows.items():
             db_session.add(
@@ -118,33 +83,19 @@ async def _seed_archive(db_session) -> DatasetRelease:
 
 
 async def _run(db_session, question: str):
-    release = await _seed_archive(db_session)
-    tools = AnalystTools(db_session, release, question, release.season, {})
-    await tools.prepare()
-    result = await lookup(tools)
-    return tools, result, result
-
-
-def _claims(result):
-    return grouped_claims(result)
+    return await run_lookup(db_session, await _seed_archive(db_session), question)
 
 
 def _by_group(claims: list) -> dict[str, dict]:
     return {claim["eligibility"]["comparison_group"]: claim for claim in claims}
 
 
-def _game_ids(tools: AnalystTools, *days: str) -> list[int]:
-    wanted = set(days)
-    return sorted(game.id for game in tools.games if game.game_date.isoformat() in wanted)
-
-
-async def test_home_and_away_keep_separate_populations(client, monkeypatch):
-    from app.tests.support.analytics_workflows import ask, comparison_archive
-
-    version, ids = await comparison_archive(monkeypatch)
-    result = await ask(client, "Compare the Knicks' offense at home and on the road.", version)
-    assert set(_claims(result)) == {"points_per_game"}
-    claims = _by_group(_claims(result)["points_per_game"])
+async def test_home_and_away_keep_separate_populations(db_session):
+    version, ids = await comparison_archive(db_session)
+    result = await ask("Compare the Knicks' offense at home and on the road.", version)
+    metrics = grouped_claims(result)
+    assert set(metrics) == {"points_per_game"}
+    claims = _by_group(metrics["points_per_game"])
     home, away = claims["home"], claims["away"]
     assert home["value"] == pytest.approx(109.8)
     assert away["value"] == pytest.approx(102.7)
@@ -159,12 +110,10 @@ async def test_home_and_away_keep_separate_populations(client, monkeypatch):
     assert home["release_id"] == away["release_id"] == version
 
 
-async def test_two_opponent_comparison_never_sums_the_groups(client, monkeypatch):
-    from app.tests.support.analytics_workflows import ask, comparison_archive
-
-    version, ids = await comparison_archive(monkeypatch)
-    result = await ask(client, "Did the Knicks play better against Boston or Toronto?", version)
-    claims = _claims(result)
+async def test_two_opponent_comparison_never_sums_the_groups(db_session):
+    version, ids = await comparison_archive(db_session)
+    result = await ask("Did the Knicks play better against Boston or Toronto?", version)
+    claims = grouped_claims(result)
     assert set(claims) == {"wins", "losses", "margin_per_game"}
     wins = _by_group(claims["wins"])
     losses = _by_group(claims["losses"])
@@ -180,12 +129,10 @@ async def test_two_opponent_comparison_never_sums_the_groups(client, monkeypatch
     assert all(claim["release_id"] == version for claim in margin.values())
 
 
-async def test_first_and_last_window_comparison_honours_direction(client, monkeypatch):
-    from app.tests.support.analytics_workflows import ask, comparison_archive
-
-    version, ids = await comparison_archive(monkeypatch)
-    result = await ask(client, "Compare their first 2 games with their last 2 games.", version)
-    claims = _claims(result)
+async def test_first_and_last_window_comparison_honours_direction(db_session):
+    version, ids = await comparison_archive(db_session)
+    result = await ask("Compare their first 2 games with their last 2 games.", version)
+    claims = grouped_claims(result)
     assert set(claims) == {"wins", "losses"}
     wins = _by_group(claims["wins"])
     losses = _by_group(claims["losses"])
@@ -197,7 +144,7 @@ async def test_first_and_last_window_comparison_honours_direction(client, monkey
 
 
 async def test_all_star_comparison_uses_the_archive_break_and_its_coverage(db_session):
-    tools, _, result = await _run(
+    tools, result = await _run(
         db_session,
         "Compare Mikal Bridges' scoring before and after the All-Star break, including playoffs.",
     )
@@ -209,7 +156,7 @@ async def test_all_star_comparison_uses_the_archive_break_and_its_coverage(db_se
     assert scope.comparison.break_after == date(2026, 2, 20)
     assert scope.comparison.coverage == "release"
 
-    claims = _by_group(_claims(result)["points:average"])
+    claims = _by_group(grouped_claims(result)["points:average"])
     before, after = claims["before_all_star"], claims["after_all_star"]
     assert before["value"] == pytest.approx(40 / 4)
     assert after["value"] == pytest.approx(20 / 1)
@@ -219,14 +166,12 @@ async def test_all_star_comparison_uses_the_archive_break_and_its_coverage(db_se
 
 
 async def test_bench_comparison_divides_by_team_games(db_session):
-    tools, _, result = await _run(
-        db_session, "Was the bench more productive in home or away games?"
-    )
+    tools, result = await _run(db_session, "Was the bench more productive in home or away games?")
     scope = tools.scope
     assert scope is not None and scope.comparison is not None
     assert scope.comparison.measure == "bench_points"
 
-    claims = _claims(result)
+    claims = grouped_claims(result)
     assert set(claims) == {"bench_points_per_team_game"}
     grouped = _by_group(claims["bench_points_per_team_game"])
     home, away = grouped["home"], grouped["away"]
@@ -239,7 +184,7 @@ async def test_bench_comparison_divides_by_team_games(db_session):
 
 
 async def test_conference_comparison_uses_the_team_domain_mapping(db_session):
-    tools, _, result = await _run(
+    tools, result = await _run(
         db_session, "Did the Knicks fare better against Eastern or Western teams?"
     )
     scope = tools.scope
@@ -247,7 +192,7 @@ async def test_conference_comparison_uses_the_team_domain_mapping(db_session):
     assert [group.key for group in scope.comparison.groups] == ["East", "West"]
     assert tools.conferences["LAL"] == "West" and tools.conferences["BOS"] == "East"
 
-    claims = _claims(result)
+    claims = grouped_claims(result)
     assert set(claims) == {"wins", "losses", "margin_per_game"}
     wins = _by_group(claims["wins"])
     losses = _by_group(claims["losses"])
@@ -261,7 +206,7 @@ async def test_conference_comparison_uses_the_team_domain_mapping(db_session):
 
 
 async def test_month_comparison_uses_named_months(db_session):
-    tools, _, result = await _run(
+    tools, result = await _run(
         db_session, "Compare their January record with their February record."
     )
     scope = tools.scope
@@ -269,22 +214,22 @@ async def test_month_comparison_uses_named_months(db_session):
     assert [group.key for group in scope.comparison.groups] == ["month:1", "month:2"]
 
     # A named month splits a record, so each month reports wins and losses.
-    claims = _claims(result)
+    claims = grouped_claims(result)
     assert set(claims) == {"wins", "losses"}
     wins = _by_group(claims["wins"])
     losses = _by_group(claims["losses"])
     assert (wins["month:1"]["value"], losses["month:1"]["value"]) == (1, 0)
     assert (wins["month:2"]["value"], losses["month:2"]["value"]) == (1, 1)
-    assert wins["month:1"]["game_ids"] == _game_ids(tools, "2026-01-20")
-    assert wins["month:2"]["game_ids"] == _game_ids(tools, "2026-02-10", "2026-02-20")
+    assert wins["month:1"]["game_ids"] == game_ids(tools, "2026-01-20")
+    assert wins["month:2"]["game_ids"] == game_ids(tools, "2026-02-10", "2026-02-20")
 
 
 async def test_false_game_count_premise_clarifies(db_session):
-    tools, loop, result = await _run(db_session, "Compare the two Knicks games against Boston.")
+    tools, result = await _run(db_session, "Compare the two Knicks games against Boston.")
     assert tools.scope is not None
     assert tools.scope.comparison is None
     assert result.status == "ambiguous_entity"
-    assert _claims(result) == {}
+    assert grouped_claims(result) == {}
     assert {result.status} == {"ambiguous_entity"}
     assert any("2025-11-01" in choice for choice in tools.scope.clarification_options)
 
@@ -295,7 +240,7 @@ async def test_undefined_measure_comparisons_clarify(db_session):
         "Compare close games with blowouts.": "margin",
     }
     for question, marker in cases.items():
-        tools, loop, result = await _run(db_session, question)
+        tools, result = await _run(db_session, question)
         assert tools.scope is not None and tools.scope.comparison is None, question
         assert result.status == "ambiguous_entity", question
         assert marker in (tools.scope.clarification_question or "").lower(), question
@@ -303,7 +248,7 @@ async def test_undefined_measure_comparisons_clarify(db_session):
 
 
 async def test_unresolved_comparison_reports_the_empty_group(db_session):
-    tools, _, _ = await _run(
+    tools, _ = await _run(
         db_session, "Compare Mikal Bridges' scoring before and after the All-Star break."
     )
     assert tools.scope is not None and tools.scope.comparison is not None

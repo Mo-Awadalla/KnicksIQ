@@ -1,4 +1,4 @@
-"""Analyst sessions, budgets, scope and evidence validation contracts."""
+"""Analyst budgets, scope and checked calculations."""
 
 from __future__ import annotations
 
@@ -9,15 +9,7 @@ import pytest
 from app.core.config import get_settings
 from app.services.analyst_budget import BudgetReservation
 from app.services.analyst_tools import AnalystTools
-from app.services.evidence_contracts import (
-    AnswerReview,
-    AssertionReview,
-    ClaimUse,
-    ProposedAnswer,
-    ToolCall,
-    validate_review,
-    validate_structure,
-)
+from app.services.evidence_contracts import ToolCall
 from app.tests.support.analyst_protocol import (
     local_redis as local_redis,
 )
@@ -53,15 +45,7 @@ async def test_populations_and_scope_cannot_be_changed_by_model(db_session):
     assert claim.season_type == "regular"
     assert claim.game_ids is not None
     assert len(claim.game_ids) == 2
-    answer = ProposedAnswer(
-        text=claim.statement, claims=[ClaimUse(claim_id=claim.claim_id, displayed_value=25)]
-    )
-    assert validate_structure(answer, tools.claims, tools.evidence, {}, tools.release.version)
-    wrong = answer.model_copy(
-        update={"claims": [ClaimUse(claim_id=claim.claim_id, displayed_value=-25)]}
-    )
-    assert not validate_structure(wrong, tools.claims, tools.evidence, {}, tools.release.version)
-    assert not validate_structure(answer, tools.claims, tools.evidence, {}, "other-release")
+    assert claim.release_id == tools.release.version
 
 
 async def test_discovery_novelty_phase_and_complete_claim_records(db_session):
@@ -95,41 +79,6 @@ async def test_discovery_novelty_phase_and_complete_claim_records(db_session):
     await playoffs.prepare()
     result = await playoffs.execute(ToolCall(name="discover_facts", question="all games"))
     assert result.status == "no_matching_results" and not result.claims
-
-
-@pytest.mark.parametrize(
-    "change", ["hidden_intro", "missing_coverage", "unknown_reference", "bad_verdict"]
-)
-async def test_full_answer_review_fails_closed(db_session, change):
-    tools, _ = await make_tools(db_session, "Brunson points")
-    result = await tools.execute(ToolCall(name="get_player_stats", question=tools.question))
-    claim = result.claims[0]
-    answer = ProposedAnswer(
-        text=claim.statement,
-        claims=[ClaimUse(claim_id=claim.claim_id, displayed_value=claim.value)],
-    )
-    assertion = AssertionReview(
-        text=answer.text,
-        verdict="supported",
-        assertion_type="factual",
-        offending_text=None,
-        supporting_claim_ids=[claim.claim_id],
-        supporting_evidence_ids=[],
-        reason="Exact backend calculation.",
-    )
-    review = AnswerReview(assertions=[assertion])
-    assert validate_review(review, answer, tools.claims, tools.evidence)
-    if change == "hidden_intro":
-        answer = answer.model_copy(update={"text": "His new tactics worked. " + answer.text})
-    elif change == "missing_coverage":
-        review = AnswerReview(assertions=[assertion.model_copy(update={"text": answer.text[:-1]})])
-    elif change == "unknown_reference":
-        review = AnswerReview(
-            assertions=[assertion.model_copy(update={"supporting_claim_ids": ["x"]})]
-        )
-    else:
-        review = AnswerReview(assertions=[assertion.model_copy(update={"verdict": "unknown"})])
-    assert not validate_review(review, answer, tools.claims, tools.evidence)
 
 
 async def test_missing_rows_are_incomplete_not_nonappearances(db_session):
@@ -190,15 +139,11 @@ async def test_unknown_entity_and_baseline_scope_fail_closed(db_session):
     tools, _ = await make_tools(db_session, "An interesting stat about Nobody McFake")
     result = await tools.execute(ToolCall(name="discover_facts", question="Brunson"))
     assert result.status == "ambiguous_entity" and not result.claims
-    current = AnalystTools(db_session, tools.release, "Brunson points", tools.season, {})
-    await current.prepare()
-    result = await current.execute(
-        ToolCall(
-            name="compare_windows",
-            question="Brunson points",
-            baseline_question="2024-25 regular season",
-        )
+    current = AnalystTools(
+        db_session, tools.release, "Brunson points vs 2024-25 regular season", tools.season, {}
     )
+    await current.prepare()
+    result = await current.execute(ToolCall(name="get_player_stats", question=current.question))
     assert result.status == "unsupported_metric_or_scope" and not result.claims
 
 

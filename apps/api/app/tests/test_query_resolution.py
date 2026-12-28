@@ -95,11 +95,11 @@ async def test_common_word_was_does_not_resolve_to_washington(db_session):
     assert resolved.requires_clarification is False
 
 
-async def test_full_name_consumes_surname_before_ambiguity_check(client, monkeypatch):
+async def test_full_name_consumes_surname_before_ambiguity_check(db_session):
     from app.core.db import AsyncSessionLocal
     from app.tests.support.analytics_workflows import ask, claims, comparison_archive
 
-    version, ids = await comparison_archive(monkeypatch)
+    version, ids = await comparison_archive(db_session)
     async with AsyncSessionLocal() as db:
         competitor = Player(nba_player_id=999_997, full_name="Miles Bridges", team_id="TOR")
         db.add(competitor)
@@ -117,18 +117,18 @@ async def test_full_name_consumes_surname_before_ambiguity_check(client, monkeyp
             )
         )
         await db.commit()
-    result = await ask(client, "What was Mikal Bridges' scoring average?", version)
+    result = await ask("What was Mikal Bridges' scoring average?", version)
     claim = claims(result)["points:average"]
     assert claim["value"] == 12
     assert "Mikal Bridges" in text(result)
     assert claim["release_id"] == version
 
 
-async def test_ambiguous_surname_returns_clarification(client, monkeypatch):
+async def test_ambiguous_surname_returns_clarification(db_session):
     from app.core.db import AsyncSessionLocal
     from app.tests.support.analytics_workflows import ask, claims, comparison_archive
 
-    version, ids = await comparison_archive(monkeypatch)
+    version, ids = await comparison_archive(db_session)
     async with AsyncSessionLocal() as db:
         competitor = Player(nba_player_id=999_999, full_name="Kevin Hart", team_id="NYK")
         db.add(competitor)
@@ -152,7 +152,7 @@ async def test_ambiguous_surname_returns_clarification(client, monkeypatch):
             ]
         )
         await db.commit()
-    result = await ask(client, "How many points did Hart score?", version)
+    result = await ask("How many points did Hart score?", version)
     assert result.status == "ambiguous_entity"
     assert not claims(result)
     assert "Josh Hart" in text(result) and "Kevin Hart" in text(result)

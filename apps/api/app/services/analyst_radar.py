@@ -105,7 +105,6 @@ async def _matchup(tools: AnalystTools, opponent: str, player: int) -> ToolResul
         selection_reason="A defense-adjusted residual suggested this metric. The peer group "
         "adds context only. It cannot establish significance, scheme or a causal effect.",
     )
-    tools.candidates[fact.fact_id] = fact
     return ToolResult(
         status="ok",
         candidates=[fact],
@@ -224,7 +223,6 @@ async def radar_discovery(tools: AnalystTools) -> ToolResult | None:
             )
             candidates.append(candidate)
             claims.append(claim)
-            tools.candidates[fact] = candidate
             evidence.update((r.evidence_id, r) for r in result.evidence)
             break
         if len(candidates) == 3:

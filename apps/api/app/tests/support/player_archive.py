@@ -2,27 +2,21 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from contextlib import asynccontextmanager
+from datetime import date
 
+import httpx
 from app.models.box_score import PlayerGameStat
 from app.models.dataset_release import DatasetRelease
 from app.models.game import Game
 from app.models.player import Player
+from app.tests.support.analyst_archive import active_release
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 
 async def _seed_release_stats(db_session) -> tuple[DatasetRelease, Player]:
-    release = DatasetRelease(
-        version="analytics-test",
-        season="2025-26",
-        source="test",
-        manifest_sha256="a" * 64,
-        validation_passed=True,
-        status="active",
-        activated_at=datetime.now(UTC),
-    )
-    db_session.add(release)
-    await db_session.flush()
+    release = await active_release(db_session, "analytics-test", "a" * 64)
     player = (
         await db_session.execute(select(Player).where(Player.full_name == "Jalen Brunson"))
     ).scalar_one()
@@ -75,3 +69,32 @@ async def _seed_release_stats(db_session) -> tuple[DatasetRelease, Player]:
         )
     await db_session.commit()
     return release, player
+
+
+@asynccontextmanager
+async def towns_stats(runtime):
+    engine = create_async_engine(runtime.url)
+    try:
+        async with async_sessionmaker(engine)() as session, session.begin():
+            query = (
+                select(PlayerGameStat)
+                .join(Player)
+                .join(Game, Game.id == PlayerGameStat.game_id)
+                .where(Player.full_name == "Karl-Anthony Towns")
+            )
+            yield session, query
+    finally:
+        await engine.dispose()
+
+
+async def scalar_turn(runtime, question: str, draft: str, repair: str):
+    from app.tests.support.chat_client import current, message, plan, text_call, token, turn
+
+    await plan(runtime, [text_call(draft), text_call(repair)])
+    headers = token()
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
+    ) as client:
+        updates = await turn(client, headers, message(question))
+        persisted = await current(client, headers)
+    return updates, persisted

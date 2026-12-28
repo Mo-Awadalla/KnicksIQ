@@ -146,7 +146,7 @@ def main() -> int:
         parser.error("outage evidence requires a clean candidate checkout")
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
     rows, question_digest = load_questions(QUESTIONS)
-    env = clean_env(db_url, loop_enabled=False)
+    env = clean_env(db_url)
     env["REDIS_URL"] = f"redis://127.0.0.1:{args.redis_port}/0"
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with (

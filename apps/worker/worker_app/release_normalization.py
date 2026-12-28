@@ -59,6 +59,27 @@ def _minutes(value: Any) -> float:
         return 0.0
 
 
+def _box_totals(row: dict[str, Any]) -> dict[str, int]:
+    return {
+        "points": _int(row, "points"),
+        "field_goals_made": _int(row, "fieldGoalsMade"),
+        "field_goals_attempted": _int(row, "fieldGoalsAttempted"),
+        "three_pointers_made": _int(row, "threePointersMade"),
+        "three_pointers_attempted": _int(row, "threePointersAttempted"),
+        "free_throws_made": _int(row, "freeThrowsMade"),
+        "free_throws_attempted": _int(row, "freeThrowsAttempted"),
+        "offensive_rebounds": _int(row, "reboundsOffensive"),
+        "defensive_rebounds": _int(row, "reboundsDefensive"),
+        "rebounds": _int(row, "reboundsTotal"),
+        "assists": _int(row, "assists"),
+        "steals": _int(row, "steals"),
+        "blocks": _int(row, "blocks"),
+        "turnovers": _int(row, "turnovers"),
+        "personal_fouls": _int(row, "foulsPersonal"),
+        "plus_minus": _int(row, "plusMinusPoints"),
+    }
+
+
 def normalize_box_score(nba_game_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Map nba_api v3 names to the stable release schema."""
     team_stats: list[dict[str, Any]] = []
@@ -68,22 +89,7 @@ def normalize_box_score(nba_game_id: str, payload: dict[str, Any]) -> dict[str, 
             {
                 "nba_game_id": nba_game_id,
                 "team_id": row["teamTricode"],
-                "points": _int(row, "points"),
-                "field_goals_made": _int(row, "fieldGoalsMade"),
-                "field_goals_attempted": _int(row, "fieldGoalsAttempted"),
-                "three_pointers_made": _int(row, "threePointersMade"),
-                "three_pointers_attempted": _int(row, "threePointersAttempted"),
-                "free_throws_made": _int(row, "freeThrowsMade"),
-                "free_throws_attempted": _int(row, "freeThrowsAttempted"),
-                "offensive_rebounds": _int(row, "reboundsOffensive"),
-                "defensive_rebounds": _int(row, "reboundsDefensive"),
-                "rebounds": _int(row, "reboundsTotal"),
-                "assists": _int(row, "assists"),
-                "steals": _int(row, "steals"),
-                "blocks": _int(row, "blocks"),
-                "turnovers": _int(row, "turnovers"),
-                "personal_fouls": _int(row, "foulsPersonal"),
-                "plus_minus": _int(row, "plusMinusPoints"),
+                **_box_totals(row),
             }
         )
 
@@ -118,22 +124,7 @@ def normalize_box_score(nba_game_id: str, payload: dict[str, Any]) -> dict[str, 
                 "starter": position is not None,
                 "position": position,
                 "minutes": round(_minutes(row.get("minutes")), 4),
-                "points": _int(row, "points"),
-                "field_goals_made": _int(row, "fieldGoalsMade"),
-                "field_goals_attempted": _int(row, "fieldGoalsAttempted"),
-                "three_pointers_made": _int(row, "threePointersMade"),
-                "three_pointers_attempted": _int(row, "threePointersAttempted"),
-                "free_throws_made": _int(row, "freeThrowsMade"),
-                "free_throws_attempted": _int(row, "freeThrowsAttempted"),
-                "offensive_rebounds": _int(row, "reboundsOffensive"),
-                "defensive_rebounds": _int(row, "reboundsDefensive"),
-                "rebounds": _int(row, "reboundsTotal"),
-                "assists": _int(row, "assists"),
-                "steals": _int(row, "steals"),
-                "blocks": _int(row, "blocks"),
-                "turnovers": _int(row, "turnovers"),
-                "personal_fouls": _int(row, "foulsPersonal"),
-                "plus_minus": _int(row, "plusMinusPoints"),
+                **_box_totals(row),
             }
         )
 

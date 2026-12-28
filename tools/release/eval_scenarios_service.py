@@ -48,7 +48,12 @@ from eval_scenarios_budget_support import (
     spend_for_scenarios,
     wire,
 )
-from eval_scenarios_service_support import candidate, service_collect, synthetic_identity
+from eval_scenarios_service_support import (
+    candidate,
+    service_collect,
+    service_score,
+    synthetic_identity,
+)
 
 TOOLS = Path(__file__).resolve().parent
 DB_URL = "postgresql+asyncpg://knicksiq:local@127.0.0.1:18430/knicksiq"
@@ -262,27 +267,8 @@ def scenario_collect_service_run_stamp(directory: Path) -> list[str]:
             )
     sealed(binding)
     report_path = directory / "report.json"
-    scored = run_cli(
-        [
-            "score",
-            "--questions",
-            str(questions),
-            "--expectations",
-            str(expectations),
-            "--mapping",
-            str(mapping),
-            "--responses",
-            str(responses),
-            "--profile",
-            "service",
-            "--run-config",
-            str(config),
-            "--run-config-sha256",
-            announced,
-            "--output",
-            str(report_path),
-        ],
-        cwd=directory,
+    scored = service_score(
+        questions, expectations, mapping, responses, config, announced, report_path
     )
     expect(scored.returncode == 0, f"score failed: {scored.stderr[-800:]}", problems)
     if report_path.exists():
@@ -391,27 +377,8 @@ print(json.dumps({{"ok": True}}))
         expect(len(hits) == 1, "one wire hit", problems)
     sealed(binding)
     report_path = directory / "unbound.json"
-    result = run_cli(
-        [
-            "score",
-            "--questions",
-            str(questions),
-            "--expectations",
-            str(expectations),
-            "--mapping",
-            str(mapping),
-            "--responses",
-            str(responses),
-            "--profile",
-            "service",
-            "--run-config",
-            str(config),
-            "--run-config-sha256",
-            announced,
-            "--output",
-            str(report_path),
-        ],
-        cwd=directory,
+    result = service_score(
+        questions, expectations, mapping, responses, config, announced, report_path
     )
     expect(result.returncode == 0, f"an attested ledger scores: {result.stderr[-600:]}", problems)
     if report_path.exists():

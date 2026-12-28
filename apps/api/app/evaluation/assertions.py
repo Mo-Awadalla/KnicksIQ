@@ -159,12 +159,3 @@ def entity_assertions(
         if name.casefold() not in delivered:
             failures.append(AssertionFailure("entity_mismatch", name))
     return failures
-
-
-def trace_first_ids(observation: Observation, name: str, limit: int) -> tuple[str, ...]:
-    """First ``limit`` candidate keys of the request's own ranked trace."""
-    for entry in reversed(observation.traces):
-        items = getattr(entry, name)
-        if items:
-            return tuple(item.evidence_id for item in items[:limit])
-    return ()

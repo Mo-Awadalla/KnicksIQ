@@ -14,7 +14,7 @@ from basketball_core.detectors.impactful_run import (
     detect_impactful_runs,
 )
 from basketball_core.models.event import EventType, GameEvent
-from basketball_core.models.run import BadStretch
+from basketball_core.models.run import BadStretch, ImpactfulRun
 
 
 @dataclass(frozen=True)
@@ -30,27 +30,21 @@ class BadStretchConfig:
     season_type: str = "regular"
 
 
-def _events_in_range(
-    events: list[GameEvent], start_sequence: int, end_sequence: int
-) -> list[GameEvent]:
-    context_start = max(1, start_sequence - 3)
-    return [event for event in events if context_start <= event.sequence <= end_sequence]
-
-
-def _cause_counts(events: list[GameEvent], knicks_team_id: str) -> dict[str, int]:
-    return {
-        "knicks_turnovers": sum(
-            1
-            for event in events
-            if event.team_id == knicks_team_id and event.event_type == EventType.TURNOVER
-        ),
-        "knicks_missed_shots": sum(
-            1
-            for event in events
-            if event.team_id == knicks_team_id and event.event_type == EventType.MISSED_SHOT
-        ),
-        "opponent_fast_breaks": 0,
-    }
+def _cause_counts(
+    events: list[GameEvent], run: ImpactfulRun, knicks_team_id: str
+) -> dict[str, int]:
+    context_start = max(1, run.start_sequence - 3)
+    turnovers = missed_shots = 0
+    for event in events:
+        if event.team_id != knicks_team_id:
+            continue
+        if not context_start <= event.sequence <= run.end_sequence:
+            continue
+        if event.event_type == EventType.TURNOVER:
+            turnovers += 1
+        elif event.event_type == EventType.MISSED_SHOT:
+            missed_shots += 1
+    return {"knicks_turnovers": turnovers, "knicks_missed_shots": missed_shots}
 
 
 def _likely_causes(
@@ -74,13 +68,20 @@ def detect_bad_stretches(
     events: list[GameEvent],
     config: BadStretchConfig | None = None,
 ) -> list[BadStretch]:
-    cfg = config or BadStretchConfig()
-    if not events:
-        return []
+    return detect_runs_and_stretches(events, config)[1]
 
-    sorted_events = sorted(events, key=lambda event: event.sequence)
+
+def detect_runs_and_stretches(
+    events: list[GameEvent],
+    config: BadStretchConfig | None = None,
+) -> tuple[list[ImpactfulRun], list[BadStretch]]:
+    """Compute the swings once and derive the Knicks' worst stretches from them."""
+    if not events:
+        return [], []
+
+    cfg = config or BadStretchConfig()
     runs = detect_impactful_runs(
-        sorted_events,
+        events,
         ImpactfulRunConfig(
             min_net_swing=cfg.min_swing_points,
             max_window_seconds=cfg.window_seconds,
@@ -95,8 +96,7 @@ def detect_bad_stretches(
     for run in runs:
         if run.team_id == cfg.knicks_team_id:
             continue
-        run_events = _events_in_range(sorted_events, run.start_sequence, run.end_sequence)
-        counts = _cause_counts(run_events, cfg.knicks_team_id)
+        counts = _cause_counts(events, run, cfg.knicks_team_id)
         causes = _likely_causes(counts, run.reasons, cfg)
         stretches.append(
             BadStretch(
@@ -113,9 +113,8 @@ def detect_bad_stretches(
                 likely_causes=causes,
                 knicks_turnovers=counts["knicks_turnovers"],
                 knicks_missed_shots=counts["knicks_missed_shots"],
-                opponent_fast_breaks=counts["opponent_fast_breaks"],
             )
         )
 
     stretches.sort(key=lambda stretch: (stretch.score_delta, stretch.period, stretch.start_clock))
-    return stretches[:5]
+    return runs, stretches[:5]

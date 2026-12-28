@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from itertools import batched
 from pathlib import Path
 from typing import Any
 
@@ -64,24 +65,10 @@ def _embedding_text(record: dict[str, Any]) -> str:
     return "\n".join(part for part in parts if part)
 
 
-def _iter_batches(items: list[dict[str, Any]], batch_size: int):
-    for index in range(0, len(items), batch_size):
-        yield items[index : index + batch_size]
-
-
-def _select_games(
-    games: list[Game],
-    *,
-    game_limit: int | None,
-    game_order: str,
-) -> list[Game]:
-    if game_order not in GAME_ORDER_CHOICES:
-        raise ValueError(f"Unsupported game_order: {game_order}")
-    reverse = game_order == GAME_ORDER_RECENT
-    selected = sorted(games, key=lambda game: (game.game_date, game.id), reverse=reverse)
-    if game_limit is not None:
-        selected = selected[:game_limit]
-    return selected
+def _upsert_batch(collection: str, batch: tuple[dict[str, Any], ...], documents: list[str]) -> int:
+    if get_settings().rag_qdrant_cloud_inference:
+        return upsert_points(collection, batch, documents=documents)
+    return upsert_points(collection, batch, embed_texts(documents))
 
 
 async def build_rag_artifacts(
@@ -89,7 +76,6 @@ async def build_rag_artifacts(
     *,
     season: str,
     out_dir: Path,
-    summary_model: str = "nex-agi/nex-n2.5-mini:free",
     game_limit: int | None = None,
     game_order: str = GAME_ORDER_DATE,
     reset_qdrant: bool = False,
@@ -98,42 +84,43 @@ async def build_rag_artifacts(
     """Write derived possession chunks and table exports without mutating source data."""
     started_at = time.perf_counter()
     out_dir.mkdir(parents=True, exist_ok=True)
-    games_stmt = (
-        select(Game)
-        .where(Game.season == season)
-        .where((Game.home_team_id == "NYK") | (Game.away_team_id == "NYK"))
-        .order_by(Game.game_date)
+    if game_order not in GAME_ORDER_CHOICES:
+        raise ValueError(f"Unsupported game_order: {game_order}")
+    games_stmt = select(Game).where(
+        Game.season == season, (Game.home_team_id == "NYK") | (Game.away_team_id == "NYK")
     )
+    if game_order == GAME_ORDER_RECENT:
+        games_stmt = games_stmt.order_by(Game.game_date.desc(), Game.id.desc())
+    else:
+        games_stmt = games_stmt.order_by(Game.game_date, Game.id)
     if data_version:
         games_stmt = games_stmt.join(DatasetRelease, Game.release_id == DatasetRelease.id).where(
             DatasetRelease.version == data_version,
             DatasetRelease.validation_passed.is_(True),
         )
-    all_games = list((await db.execute(games_stmt)).scalars().all())
-    games = _select_games(all_games, game_limit=game_limit, game_order=game_order)
+    games = list(await db.scalars(games_stmt))
+    available_games = len(games)
+    if game_limit is not None:
+        del games[game_limit:]
     game_ids = [game.id for game in games]
     logger.info(
         "rag_index_games_selected",
         extra={
             "season": season,
-            "available_games": len(all_games),
+            "available_games": available_games,
             "selected_games": len(games),
             "game_limit": game_limit,
             "game_order": game_order,
         },
     )
-    events = list(
-        (
-            await db.execute(
-                select(GameEvent)
-                .options(selectinload(GameEvent.player))
-                .where(GameEvent.game_id.in_(game_ids))
-                .order_by(GameEvent.game_id, GameEvent.period, GameEvent.sequence)
-            )
+    events = (
+        await db.scalars(
+            select(GameEvent)
+            .options(selectinload(GameEvent.player))
+            .where(GameEvent.game_id.in_(game_ids))
+            .order_by(GameEvent.game_id, GameEvent.period, GameEvent.sequence)
         )
-        .scalars()
-        .all()
-    )
+    ).all()
     events_by_game: dict[int, list[GameEvent]] = {}
     for event in events:
         events_by_game.setdefault(event.game_id, []).append(event)
@@ -143,6 +130,7 @@ async def build_rag_artifacts(
     game_rows = []
     possession_records: list[dict[str, Any]] = []
     chunk_count = 0
+    settings = get_settings()
     with payload_path.open("w") as payload_file, chunks_path.open("w") as chunks_file:
         for game in games:
             game_rows.append(
@@ -161,11 +149,7 @@ async def build_rag_artifacts(
             for chunk in build_possession_chunks(
                 game,
                 events_by_game.get(game.id, []),
-                contextual_event_windows=getattr(
-                    get_settings(),
-                    "rag_contextual_event_windows_enabled",
-                    False,
-                ),
+                contextual_event_windows=settings.rag_contextual_event_windows_enabled,
             ):
                 qdrant_record = possession_document(chunk, data_version).record()
                 summary = qdrant_record["payload"]["semantic_summary"]
@@ -176,7 +160,8 @@ async def build_rag_artifacts(
                     "summary_model": "deterministic-extractive-v1",
                     "payload": {**chunk.metadata, "raw_rows": chunk.rows},
                 }
-                possession_records.append(qdrant_record)
+                if settings.rag_qdrant_enabled:
+                    possession_records.append(qdrant_record)
                 chunks_file.write(json.dumps(record, default=str) + "\n")
                 payload_file.write(json.dumps(qdrant_record, default=str) + "\n")
                 chunk_count += 1
@@ -197,7 +182,6 @@ async def build_rag_artifacts(
     qdrant_reset = False
     supporting_counts: dict[str, int] = {}
     candidate_aliases: dict[str, str] = {}
-    settings = get_settings()
     possession_collection = (
         versioned_collection(settings.rag_qdrant_possessions_collection, data_version)
         if data_version
@@ -208,25 +192,12 @@ async def build_rag_artifacts(
             ensure_candidate_not_serving(possession_collection)
         recreate_collection(possession_collection)
         qdrant_reset = True
-    elif settings.rag_qdrant_enabled and possession_records:
+    elif possession_records:
         ensure_collections()
-    if settings.rag_qdrant_enabled and possession_records:
-        for batch in _iter_batches(possession_records, QDRANT_INDEX_BATCH_SIZE):
+    if possession_records:
+        for batch in batched(possession_records, QDRANT_INDEX_BATCH_SIZE):
             documents = [_embedding_text(record) for record in batch]
-            if getattr(settings, "rag_qdrant_cloud_inference", False):
-                qdrant_upserted += upsert_points(
-                    possession_collection,
-                    batch,
-                    documents=documents,
-                )
-            else:
-                qdrant_upserted += upsert_points(
-                    possession_collection,
-                    # Writes target an immutable physical collection when a release
-                    # version is supplied; the stable alias moves only after validation.
-                    batch,
-                    embed_texts(documents),
-                )
+            qdrant_upserted += _upsert_batch(possession_collection, batch, documents)
             logger.info(
                 "rag_index_qdrant_batch_upserted",
                 extra={
@@ -248,14 +219,12 @@ async def build_rag_artifacts(
                 settings.rag_qdrant_possessions_collection: possession_collection,
                 **supporting_collections,
             }
-        else:
-            supporting_counts = {}
 
     manifest = {
         "season": season,
         "source": "cached_db_only",
         "games": len(games),
-        "available_games": len(all_games),
+        "available_games": available_games,
         "selected_game_count": len(games),
         "selected_games": [
             {
@@ -362,12 +331,9 @@ async def _build_release_supporting_collections(
         ensure_candidate_not_serving(physical)
         recreate_collection(physical)
         inserted = 0
-        for batch in _iter_batches(records, QDRANT_INDEX_BATCH_SIZE):
+        for batch in batched(records, QDRANT_INDEX_BATCH_SIZE):
             documents = [str(record["payload"]["semantic_summary"]) for record in batch]
-            if settings.rag_qdrant_cloud_inference:
-                inserted += upsert_points(physical, batch, documents=documents)
-            else:
-                inserted += upsert_points(physical, batch, embed_texts(documents))
+            inserted += _upsert_batch(physical, batch, documents)
         if inserted != len(records) or not records:
             raise RuntimeError(f"Qdrant {alias} validation failed")
         validate_candidate_collection(physical, data_version, len(records))

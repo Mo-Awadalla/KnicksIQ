@@ -1,22 +1,16 @@
 """Private factual workflows against the comparison archive."""
 
-from datetime import UTC, date, datetime
-
 from app.core.db import AsyncSessionLocal
 from app.models.dataset_release import DatasetRelease
 from app.models.game import Game
 from app.models.game_event import GameEvent
-from app.tests.test_analyst_comparisons import _seed_archive as seed_comparison
+from app.services.analyst_tools import AnalystTools
+from app.tests.support.analyst_archive import OPENING_GAMES, active_release, add_game
+from app.tests.support.factual_queries import lookup
 from sqlalchemy import select
 
 ARCHIVE = (
-    # date, home, away, home_score, away_score
-    ("2025-11-05", "NYK", "BOS", 112, 104),
-    ("2025-11-20", "BOS", "NYK", 100, 108),
-    ("2025-12-05", "NYK", "BOS", 118, 110),
-    ("2025-12-15", "BOS", "NYK", 120, 99),
-    ("2025-12-31", "SAS", "NYK", 134, 132),
-    ("2026-01-02", "NYK", "ATL", 99, 111),
+    *OPENING_GAMES,
     ("2026-01-03", "NYK", "PHI", 119, 130),
     ("2026-01-05", "DET", "NYK", 121, 90),
     ("2026-01-07", "NYK", "LAC", 123, 111),
@@ -37,35 +31,16 @@ MARGINS = {
 
 
 async def seed_operations_archive(db_session) -> DatasetRelease:
-    release = DatasetRelease(
-        version="analyst-operations-test",
-        season="2025-26",
-        source="test",
-        manifest_sha256="c" * 64,
-        validation_passed=True,
-        status="active",
-        activated_at=datetime.now(UTC),
-    )
-    db_session.add(release)
-    await db_session.flush()
-    for index, (day, home, away, home_score, away_score) in enumerate(ARCHIVE):
-        game = Game(
-            release_id=release.id,
-            nba_game_id=f"operations-{index}",
-            season="2025-26",
-            game_date=date.fromisoformat(day),
-            home_team_id=home,
-            away_team_id=away,
-            home_score=home_score,
-            away_score=away_score,
-            status="final",
-            season_type="regular",
+    release = await active_release(db_session, "analyst-operations-test", "c" * 64)
+    for index, fixture in enumerate(ARCHIVE):
+        day, _, _, home_score, away_score = fixture
+        game = await add_game(
+            db_session,
+            release,
+            f"operations-{index}",
+            (*fixture, "regular"),
             data_status="analysis_ready" if day in MARGINS else "summary_only",
-            source_name="test",
-            source_game_id=f"operations-{index}",
         )
-        db_session.add(game)
-        await db_session.flush()
         for sequence, margin in enumerate(MARGINS.get(day, ()), start=1):
             db_session.add(
                 GameEvent(
@@ -84,54 +59,52 @@ async def seed_operations_archive(db_session) -> DatasetRelease:
     return release
 
 
-async def operations_archive(monkeypatch):
-    async with AsyncSessionLocal() as db:
-        release = await seed_operations_archive(db)
-        version = release.version
-        games = (
-            (await db.execute(select(Game).where(Game.release_id == release.id))).scalars().all()
-        )
-        return version, {game.game_date.isoformat(): game.id for game in games}
+async def _archive_index(db, release):
+    games = (await db.execute(select(Game).where(Game.release_id == release.id))).scalars()
+    return release.version, {game.game_date.isoformat(): game.id for game in games}
 
 
-async def comparison_archive(monkeypatch):
-    async with AsyncSessionLocal() as db:
-        release = await seed_comparison(db)
-        version = release.version
-        games = (
-            (await db.execute(select(Game).where(Game.release_id == release.id))).scalars().all()
-        )
-        return version, {game.game_date.isoformat(): game.id for game in games}
+async def operations_archive(db):
+    return await _archive_index(db, await seed_operations_archive(db))
 
 
-async def scope_archive(monkeypatch):
-    from app.tests.test_analyst_scope_composition import _seed_archive as seed_scope
+async def comparison_archive(db):
+    from app.tests.test_analyst_comparisons import _seed_archive
 
-    async with AsyncSessionLocal() as db:
-        release = await seed_scope(db)
-        version = release.version
-        games = (
-            (await db.execute(select(Game).where(Game.release_id == release.id))).scalars().all()
-        )
-        return version, {game.game_date.isoformat(): game.id for game in games}
+    return await _archive_index(db, await _seed_archive(db))
 
 
-async def player_archive(monkeypatch):
+async def scope_archive(db):
+    from app.tests.test_analyst_scope_composition import _seed_archive
+
+    return await _archive_index(db, await _seed_archive(db))
+
+
+async def player_archive(db):
     from app.tests.support.player_archive import _seed_release_stats
 
-    async with AsyncSessionLocal() as db:
-        release, _ = await _seed_release_stats(db)
-        version = release.version
-        games = (
-            (await db.execute(select(Game).where(Game.release_id == release.id))).scalars().all()
-        )
-        return version, {game.game_date.isoformat(): game.id for game in games}
+    release, _ = await _seed_release_stats(db)
+    return await _archive_index(db, release)
+
+
+def game_ids(tools: AnalystTools, *days: str) -> list[int]:
+    wanted = set(days)
+    return sorted(game.id for game in tools.games if game.game_date.isoformat() in wanted)
+
+
+async def prepare_tools(db, release, question, state=None) -> AnalystTools:
+    tools = AnalystTools(db, release, question, release.season, state or {})
+    await tools.prepare()
+    return tools
+
+
+async def run_lookup(db, release, question, state=None):
+    tools = await prepare_tools(db, release, question, state)
+    return tools, await lookup(tools)
 
 
 async def query_in_release(question, version, state=None):
     from app.conversation.facts import PERSISTED_STATE_KEYS
-    from app.services.analyst_tools import AnalystTools
-    from app.tests.support.factual_queries import lookup
 
     async with AsyncSessionLocal() as db:
         release = (
@@ -143,14 +116,12 @@ async def query_in_release(question, version, state=None):
                 )
             )
         ).scalar_one()
-        tools = AnalystTools(db, release, question, release.season, state or {})
-        await tools.prepare()
-        result = await lookup(tools)
+        tools, result = await run_lookup(db, release, question, state)
         persisted = {key: tools.state[key] for key in PERSISTED_STATE_KEYS if key in tools.state}
         return result, persisted
 
 
-async def ask(client, question, version):
+async def ask(question, version):
     result, _ = await query_in_release(question, version)
     return result
 

@@ -10,24 +10,10 @@ PostgreSQL, Redis or Qdrant.
 from __future__ import annotations
 
 import json
-import threading
-from collections.abc import Iterator
-from contextlib import contextmanager
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from app.evaluation.candidate_proof import (
-    PROOF_HEADER,
-    ProofSigner,
-    RunProofKey,
-    canonical_digest,
-    encode_header,
-    preflight_body,
-)
-from app.evaluation.provider_guard import RunBinding
 from eval_scenario_fixtures import write_dataset
-from eval_scenario_support import run_cli
 from eval_scenarios_budget_support import (
     PREAMBLE,
     approval_for,
@@ -37,80 +23,12 @@ from eval_scenarios_budget_support import (
     sealed,
     wire,
 )
-from eval_scenarios_service_support import StageCandidate, service_collect, synthetic_identity
-
-
-def signer_of(binding: RunBinding, key: RunProofKey) -> ProofSigner:
-    return ProofSigner(
-        key,
-        run_id=binding.run_id,
-        approval_sha256=binding.approval_sha256,
-        config_sha256=binding.config_sha256,
-        scope=binding.scope,
-    )
-
-
-class SigningCandidate(StageCandidate):
-    """A loopback stand-in for a bound candidate: it preflights and signs like the real one."""
-
-    signer: ProofSigner
-    refuse_preflight = False
-
-    def _preflight(self, challenge: dict[str, Any]) -> None:
-        signer = self.signer
-        if self.refuse_preflight:
-            self._reply(404, {"error": {"code": "no_preflight"}}, None)
-            return
-        nonce = str(challenge.get("nonce") or "")
-        payload = preflight_body(
-            nonce=nonce,
-            run_id=signer.run_id,
-            config_sha256=signer.config_sha256,
-            scope=signer.scope,
-            proof_scope=signer.proof_scope,
-            public_key=signer.public_key,
-        )
-        proof = signer.sign(
-            kind="preflight",
-            nonce=nonce,
-            request_sha256=canonical_digest(challenge),
-            http_status=200,
-            response_sha256=canonical_digest(payload),
-        )
-        self._reply(200, payload, proof.as_dict())
-
-    def _reply(self, status: int, payload: dict[str, Any], proof: dict[str, Any] | None) -> None:
-        encoded = json.dumps(payload).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(encoded)))
-        if proof is not None:
-            self.send_header(PROOF_HEADER, encode_header(proof))
-        self.end_headers()
-        self.wfile.write(encoded)
-
-    def log_message(self, format: str, *args: Any) -> None:
-        return
-
-
-@contextmanager
-def signing_candidate(
-    binding: RunBinding, key: RunProofKey, *, refuse_preflight: bool = False
-) -> Iterator[tuple[str, list[dict[str, Any]]]]:
-    handler = type(
-        "BoundSigningCandidate",
-        (SigningCandidate,),
-        {"signer": signer_of(binding, key), "refuse_preflight": refuse_preflight},
-    )
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    server.requests = []  # type: ignore[attr-defined]
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield f"http://127.0.0.1:{server.server_address[1]}", server.requests  # type: ignore[attr-defined]
-    finally:
-        server.shutdown()
-        server.server_close()
+from eval_scenarios_service_support import (
+    candidate,
+    service_collect,
+    service_score,
+    synthetic_identity,
+)
 
 
 def call_asgi(
@@ -172,7 +90,7 @@ print(json.dumps({{"ok": True}}))
             env={"EVAL_RUN_CONFIG": str(config), "EVAL_RUN_CONFIG_SHA256": announced},
         )
     key = proof_key_for(binding)
-    with signing_candidate(binding, key) as (base_url, _):
+    with candidate(binding, key=key) as (base_url, _):
         collected = service_collect(
             directory, base_url, questions, expectations, responses, config, announced
         )
@@ -192,27 +110,14 @@ print(json.dumps({{"ok": True}}))
 
 
 def score_service(run: dict[str, Any], responses: Path, output: Path):
-    return run_cli(
-        [
-            "score",
-            "--questions",
-            str(run["questions"]),
-            "--expectations",
-            str(run["expectations"]),
-            "--mapping",
-            str(run["mapping"]),
-            "--responses",
-            str(responses),
-            "--profile",
-            "service",
-            "--run-config",
-            str(run["config"]),
-            "--run-config-sha256",
-            run["announced"],
-            "--output",
-            str(output),
-        ],
-        cwd=output.parent,
+    return service_score(
+        run["questions"],
+        run["expectations"],
+        run["mapping"],
+        responses,
+        run["config"],
+        run["announced"],
+        output,
     )
 
 

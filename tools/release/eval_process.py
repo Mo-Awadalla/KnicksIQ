@@ -120,7 +120,6 @@ class ServiceSettings:
 def clean_env(
     db_url: str,
     *,
-    loop_enabled: bool,
     service: ServiceSettings | None = None,
     proof_key: str = "",
 ) -> dict[str, str]:

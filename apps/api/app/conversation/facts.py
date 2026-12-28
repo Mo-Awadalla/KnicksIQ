@@ -422,8 +422,5 @@ async def lookup_result(tools: AnalystTools, *, request_id: str) -> ToolResult:
                     ),
                 }
             )
-    for item in result.evidence:
-        tools.evidence[item.evidence_id] = item
-        tools.issued_evidence_ids.add(item.evidence_id)
-        tools.issued_evidence_ids.update(item.metadata.get("source_evidence_ids", []))
+    tools.evidence.update((item.evidence_id, item) for item in result.evidence)
     return result

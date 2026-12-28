@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Literal
 
 from app.models.game import Game
-from app.services.analyst_claim_support import team_claim
+from app.services.analyst_claim_support import team_claim, team_measure, team_totals
 from app.services.analyst_rankings import (
     DEFENSIVE_EXTREME,
     MARGIN_EXTREMES,
@@ -29,75 +29,17 @@ if TYPE_CHECKING:
 __all__ = ["team"]
 
 
-_AGGREGATE_OPERATIONS = frozenset(
-    {
-        None,
-        "team_record",
-        "win_count",
-        "loss_count",
-        "game_count",
-        "points_total",
-        "points_average",
-        "points_allowed",
-        "average_margin",
-    }
-)
-
-
-def _measure_values(
-    operation: str | None,
-    *,
-    per_game: bool,
-    wins: int,
-    losses: int,
-    game_total: int,
-    points: int,
-    allowed: int,
-    margin_total: int,
-    average_points: float,
-    average_allowed: float,
-    average_margin: float,
-) -> list[tuple[str, float | int, str, float | int | None]]:
-    """The claim values one operation contributes from the same final scores."""
-    if operation == "team_record":
-        return [("wins", wins, "wins", None), ("losses", losses, "losses", None)]
-    if operation == "win_count":
-        return [("wins", wins, "wins", None)]
-    if operation == "loss_count":
-        return [("losses", losses, "losses", None)]
-    if operation == "game_count":
-        return [("games", game_total, "games", None)]
-    if operation == "points_total":
-        # Only the requested total is emitted; points allowed answers another question.
-        return (
-            [("points_per_game", average_points, "points per game", points)]
-            if per_game
-            else [("points", points, "points", None)]
-        )
-    if operation == "points_allowed":
-        return (
-            [("points_allowed_per_game", average_allowed, "points per game", allowed)]
-            if per_game
-            else [("points_allowed", allowed, "points", None)]
-        )
-    if operation == "points_average":
-        return [("points_per_game", average_points, "points per game", points)]
-    if operation == "average_margin":
-        return [("margin_per_game", average_margin, "points per game", margin_total)]
-    if per_game:
-        # No operation was requested; honour the aggregation the caller documented.
-        return [
-            ("wins", wins, "wins", None),
-            ("losses", losses, "losses", None),
-            ("points_per_game", average_points, "points per game", points),
-            ("margin_per_game", average_margin, "points per game", margin_total),
-        ]
-    return [
-        ("wins", wins, "wins", None),
-        ("losses", losses, "losses", None),
-        ("points", points, "points", None),
-        ("margin", margin_total, "points", None),
-    ]
+_AGGREGATE_METRICS: dict[str | None, tuple[str, ...]] = {
+    None: ("wins", "losses", "points", "margin"),
+    "team_record": ("wins", "losses"),
+    "win_count": ("wins",),
+    "loss_count": ("losses",),
+    "game_count": ("games",),
+    "points_total": ("points",),
+    "points_average": ("points_per_game",),
+    "points_allowed": ("points_allowed",),
+    "average_margin": ("margin_per_game",),
+}
 
 
 def _aggregate(
@@ -121,7 +63,7 @@ def _aggregate(
         if requested
         else (scope.operation,)
     )
-    if any(operation not in _AGGREGATE_OPERATIONS for operation in operations):
+    if any(operation not in _AGGREGATE_METRICS for operation in operations):
         return ToolResult(
             status="unsupported_metric_or_scope",
             message="That operation is not computed from final scores.",
@@ -129,14 +71,7 @@ def _aggregate(
         )
     games = population
     evidence = [tools.receipt(g) for g in games]
-    wins = sum(tools.score(g)[0] > tools.score(g)[1] for g in games)
-    losses = len(games) - wins
-    points = sum(tools.score(g)[0] for g in games)
-    allowed = sum(tools.score(g)[1] for g in games)
-    margin_total = points - allowed
-    average_points = round(points / len(games), 1)
-    average_allowed = round(allowed / len(games), 1)
-    average_margin = round(margin_total / len(games), 1)
+    totals = team_totals(tools, games)
     claims = []
     if scope.operation is None and not requested and len(games) == 1:
         game = games[0]
@@ -167,20 +102,14 @@ def _aggregate(
         measure_aggregation = (
             requested[index].aggregation or aggregation if requested else aggregation
         )
-        per_game = measure_aggregation == "average"
-        for metric, value, unit, numerator in _measure_values(
-            operation,
-            per_game=per_game,
-            wins=wins,
-            losses=losses,
-            game_total=len(games),
-            points=points,
-            allowed=allowed,
-            margin_total=margin_total,
-            average_points=average_points,
-            average_allowed=average_allowed,
-            average_margin=average_margin,
-        ):
+        for metric in _AGGREGATE_METRICS[operation]:
+            if measure_aggregation == "average" and metric in {
+                "points",
+                "points_allowed",
+                "margin",
+            }:
+                metric += "_per_game"
+            value, unit, numerator = team_measure(totals, metric)
             claims.append(
                 team_claim(
                     tools,

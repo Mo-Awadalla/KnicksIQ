@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import json
 import time
-import uuid
-from datetime import UTC, datetime
 from typing import Any
 
 from app.core.db import AsyncSessionLocal
@@ -23,10 +21,6 @@ from app.models.scoring_run import ScoringRun
 from app.services.report_llm import LLMAdapter, get_llm_adapter
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-
-async def _fetch_game(db: AsyncSession, game_id: int) -> Game | None:
-    return await db.get(Game, game_id)
 
 
 async def _fetch_runs(db: AsyncSession, game_id: int) -> list[dict[str, Any]]:
@@ -141,7 +135,6 @@ async def generate_postgame_report(
     *,
     game_id: int,
     llm: LLMAdapter | None = None,
-    user_id: str | None = None,
 ) -> dict[str, Any]:
     """Generate a postgame report and persist it. Returns the saved report row.
 
@@ -152,9 +145,8 @@ async def generate_postgame_report(
     tool_trace: list[dict[str, Any]] = []
 
     async with AsyncSessionLocal() as db:
-        # Tool: fetch_game
         t0 = time.perf_counter()
-        game = await _fetch_game(db, game_id)
+        game = await db.get(Game, game_id)
         tool_trace.append(
             {
                 "tool": "fetch_game",
@@ -251,14 +243,6 @@ async def generate_postgame_report(
             "tool_calls": json.loads(report_row.tool_trace_json),
             "created_at": report_row.created_at.isoformat(),
         }
-
-
-def new_report_id() -> str:
-    return uuid.uuid4().hex
-
-
-def now_iso() -> str:
-    return datetime.now(UTC).isoformat()
 
 
 def main() -> None:

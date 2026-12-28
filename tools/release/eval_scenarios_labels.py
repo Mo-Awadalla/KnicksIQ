@@ -13,7 +13,7 @@ from eval_scenario_fixtures import (
     synthetic_questions,
     write_dataset,
 )
-from eval_scenario_records import baseline_observations, write_observations
+from eval_scenario_records import baseline_observations
 from eval_scenario_support import (
     ANSWER_CASES,
     CLARIFY_CASES,
@@ -253,7 +253,6 @@ def scenario_stale_identity_review_rejected(directory: Path) -> list[str]:
     questions, expectations = write_dataset(directory)
     mapping = dump(directory / "runtime-mapping.json", synthetic_mapping())
     observations = baseline_observations(synthetic_questions())
-    write_observations(directory / "responses.jsonl", observations)
     reviews = dump(
         directory / "review-decisions.json",
         review_payload(
