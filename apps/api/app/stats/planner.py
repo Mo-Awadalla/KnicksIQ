@@ -73,7 +73,7 @@ in one query, then pick his row from it: {"rows":"a","where":["player=='X'"],\
 Expressions: + - * / and or not == != < <= > >= in, x if c else y, abs(x), has(text,'word').
 Over the rows of a group: sum(x) avg(x) min(x) max(x) median(x) stdev(x) distinct(x) first(x) \
 last(x) corr(x,y) count() pct(made,attempted) (pooled percent) share(x) (player_games: percent \
-of his team's x) per36(x) ts() efg() (group by \
+of his team's x) per36(x) ts() efg() opp_ts() opp_efg() (group by \
 date for each game) total(x) (over every group together, for a group's share), \
 longest(cond) (longest streak), current(cond) (streak at the end of these rows), \
 longest_from(cond) longest_to(cond) (its dates). The games in the longest winning streak: where \
@@ -109,10 +109,11 @@ Games two players both played: "date in" both.
 - Follow-ups: start from the previous plan and change only what the fan changed. Keep the season, \
 filters and measure he didn't mention.
 - Unclear but with one sensible reading? Use it. {"ask":"one short question"} is only for a \
-figure he wants when you can't tell which one, never for what a word means or who someone is.
-- Not in this data (injuries, salaries, tracking, live or future games, which players were \
-on the floor together or guarding whom): {"cannot":"what is missing"}. Never stand in \
-something else for it without saying so in want.
+figure he wants when you can't tell which one, never for what a \
+word means, who someone is or how to judge something: pick a fair measure yourself.
+- Not in this data and he asks for that exact thing (injuries, salaries, tracking, live or future \
+games, which players were on the floor together or guarding whom): {"cannot":\
+"what is missing"}. Never stand in something else for it without saying so in want.
 - Never judge a team by its games against the Knicks. Records against good, bad, winning or \
 losing teams need league_games: {"id":"good","rows":"league_games","group":["team"],"select":\
 {"wins":"count(won)"},"having":["100*count(won)/count() > 50"]}, then team_games where \

@@ -189,7 +189,7 @@ class Turn:
             if outcome.plan and outcome.result:
                 facts = found(outcome.plan, outcome.result, data.current)
                 self._facts = len(facts.facts)
-            opinion = outcome.kind in {"none", "failed"} or bool(
+            opinion = outcome.kind in {"none", "failed", "cannot"} or bool(
                 outcome.plan and outcome.plan.opinion
             )
             season = data.seasons[data.current]

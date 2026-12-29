@@ -222,7 +222,7 @@ async def test_missing_data_reaches_the_writer_as_missing(runtime):
         reply, _ = await exchange(client, token(), "What does Brunson make?")
     assert reply == "I don't have salaries, sorry."
     brief = (await state(runtime))["requests"][0]["messages"][0]["content"]
-    assert "isn't in the data: player salaries" in brief
+    assert "player salaries" in brief
 
 
 @pytest.mark.parametrize("stage", ["planner", "writer"])

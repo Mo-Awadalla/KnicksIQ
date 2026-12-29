@@ -6,7 +6,7 @@ import ast
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
@@ -16,7 +16,7 @@ from app.stats.expressions import parse
 from app.stats.plan import PLACE, Plan, Query, Result, Table
 
 MAX_LISTED = 12
-_PERCENTS = {"pct", "ts", "efg", "share"}
+_PERCENTS = {"pct", "share", "ts", "efg", "opp_ts", "opp_efg"}
 _KEEPS = {"abs", "min", "max", "first", "last", "total", "sum"}
 _AVERAGES = {"avg", "median", "stdev", "per36"}
 _DAY = re.compile(r"\d{4}-\d\d-\d\d$")
@@ -233,6 +233,8 @@ def _rows(
             how = query.select.get(name, name)
             how = "" if how == name else how
             facts.append(Fact(middle + name, value, _words(name), (), every, whose, how))
+            if name == PLACE:
+                facts[-1] = replace(facts[-1], label=f"place among the {table.ranked} compared")
             shown.append(facts[-1].line())
         for name, wins, other, every in records:
             lost = row[other] - row[wins] if every else row[other]
@@ -242,6 +244,8 @@ def _rows(
         lines.append("  " + "; ".join(shown))
     if len(table.rows) > MAX_LISTED:
         lines.append(f"  and {len(table.rows) - MAX_LISTED} more rows not listed")
+    elif table.ranked > len(table.rows):
+        lines.append(f"  the first {len(table.rows)} of {table.ranked}, the rest not listed")
     notes = list(table.notes)
     if query.rows == "team_games" and "opponent" in query.group:
         notes.append("wins and margins here are the Knicks' against each team, not its own record")

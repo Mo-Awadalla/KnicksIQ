@@ -65,7 +65,7 @@ class Query(_Strict):
     where: tuple[str, ...] = ()
     take: Take | None = None
     group: tuple[str, ...] = ()
-    select: dict[str, str] = Field(min_length=1, max_length=16)
+    select: dict[str, str] = Field(min_length=1, max_length=20)
     having: tuple[str, ...] = ()
     order: tuple[str, ...] = ()
     limit: int | None = Field(default=None, ge=1)
@@ -78,7 +78,7 @@ class Plan(_Strict):
     # The statement the verdict tests, in words, so true and false cannot swap places.
     claim: str = Field(default="", max_length=300)
     queries: tuple[Query, ...] = Field(min_length=1, max_length=6)
-    answer: dict[str, str] = Field(default_factory=dict, max_length=12)
+    answer: dict[str, str] = Field(default_factory=dict, max_length=20)
     verdict: str | None = None
     # He also wants a view, not only the figures.
     opinion: bool = False
@@ -91,6 +91,8 @@ class Table:
     # Archive rows and games that survived the filters, before any limit.
     counted: int = 0
     games: int = 0
+    # Output rows before any limit, so a short list is never mistaken for all there is.
+    ranked: int = 0
     notes: list[str] = field(default_factory=list)
 
     def values(self) -> dict[str, list[Any]]:
@@ -274,10 +276,11 @@ def _execute(query: Query, tables: Mapping[str, Table], archive: Archive) -> Tab
     if order:
         out = _ordered(out, order, output)
         shown = (*shown, PLACE)
+    ranked = len(out)
     out, limited = _limited(out, query)
     out = [{name: row[name] for name in shown} for row in out]
     games = len({row["date"] for row in kept if "date" in row})
-    return Table(shown, out, len(kept), games, notes + limited)
+    return Table(shown, out, len(kept), games, ranked, notes + limited)
 
 
 _RECORD_GAP = re.compile(r"(\w+)\.\w*wins\w* - \1\.\w*losses\w*")

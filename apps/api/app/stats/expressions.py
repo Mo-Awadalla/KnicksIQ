@@ -58,9 +58,10 @@ def _comparable(a: Any, b: Any) -> bool:
 
 
 _PER_36 = 36.0
-_PERCENTS = frozenset({"pct", "ts", "efg", "share"})
+_SHOOTING = ("ts", "efg", "opp_ts", "opp_efg")
+_PERCENTS = frozenset({"pct", "share", *_SHOOTING})
 AGGREGATES = frozenset(
-    {*REDUCERS, "count", "pct", "per36", "ts", "efg", "corr", "longest_from", "longest_to"}
+    {*REDUCERS, "count", "pct", "per36", *_SHOOTING, "corr", "longest_from", "longest_to"}
     | {"total", "share"}
 )
 # These add every row up, so a fact about the game must not be added once per player.
@@ -325,7 +326,7 @@ class _Replace(ast.NodeTransformer):
 
 
 # How many row values each aggregate reads. One more argument is always a condition.
-_ARITY = {"count": 0, "pct": 2, "corr": 2, "ts": 0, "efg": 0}
+_ARITY = {"count": 0, "pct": 2, "corr": 2, **dict.fromkeys(_SHOOTING, 0)}
 
 
 class _GroupCompiler(_Compiler):
@@ -393,7 +394,10 @@ class _GroupCompiler(_Compiler):
         def column(rows: Sequence[Row], read: RowValue) -> Any:
             return total([read(row) for row in rows])
 
+        side = "opp_" if function.startswith("opp_") else ""
+
         def field_total(rows: Sequence[Row], key: str) -> Any:
+            key = side + key
             if key not in self.scope.fields:
                 raise PlanError(f"{function}() needs {key}, which these rows do not have")
             return total([row[key] for row in rows])
@@ -428,8 +432,8 @@ class _GroupCompiler(_Compiler):
             "per36": lambda rows: ratio(
                 column(rows, reads[0]), field_total(rows, "minutes"), _PER_36
             ),
-            "ts": shooting,
-            "efg": effective,
+            f"{side}ts": shooting,
+            f"{side}efg": effective,
             "corr": lambda rows: correlation(*([read(row) for row in rows] for read in reads)),
             "longest_from": lambda rows: edge(rows, False),
             "longest_to": lambda rows: edge(rows, True),

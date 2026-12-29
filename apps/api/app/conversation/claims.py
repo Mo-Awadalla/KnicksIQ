@@ -43,10 +43,19 @@ _LEAK = re.compile(
 )
 # "Lost by 8", not "lost by -8": the word already carries the sign.
 _SIGNED = re.compile(
-    r"\b(by|down|(?:gap|drop|slide|dip|fall|deficit|difference) of(?: just| only)?) -(?=\d)",
+    r"\b(by|down|dropped|fell|"
+    r"(?:gap|drop|slide|dip|fall|deficit|difference) of(?: just| only)?) -(?=\d)",
     re.I,
 )
-_LOSS = re.compile(r"(?<![\w.])-(\d+(?:[- ]point)? (?:blowout|loss|defeat|beating))", re.I)
+_LOSS = re.compile(
+    r"(?<![\w.])-(\d[\d.]*%?(?:[- ]point)?(?: percentage points?)? (?:fewer|less|short|lower|worse|"
+    r"swing|drop|gap|difference|slide|dip|blowout|loss|defeat|beating)\b)",
+    re.I,
+)
+_TWICE = re.compile(r"\b(percentage points)(?: percentage points?)+|%(?: ?%| percent\b)", re.I)
+_MINUTES = re.compile(
+    r"\b(?:on|off) the (?:floor|court)\b|\b(?:his|their) minutes\b|\bon[-/ ]off\b", re.I
+)
 _RECORD = re.compile(r"(?<![\w-])\d{1,2}-\d{1,2}(?![\w-])")
 _RESULT = (
     r"(?:scored|averag\w+|dropped|had|has|put up|shot|shoots?|won|lost|grabbed)\s+(?:\w+\s)?{0}\b|"
@@ -112,7 +121,8 @@ def _expand(sentence: str, before: str, facts: Mapping[str, Fact]) -> str:
         fact = None if match[0] in whole else splits.get(match[0])
         return _scoped(fact, around + text) if fact else match[0]
 
-    return _LOSS.sub(r"\1", _SIGNED.sub(r"\1 ", _RECORD.sub(typed, text)))
+    text = _LOSS.sub(r"\1", _SIGNED.sub(r"\1 ", _RECORD.sub(typed, text)))
+    return _TWICE.sub(lambda m: m[1] or "%", text)
 
 
 def _misplaced(sentence: str, before: str, grounds: Grounds) -> str:
@@ -148,6 +158,10 @@ def _fault(sentence: str, before: str, grounds: Grounds) -> str:
         wins, losses = facts[left.lower()], facts[right.lower()]
         if losses.total or ("won" in wins.how and "not won" not in losses.how):
             return "a record is wins then losses, never wins then games. Use a record tag"
+    used = [facts[tag] for tag in tags]
+    if used and _MINUTES.search(sentence):
+        if not any(re.search(r"plus|minutes", f"{fact.label} {fact.how}") for fact in used):
+            return 'these figures are for games he played in. Say that, not "on the floor"'
     bare = _TAG.sub(" ", sentence)
     if _LEAK.search(bare) or "{" in bare or "}" in bare:
         return "send only what the fan should read, with each tag exactly as given"

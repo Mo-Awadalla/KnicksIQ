@@ -74,7 +74,10 @@ class Brief:
         if self.found:
             parts.append("Checked for this message:\n" + "\n".join(self.found.lines))
         elif self.outcome.kind == "cannot":
-            parts.append(f"He asked for something that isn't in the data: {self.outcome.message}")
+            parts.append(
+                "This isn't in the data. If he wants that exact thing, say so in a few words and "
+                "give the closest figure below. Otherwise just answer him: " + self.outcome.message
+            )
         elif self.outcome.kind == "failed":
             parts.append(
                 "Nothing could be calculated for this message. If he wants a figure that isn't "
