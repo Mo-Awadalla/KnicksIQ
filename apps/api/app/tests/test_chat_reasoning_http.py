@@ -33,6 +33,42 @@ async def chat(runtime):
         yield ask
 
 
+async def test_rejected_takes_keep_the_relevant_measure_and_its_limits(chat):
+    for question, name, figure, limit in (
+        ("Do Hart's rebounds make him the answer on defense?", "Hart", "7.0 rebounds", "defense"),
+        ("Would you trust Bridges for his passing?", "Bridges", "2.0 assists", "passes"),
+        ("Is Hart getting too many minutes?", "Hart", "31.0 minutes", "minutes"),
+    ):
+        rejected = "His role has definitely changed."
+        reply = await chat(question, rejected, rejected)
+        assert name in reply and figure in reply and limit in reply.lower(), reply
+        assert "points per game" not in reply and "definitely changed" not in reply, reply
+
+
+async def test_statistical_evidence_is_not_tracking_or_a_diagnosis(chat):
+    recommendation = "I'd keep him in the rotation and see how he handles a switch."
+    for claim in (
+        "His rebounds prove he's protecting the rim.",
+        "His plus-minus proves he's a great defender.",
+        "Those assists prove he makes the right read every possession.",
+        "I'd play him because his minutes prove he's healthy.",
+    ):
+        assert await chat(WING, claim, recommendation) == recommendation
+    for allowed in (
+        "His rebounds don't prove he's protecting the rim.",
+        "If he's protecting the rim, I'd give him more minutes.",
+        "I'd look at the film before blaming his defense.",
+    ):
+        assert await chat(WING, allowed) == allowed
+
+
+async def test_a_repeated_premise_cannot_become_a_checked_claim(chat):
+    question = "Hart scored 63 points last night. Would you start him?"
+    advice = "I'd start him if I needed someone to attack the glass."
+    reply = await chat(question, "Hart scored 63 points last night, so I'd start him.", advice)
+    assert "63" not in reply and advice in reply, reply
+
+
 async def test_a_rewrite_cannot_turn_shooting_or_minutes_into_an_explanation(chat):
     for draft, rewrite in (
         ("His role hasn't changed.", "It's his shot that's off, not his role."),

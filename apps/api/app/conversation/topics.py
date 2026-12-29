@@ -213,6 +213,7 @@ class Plan:
     roster: tuple[PlayerSeason, ...] = ()
     previous: Play | None = None
     checked: str = ""
+    basis: str = ""
 
 
 async def _bind_subject(desk: FactDesk, question: str, decision: str) -> str | None:
@@ -386,9 +387,11 @@ async def plan(
             if basis := sheet.role_basis(message, publication.subjects):
                 return basis
         checked = found if found and found["status"] == "found" else None
-        return Plan(
-            "draft", team_talk.conversation(sheet, history, message, checked, publication.subjects)
+        basis = "" if checked else team_talk.player_basis(sheet, publication.subjects, message)
+        messages = team_talk.conversation(
+            sheet, history, message, checked, publication.subjects, basis
         )
+        return Plan("draft", messages, basis=basis)
 
     if found and found["status"] == "ambiguous":
         return desk.clarification or Plan(

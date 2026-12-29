@@ -196,7 +196,7 @@ class Turn:
                     await self._publish(plan.checked)
                 else:
                     self.emit("checking", {"request_id": self.attempt.request_id})
-                if not (reply := await compose(self, client, config, messages)):
+                if not (reply := await compose(self, client, config, messages, plan.basis)):
                     return "interrupted", "incomplete"
                 await self._publish(reply)
                 return "complete", ""

@@ -105,6 +105,9 @@ owner cannot publish: its next checkpoint or settlement is fenced.
    fails review, chat can still explain a verified setup, but it won't show an
    unverified assignment. Multi-turn decisions can require a separate review. Rejected
    drafts are not logged, persisted or shown to the user.
+   A player opinion uses the requested measure and its limits when available.
+   A shooting line is not a substitute for a question about rebounding, passing
+   or playing time. A measured outcome alone cannot establish intent or health.
    Settlement preserves every emitted character, including trailing whitespace.
 6. Prose and tool calls may share a provider round. Every tool call ID gets one
    result. The first archive read pins the published versions for the entire reply.

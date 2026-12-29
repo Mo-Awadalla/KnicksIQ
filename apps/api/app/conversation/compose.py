@@ -33,7 +33,11 @@ class Quality:
 
 
 async def compose(
-    turn: Turn, client: httpx.AsyncClient, config: ProviderConfig, messages: list[dict[str, Any]]
+    turn: Turn,
+    client: httpx.AsyncClient,
+    config: ProviderConfig,
+    messages: list[dict[str, Any]],
+    basis: str,
 ) -> str:
     """The best draft without its bad sentences, or the plain numbers. Empty if there are none."""
     limits, quality = turn.settings, turn.quality
@@ -91,7 +95,7 @@ async def compose(
             survivors = sheet.named(reply)
             lost_subject = survivors and not set(requested).intersection(survivors)
             if lost_subject or (sheet.rules and not any(c.isdigit() for c in reply)):
-                reply = sheet.fallback(requested) or reply
+                reply = basis or sheet.fallback(requested)
         # Check what would actually be sent, after invalid sentences have been removed.
         if previous and normalize_text(reply) == previous:
             reply = ""
@@ -110,10 +114,9 @@ async def compose(
     if not sheet:
         return best
     subjects = turn.publication.subjects
-    passing = team_talk.passing_line(sheet, subjects, turn.attempt.message)
-    if best and (not passing or "turnover" in best.lower()):
+    if best:
         return best
-    fallback = passing or sheet.fallback(subjects)
+    fallback = basis or sheet.fallback(subjects)
     if previous and (not fallback or normalize_text(fallback) == previous):
         limit = sheet.qualification()
         if normalize_text(limit) == previous:

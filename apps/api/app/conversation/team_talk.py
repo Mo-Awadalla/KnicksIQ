@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from app.conversation.domain import Exchange
 from app.conversation.gate import roster_question
-from app.conversation.measure_request import COUNTS, measures_in
+from app.conversation.measure_request import measures_in
 from app.conversation.persona import FAN_VOICE, facts_note
 from app.conversation.stat_sheet import Sheet
 from app.services.query_operations import normalize_text
@@ -16,7 +16,9 @@ from app.services.query_operations import normalize_text
 PROMPT = (
     FAN_VOICE
     + """
-Give your take. Separate what happened from what you'd try. For example:
+Give your take and the tradeoff. Use the results below for observations, not their causes. \
+An interpretation is your read, a recommendation is what you'd try, and a fan's assumption \
+isn't a recorded event. If challenged, say what would distinguish the explanations. For example:
 Not: "His minutes prove the coach trusts him." Instead: "He's still playing big minutes. \
 I'd keep him out there for his passing."
 Not: "They trap him every time." Instead: "If they bring two, I'd hit the roller early \
@@ -134,29 +136,47 @@ def last_subjects(sheet: Sheet, history: tuple[Exchange, ...], message: str) -> 
     return ()
 
 
-_TURNOVERS = re.compile(rf"\b(?:{COUNTS['turnovers']})\b", re.I)
+# A take and its fallback get the same scoped observation. Do not turn an
+# unrelated scoring line into an answer when a draft fails review.
+_LIMITS = {
+    "rebounds": "Rebounds don't tell us who protected the rim or broke down on defense.",
+    "assists": "Assists don't tell us how many good passes went unfinished.",
+    "turnovers": "Those are all turnovers, not just bad passes.",
+    "minutes": "Minutes show how much he played, not whether he was tired or hurt.",
+    "plus_minus": "That's the team margin while he played, not his individual impact.",
+    "points": "Scoring alone doesn't tell us how he got those shots.",
+}
 
 
-def passing_line(sheet: Sheet, subjects: Sequence[str], question: str) -> str:
-    """The same checked evidence for the writer and for a rejected passing take."""
-    if sheet.rules or len(subjects) != 1 or not _TURNOVERS.search(question):
+def player_basis(sheet: Sheet, subjects: Sequence[str], question: str) -> str:
+    """Season averages only. A request for a filtered sample needs its own lookup."""
+    if sheet.rules or len(subjects) != 1 or roster_question(question):
         return ""
-    if {m.key for m in measures_in(question)} != {"assists", "turnovers"}:
+    q = normalize_text(question)
+    if re.search(
+        r"\b(?:against|versus|vs|home|away|road|wins|losses|playoffs?|last \d+|"
+        r"postseason|per \d+|total|starter|bench|in the fourth|last night|yesterday)\b",
+        q,
+    ):
+        return ""
+    keys = dict.fromkeys(m.key for m in measures_in(question))
+    if re.search(r"\bpassing\b", q):
+        keys.setdefault("assists")
+    if not keys or not keys.keys() <= _LIMITS.keys():
         return ""
     name = subjects[0]
     now, last = sheet.players[name]
     if not now.player:
         return ""
-    line = (
-        f"{name} averages {now.values['assists']} assists and {now.values['turnovers']} "
-        f"turnovers per game this season ({now.player.games} games)."
-    )
+
+    def values(metrics: Mapping[str, float]) -> str:
+        return " and ".join(f"{metrics[k]} {k.replace('_', '-')}" for k in keys)
+
+    line = f"{name} averages {values(now.values)} per game this season ({now.player.games} games)."
     if last.player:
-        line += (
-            f" Last season it was {last.values['assists']} assists and "
-            f"{last.values['turnovers']} turnovers per game."
-        )
-    return line + " Those are all turnovers, not just bad passes."
+        line += f" Last season it was {values(last.values)} per game."
+    limit = "turnovers" if "turnovers" in keys else next(iter(keys))
+    return f"{line} {_LIMITS[limit]}"
 
 
 def conversation(
@@ -165,6 +185,7 @@ def conversation(
     message: str,
     found: dict[str, Any] | None,
     subjects: tuple[str, ...],
+    basis: str,
 ) -> list[dict[str, Any]]:
     if roster_question(message):
         roster = ", ".join(sheet.players)
@@ -174,11 +195,6 @@ def conversation(
             "for a target. Instead of 'They're shopping him because he can't defend', try "
             "'I'd make the offer for his passing. I'd use him to pick apart a trap.'"
         )
-    elif passing := passing_line(sheet, subjects, message):
-        system = (
-            f"{PROMPT}\n\n{passing}\nGive your take on the tradeoff in two sentences. "
-            "The counts don't show intent. Don't calculate a ratio from rounded averages."
-        )
     else:
         system = (
             f"{PROMPT}{sheet.rules}\n\n{sheet.text}\n\n"
@@ -186,6 +202,8 @@ def conversation(
             "at the quality of the looks first' rather than 'His shot is down because "
             "the looks are worse.' Use your own words."
         )
+        if basis:
+            system += f"\nRelevant evidence: {basis} Don't calculate from rounded averages."
         if len(subjects) == 1 and not sheet.rules:
             name = subjects[0]
             system += (

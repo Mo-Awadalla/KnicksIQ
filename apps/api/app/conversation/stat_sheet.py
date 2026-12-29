@@ -99,6 +99,10 @@ _MAKES = re.compile(r"\bmak(?:es|ing) (?:\w+ )?(?:fewer|more|less)\b", re.I)
 # Percentages, starts and minutes describe outcomes, not assignments, coverage or fault.
 _INFERENCE = re.compile(
     r"\b(?:"
+    # A measured outcome cannot prove an unobserved mechanism, skill or diagnosis.
+    r"(?:rebounds?|boards?|assists?|minutes|turnovers?|plus[- ]minus|shooting|"
+    r"percentages?|numbers|stats|record) (?:alone |clearly )?(?:prove[sd]?|guarantees?|"
+    r"establish(?:es|ed)?|confirm(?:s|ed)?)\b|"
     # Role.
     r"(?:roles?|usage|responsibilities|assignment) (?:[\w']+ ){0,3}"
     r"(?:chang\w*|different|same|unchanged|steady|stable|shr\w*|grew|expanded|reduced|cut)|"
