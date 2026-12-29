@@ -311,10 +311,10 @@ class Publication:
 
         return REFERENCE.sub(expand, draft)
 
-    def review(self, draft: str) -> list[tuple[str, bool]]:
-        """Each sentence of a complete draft, and whether it can be published."""
+    def review(self, draft: str, published: set[str]) -> list[tuple[str, bool]]:
+        """Reconsider a private draft without repeating evidence already sent to the fan."""
         subjects, pieces, start = self.subjects, [], 0
-        self.shown, self.previous_sentence = set(), ""
+        self.shown, self.previous_sentence = published.copy(), ""
         ends = [match.end() for match in _END.finditer(draft)]
         for end in [*ends, len(draft)]:
             piece, start = draft[start:end], max(start, end)

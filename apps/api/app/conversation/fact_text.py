@@ -386,12 +386,14 @@ def fact_statement(tools: AnalystTools, claim: VerifiedClaim) -> str:
         games
         and (
             not game
+            or aggregation == "average"
+            and phase
             or (
                 scope
                 and not scope.date_start
                 and not scope.date_end
                 and not scope.relative_game_count
-                and (not scope.opponent_id or re.search(r"\bper[- ]game\b", tools.question, re.I))
+                and not scope.opponent_id
                 and re.search(r"\bseason\b", tools.question, re.I)
             )
         )

@@ -235,7 +235,11 @@ def measures_in(question: str) -> tuple[Measure, ...]:
             chosen: Mode = (
                 "percentage" if key in _RESULT_RATES else "total" if key in _FIXED_COUNTS else mode
             )
-            if nearest is None and key == "points" and "scoring" in clause.text:
+            if (
+                nearest is None
+                and key == "points"
+                and re.search(r"\b(?:scoring|scored? (?:more|less|fewer))\b", clause.text)
+            ):
                 chosen = "average"
             found[Measure(key=key, mode=chosen)] = None
     found.update(dict.fromkeys(_named_shots(clauses)))

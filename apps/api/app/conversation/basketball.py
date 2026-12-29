@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.conversation.domain import Exchange
+from app.conversation.measure_request import measures_in
 from app.conversation.publication import EntityNames
 from app.conversation.season_facts import PlayerSeason, season_facts
 from app.models.dataset_release import DatasetRelease
@@ -24,12 +25,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 class FanRequest:
     question: str
     premise: str = ""
+    decision: str = ""
 
 
 _BOUNDARY = re.compile(
-    r"(?<!\b[A-Z])[.!;]\s+|[—–]\s+|,\s+(?:but |so )?(?="
-    r"should|would|could|why|what if|is that|does that|do you|was that|can we)"
-    r"|\s+(?:but|so)\s+(?=should|would|could|why|what if|does that|do you)",
+    r"(?<=\?)\s+|(?<!\b[A-Z])[.!;]\s+|[—–]\s+|"
+    r"(?:,\s+(?:(?:and|but|so|then) )?|\s+(?:and|but|so|then)\s+)"
+    r"(?=should|would|could|why|what|how|who|is that|does that|do you|was that|can we)",
     re.I,
 )
 _PERFORMANCE = re.compile(
@@ -42,7 +44,8 @@ _DECISION = re.compile(
     r"\b(?:should(?:n t)?|would(?:n t)?|why not|do you|what if|how would|"
     r"does (?:that|this|a |it )|was(?:n t)? (?:that|keeping|trusting|playing|sitting|starting)|"
     r"do .{1,48} (?:overrate|underrate|matter)|worth|smart|good call|mistake|"
-    r"pure noise|too much|better fit|a bad fit|a good fit|right call)\b"
+    r"pure noise|too much|better fit|a bad fit|a good fit|right call|"
+    r"your (?:take|read|opinion)|what (?:do|should) we make of)\b"
 )
 _EVIDENCE_ASK = re.compile(
     r"\b(?:how many|how often|how much|who (?:scored|led|won|had)|"
@@ -53,8 +56,20 @@ _EVIDENCE_ASK = re.compile(
 
 
 def fan_request(message: str) -> FanRequest:
-    """Separate supplied context from a decision. Never drop an earlier question."""
+    """Distinguish a requested observation from a premise supplied by the fan."""
     parts = _BOUNDARY.split(message)
+    if len(parts) == 2:
+        # A requested measurement and a judgment are independent obligations, in either order.
+        for question, decision in (parts, parts[::-1]):
+            if not _DECISION.search(normalize_text(decision)):
+                continue
+            q = normalize_text(question)
+            if (
+                _EVIDENCE_ASK.search(q)
+                or re.match(r"^(?:compare|rank|does|did|is|was|are|were|which|what|who)\b", q)
+                and measures_in(question)
+            ):
+                return FanRequest(question.strip(), decision=decision.strip())
     if len(parts) < 2 or "?" in "".join(parts[:-1]):
         return FanRequest(message)
     ask = parts[-1].strip()

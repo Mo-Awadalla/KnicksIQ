@@ -39,6 +39,7 @@ async def compose(
     limits, quality = turn.settings, turn.quality
     best, drafts = "", 0
     sheet = turn.publication.sheet
+    published = turn.publication.shown
     history = turn.attempt.history
     earlier = (history[-1].reply.text or "") if history else ""
     previous = normalize_text(earlier) if team_talk.challenged(turn.attempt.message) else ""
@@ -66,7 +67,7 @@ async def compose(
         style = team_talk.repeats(said, earlier, turn.attempt.message) if earlier else []
         if comparisons.singles_out(said):
             style.append(comparisons.ALONE_NOTE)
-        pieces = turn.publication.review(said)
+        pieces = turn.publication.review(said, published)
         if completion.finish != "stop":
             style.append("It ran too long and got cut off. Keep it to four short sentences.")
             pieces = [*pieces[:-1], *((text, False) for text, _ in pieces[-1:])]

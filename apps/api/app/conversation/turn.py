@@ -192,7 +192,10 @@ class Turn:
             timeout=timeout, trust_env=False, follow_redirects=False
         ) as client:
             if plan.route == "draft":
-                self.emit("checking", {"request_id": self.attempt.request_id})
+                if plan.checked:
+                    await self._publish(plan.checked)
+                else:
+                    self.emit("checking", {"request_id": self.attempt.request_id})
                 if not (reply := await compose(self, client, config, messages)):
                     return "interrupted", "incomplete"
                 await self._publish(reply)

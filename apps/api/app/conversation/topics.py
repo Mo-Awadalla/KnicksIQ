@@ -212,6 +212,23 @@ class Plan:
     messages: list[dict[str, Any]]
     roster: tuple[PlayerSeason, ...] = ()
     previous: Play | None = None
+    checked: str = ""
+
+
+async def _bind_subject(desk: FactDesk, question: str, decision: str) -> str | None:
+    """In a compound request a local antecedent outranks a previous turn's subject."""
+    pronoun = re.compile(r"\b(?:he|his|him)\b", re.I)
+    if not pronoun.search(question):
+        return question
+    sheet = await latest_sheet(desk)
+    if not sheet or sheet.named(question):
+        return question
+    subjects = sheet.named(decision)
+    if not subjects:
+        return question
+    if len(subjects) != 1:
+        return None
+    return pronoun.sub(lambda m: subjects[0] + ("'s" if m[0].lower() == "his" else ""), question)
 
 
 async def plan(
@@ -250,21 +267,27 @@ async def plan(
 
     request = fan_request(message)
     question = request.question if request.premise else team_trend(request.question)
+    if request.decision:
+        resolved = await _bind_subject(desk, question, request.decision)
+        if resolved is None:
+            return "Which player should I check?"
+        question = resolved
     last = history[-1] if history and history[-1].reply.status == "complete" else None
     previous = state.get("play") if last else None
     intent = None if request.premise else calculation(question, state)
-    live_clutch = _CLUTCH.search(message) and not _ONE_GAME.search(message)
+    live_clutch = _CLUTCH.search(question) and not _ONE_GAME.search(question)
     if live_clutch and intent != "event":
         intent = None
     subject, sheet = (
         ("open", None)
-        if request.premise or intent
+        if request.premise or request.decision or intent
         else await _subject(desk, message, history, bool(previous))
     )
     if (
         last
         and not previous
         and not request.premise
+        and not request.decision
         and not intent
         and subject in {"stat", "open"}
         and not (sheet and sheet.named(question))
@@ -276,13 +299,27 @@ async def plan(
         if choice == "clarify":
             return "Do you want the difference, the order, or a different comparison?"
         intent = choice
-    if intent:
+    if intent or request.decision:
         checking()
         outcome = await desk.lookup(question, request=intent)
         if desk.answer_refs:
-            return publication.checked(desk.facts[ref] for ref in desk.answer_refs)
+            checked = publication.checked(desk.facts[ref] for ref in desk.answer_refs)
+            if not request.decision:
+                return checked
+            messages = persona.discussion(
+                history,
+                message,
+                f"The fan will already see this checked answer: {checked} "
+                "Address the remaining judgment directly. Don't repeat the answer or numbers.",
+                "interpret",
+                tactical=False,
+            )
+            assert messages is not None
+            return Plan("draft", messages, checked=checked)
         if outcome["status"] == "unavailable":
             raise Stop("unavailable")
+        if not intent:
+            return desk.clarification or outcome.get("message") or "Which stat should I check?"
         if intent == "event" and outcome["status"] in {"ambiguous", "not_found"}:
             return desk.clarification or outcome.get("message") or unresolved(intent)
         return desk.clarification or unresolved(intent)

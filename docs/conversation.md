@@ -69,6 +69,9 @@ owner cannot publish: its next checkpoint or settlement is fenced.
    team games. A request for a rate without its denominator gets a limitation,
    not a substitute per-game number.
    Scoring comparisons use points per game unless the fan asks for totals.
+   When a fan asks both for a number and for a decision, the checked result goes
+   first and stays visible if the opinion is interrupted. The decision cannot
+   change the calculation's units or scope. A supplied premise is not evidence.
    The Garden and MSG mean home. A recent team offense or defense trend compares
    points scored or allowed over equal, consecutive stretches. Shot attempts
    do not measure touches.

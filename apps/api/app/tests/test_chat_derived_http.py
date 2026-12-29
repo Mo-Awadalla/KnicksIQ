@@ -271,7 +271,7 @@ async def test_derived_followups_use_the_same_metric_and_filtered_games(runtime)
         [
             (
                 "How many points did Brunson average against Boston this season?",
-                ("20.0 points per appearance", "BOS", "Brunson"),
+                ("20.0 points per game", "1 appearance", "BOS", "Brunson"),
             ),
             ("What is that per 36 minutes?", ("Brunson", "21.2 points per 36", "BOS")),
         ],
