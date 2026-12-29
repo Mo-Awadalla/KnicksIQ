@@ -42,6 +42,12 @@ _PLAIN = re.compile(
     r"new to basketball|new (?:knicks|basketball) fan)\b",
     re.I,
 )
+_ASSESSMENT = re.compile(
+    r"\b(?:what (?:do|would) you (?:think|make) of|how do you feel about|"
+    r"(?:your|a) (?:take|opinion|read) on|"
+    r"(?:is|are|was|were) .{1,60} (?:too much|too little|enough|worth it|any good))\b",
+    re.I,
+)
 _OPINION = re.compile(
     r"\b(?:take|opinion|contenders?|disagree|agree with|would you|do you think|"
     r"should we|we should|i think|convince me)\b",
@@ -196,7 +202,7 @@ def discussion_kind(message: str, history: tuple[Exchange, ...]) -> Discussion |
         return "lesson"
     if _INTERPRET.search(message):
         return "interpret"
-    if _CHALLENGE.search(message):
+    if _CHALLENGE.search(message) or _ASSESSMENT.search(message):
         return "opinion"
     if (
         lineup_choice(normalize_text(message))

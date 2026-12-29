@@ -90,7 +90,10 @@ class ConversationRuntime:
         redis_port: int = 0,
         upstream_port: int = 0,
         overrides: dict[str, str] | None = None,
+        *,
+        output_fd: int | None = None,
     ):
+        self.output_fd = output_fd
         self.directory = directory
         self.api_port = api_port
         self.redis_port = redis_port
@@ -118,7 +121,9 @@ class ConversationRuntime:
         self, args: list[str], env: dict[str, str], *, pass_fds: tuple[int, ...] = ()
     ) -> None:
         self.processes.append(
-            subprocess.Popen(args, cwd=self.directory, env=env, pass_fds=pass_fds)
+            subprocess.Popen(
+                args, cwd=self.directory, env=env, pass_fds=pass_fds, stdout=self.output_fd
+            )
         )
 
     async def _ready(self, url: str) -> None:

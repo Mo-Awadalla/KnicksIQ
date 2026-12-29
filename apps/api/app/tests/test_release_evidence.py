@@ -392,8 +392,41 @@ def _complete_record(root):
         "concurrency": 10,
         "archive_p95_ms": 300,
         "analyst_p95_ms": 1000,
+        "archive_first_p95_ms": 200,
+        "analyst_first_p95_ms": 200,
+        "requests": 20,
+        "archive_requests": 10,
+        "analyst_requests": 10,
+        "archive_error_rate": 0,
+        "analyst_error_rate": 0,
         "error_rate": 0,
     }
+    load = {
+        "schema": "chat-load-v1",
+        "mode": "provider",
+        "candidate": {"commit": COMMIT, "source_sha256": SOURCE, "dirty": False},
+        "data_version": VERSION,
+        "passed": True,
+        "metrics": checks["warm_load"]["metrics"],
+        "samples": [
+            dict(
+                id=f"{kind}-{i}",
+                session=i,
+                path=kind,
+                route=route,
+                calls=calls,
+                evidence_available=True,
+                first_ms=200,
+                settled_ms=elapsed,
+            )
+            for kind, route, calls, elapsed in (
+                ("archive", "direct", 0, 300),
+                ("analyst", "draft", 1, 1000),
+            )
+            for i in range(10)
+        ],
+    }
+    checks["warm_load"].update(artifact("warm_load", load))
     outage = {
         "schema": "provider-outage-v1",
         "tested_commit": COMMIT,

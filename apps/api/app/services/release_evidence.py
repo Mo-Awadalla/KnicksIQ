@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from app.evaluation import chat_load
 from app.evaluation.conversation_panel import panel_failures
 from app.services.release_evaluation import scorer_failures
 
@@ -89,6 +90,8 @@ def validate_record(
         path = root / str(item.get("path", ""))
         if not path.is_file() or sha256(path) != item.get("sha256"):
             failures.append(f"{name}: evidence content hash mismatch or missing file")
+        elif name == "warm_load" and not chat_load.verified(path, item, record):
+            failures.append("warm_load: expected verified archive and generated conversation turns")
         elif name == "evaluation_services_disabled":
             if not _verified_outage(path, questions, commit, archive.get("data_version")):
                 failures.append(f"{name}: all 120 interruptions and recoveries must be verified")
@@ -115,14 +118,6 @@ def validate_record(
                     tested_identity=identity,
                 )
             )
-    load = evidence.get("warm_load", {}).get("metrics", {})
-    if not (
-        load.get("concurrency") == 10
-        and 0 < load.get("archive_p95_ms", 1000) < 1000
-        and 0 < load.get("analyst_p95_ms", 4000) < 4000
-        and 0 <= load.get("error_rate", 1) < 0.01
-    ):
-        failures.append("warm latency/concurrency/error gates not met")
     accessibility = evidence.get("accessibility", {}).get("metrics", {})
     if accessibility.get("serious") != 0 or accessibility.get("critical") != 0:
         failures.append("accessibility: zero serious/critical findings required")

@@ -326,12 +326,17 @@ async def plan(
         return desk.clarification or unresolved(intent)
     if subject == "lesson":
         previous = None
-    if (
-        subject == "stat"
-        and not measure_request(normalized, state)
-        and re.search(
-            r"\b(?:sell me on|convince me|(?:just|pretty|look|looks|seem|seems) average)\b",
-            normalized,
+    # Preserve the subject without inheriting the last operation. Asking for a
+    # judgment after a measurement is neither a second lookup nor a play request.
+    discussion = persona.discussion_kind(question, history)
+    if subject == "stat" and (
+        discussion == "opinion"
+        or (
+            not measure_request(normalized, state)
+            and re.search(
+                r"\b(?:sell me on|convince me|(?:just|pretty|look|looks|seem|seems) average)\b",
+                normalized,
+            )
         )
     ):
         subject, sheet = "team", await latest_sheet(desk)
@@ -344,7 +349,7 @@ async def plan(
     else:
         if judgment(question, history):
             brief = await brief_facts(desk, question)
-        kind = "opinion" if brief else persona.discussion_kind(question, history)
+        kind = "opinion" if brief else discussion
 
     explicit_measure = not kind and measure_request(normalized, state)
     measure = explicit_measure or (not kind and subject != "team" and asks_season(question, state))
