@@ -20,11 +20,12 @@ def _p95(values: list[float]) -> float | None:
 
 def matches_path(sample: dict[str, Any]) -> bool:
     calls, route = sample["calls"], sample["route"]
-    if type(calls) is not int:
+    # A checked reply takes at least one call to plan it and one to write it.
+    if type(calls) is not int or calls < 2:
         return False
     if sample["path"] == "archive":
-        return route == "direct" and calls == 0 and sample["evidence_available"] is True
-    return calls > 0 and route in {"draft", "discussion", "play", "conversation"}
+        return route == "found" and sample["evidence_available"] is True
+    return route in {"none", "found"}
 
 
 def metrics(samples: list[dict[str, Any]]) -> dict[str, Any]:

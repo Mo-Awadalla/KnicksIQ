@@ -57,7 +57,8 @@ async def rehearse_recovery(runtime) -> dict:
     """Exercise retry and replay through real HTTP with a local scripted provider."""
     from app.tests.support.chat_client import current, message, plan, state, text_call, token
 
-    await plan(runtime, [{"status": 503}, text_call("The bench gives them a real chance.")])
+    outage = {"stage": "planner", "status": 503}
+    await plan(runtime, [outage, text_call("The bench gives them a real chance.")])
     headers, command = token(), message("What do you think of our bench?")
     async with httpx.AsyncClient(
         base_url=runtime.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
@@ -75,19 +76,23 @@ async def rehearse_recovery(runtime) -> dict:
         replay, replay_events = await stream_turn(client, retry, headers["X-Chat-Token"])
         snapshot = await current(client, headers)
         after_replay = await state(runtime)
+
+    def calls(seen: dict) -> tuple[int, int]:
+        return len(seen["plan_requests"]), len(seen["requests"])
+
     checks = {
         "outage_interrupted": interrupted["status"] == "interrupted"
         and interrupted["reason"] == "unavailable"
         and interrupted["text"] == "",
-        "outage_called_provider_once": len(before_retry["requests"]) == 1,
+        "outage_called_provider_once": calls(before_retry) == (1, 0),
         "fresh_retry_identity": retry["request_id"] != command["request_id"],
         "retry_completed": completed["status"] == "complete"
         and completed["text"] == "The bench gives them a real chance.",
         "one_exchange": len(snapshot["exchanges"]) == 1
         and snapshot["exchanges"][0]["id"] == command["request_id"]
         and snapshot["exchanges"][0]["reply"]["id"] == retry["request_id"],
-        "recovery_called_provider_once": len(after_retry["requests"]) == 2,
-        "replay_did_not_regenerate": len(after_replay["requests"]) == 2
+        "recovery_planned_and_wrote_once": calls(after_retry) == (2, 1),
+        "replay_did_not_regenerate": calls(after_replay) == (2, 1)
         and [name for name, _ in replay_events] == ["settled"],
         "persisted_reply_matches": completed["snapshot"] == replay["snapshot"] == snapshot,
     }
@@ -102,7 +107,7 @@ async def rehearse_recovery(runtime) -> dict:
         "interrupted": interrupted,
         "completed": completed,
         "replay": replay,
-        "provider_calls": len(after_replay["requests"]),
+        "provider_calls": sum(calls(after_replay)),
     }
 
 

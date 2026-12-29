@@ -27,9 +27,10 @@ def _check_attribution(matches: list[dict], *, style: bool) -> None:
 
 async def _verify_defenses(db, client, season: str) -> dict:
     import numpy as np
-    from app.services.analyst_profiles import custom_neighbors, profile_model
     from qdrant_client import models
     from sqlalchemy import text
+
+    from tools.radar.profiles import custom_neighbors, profile_model
 
     active = await profile_model(db, season, "defense")
     assert active
@@ -104,29 +105,24 @@ async def _verify_defenses(db, client, season: str) -> dict:
 
 
 async def verify() -> None:
-    from app.conversation.facts import FactDesk, lookup_result
     from app.core.config import get_settings
     from app.core.db import AsyncSessionLocal
-    from app.main import create_app
     from app.models.dataset_release import DatasetRelease
-    from app.services.analyst_matchups import matchup_report
-    from app.services.analyst_profiles import (
+    from app.services.qdrant_client import get_qdrant_client
+    from sqlalchemy import select, text
+
+    from tools.radar.matchups import matchup_report
+    from tools.radar.profiles import (
         custom_neighbors,
         defensive_peers,
         drifts,
         profile_model,
     )
-    from app.services.analyst_tools import AnalystTools
-    from app.services.qdrant_client import get_qdrant_client
-    from sqlalchemy import select, text
 
-    settings = get_settings()
-    settings.qdrant_api_key = None
-    assert settings.analyst_radar_enabled
+    get_settings().qdrant_api_key = None
     client = get_qdrant_client()
     report = {}
-    app = create_app()
-    async with app.router.lifespan_context(app), AsyncSessionLocal() as db:
+    async with AsyncSessionLocal() as db:
         release = (
             await db.scalars(select(DatasetRelease).where(DatasetRelease.status == "active"))
         ).one()
@@ -239,45 +235,14 @@ async def verify() -> None:
         assert not await custom_neighbors(
             db, client, season, "player", "1628973", "2025-11-10", "2025-11-11", style=True
         )
-        question = "Give me something interesting about the Knicks."
-        tools = AnalystTools(db, release, question, season, {})
-        await tools.prepare()
-        result = await lookup_result(tools, request_id="drift")
-        assert result.status == "ok" and result.candidates
-        assert result.candidates[0].fact_family == "profile_drift"
-        assert all(c.metric_id.startswith("cohort:") for c in result.claims)
-        for claim in result.claims:
-            assert isinstance(claim.value, dict)
-            assert (
-                claim.value["sample_size_games"] == 15 and claim.value["baseline_sample_size"] > 15
-            )
-            assert not claim.value["low_sample_warning"]
-        settings.analyst_radar_enabled = False
-        catalog = AnalystTools(db, release, question, season, {})
-        await catalog.prepare()
-        old = await lookup_result(catalog, request_id="catalog")
-        assert old.candidates and all(c.fact_family != "profile_drift" for c in old.candidates)
-        settings.analyst_radar_enabled = True
-        desk = FactDesk(season, {}, 6000, "diagnostic")
-        report["discovery"] = await desk.lookup(question)
-        facts = report["discovery"]["facts"]
-        assert facts and all("15" in f["text"] and "regular-season" in f["text"] for f in facts)
-        found = await desk.lookup("How does Brunson handle Boston's defense?")
-        texts = [f["text"] for f in found["facts"]]
-        assert "BOS alone" in texts[0] and "4 appearances" in texts[0]
-        assert "plus six" in texts[1] and str(matchup["pooled"][0]["games"]) in texts[1]
-        report["matchup_answer"] = texts
-        exact = await desk.lookup("How many points did Jalen Brunson score on October 26, 2025?")
-        assert "37 points" in exact["facts"][0]["text"]
     print(json.dumps(report, indent=2, allow_nan=False))
 
 
 if __name__ == "__main__":
-    for key in ("DB_URL", "REDIS_URL", "QDRANT_URL"):
+    for key in ("DB_URL", "QDRANT_URL"):
         if urlsplit(os.environ[key]).hostname != "127.0.0.1":
             raise SystemExit("Verification requires disposable loopback services")
     os.environ.update(
-        ANALYST_RADAR_ENABLED="true",
         QDRANT_API_KEY="",
         AI_PROVIDER="none",
         RAG_QDRANT_CLOUD_INFERENCE="false",

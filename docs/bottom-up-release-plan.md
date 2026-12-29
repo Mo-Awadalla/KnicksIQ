@@ -31,7 +31,7 @@ Separate process health, ability to serve the active archive and freshness. Comp
 
 ## 2. Use one basketball truth
 
-Build on `FactDesk`, `SeasonFacts`, verified claims and existing measurement operations. Keep subject, metric, units, population, season/window, numerator and denominator where applicable, source and coverage together until rendering. Pin the snapshot for the turn. Select games before calculating. Compare unrounded operands and round only for display. Never substitute an appearance for a team game, a missing row for a verified absence, or an unavailable measure for zero.
+Build on the calculation plans in `app/stats`. Keep subject, metric, units, population, season/window, numerator and denominator where applicable, source and coverage together until rendering. Pin the snapshot for the turn. Select games before calculating. Compare unrounded operands and round only for display. Never substitute an appearance for a team game, a missing row for a verified absence, or an unavailable measure for zero.
 
 **Exit:** exact, comparison, lookup and follow-up paths agree for the same population. Reversals, ties, unequal samples, missing data and cross-season changes are checked through HTTP.
 

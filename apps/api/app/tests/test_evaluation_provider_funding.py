@@ -55,8 +55,7 @@ def listing(monkeypatch):
             "input_cache_read": "0.000000018",
             "discount": 0,
         },
-        "supported_parameters": ["temperature", "max_tokens", "tools", "tool_choice", "reasoning"],
-        "supports_tool_choice": {"auto": True},
+        "supported_parameters": ["temperature", "max_tokens", "reasoning"],
     }
     endpoints = [route]
 
@@ -88,7 +87,6 @@ def test_only_billing_and_route_terms_bind_the_price_quote(listing):
         lambda routes: routes[0].update(context_length=2_097_152),
         lambda routes: routes[0].update(model_id="another/model"),
         lambda routes: routes[0].update(supported_parameters=["temperature"]),
-        lambda routes: routes[0].update(supports_tool_choice={"auto": False}),
         lambda routes: routes[0]["pricing"].update(prompt="0.000000051"),
         lambda routes: routes[0]["pricing"].update(completion="0.0000005"),
         lambda routes: routes[0]["pricing"].update(request="0.01"),

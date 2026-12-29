@@ -6,6 +6,8 @@ behind every table so a reader can see what was counted.
 
 from __future__ import annotations
 
+import ast
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
@@ -193,7 +195,25 @@ def _source(
     return rows, archive.fields(query.rows), archive.resolver(seasons, side), notes
 
 
+def _refuse_running_totals(query: Query) -> None:
+    """Adding up the score after each play gives a number that means nothing."""
+    for text in [*query.select.values(), *query.having, *query.order]:
+        for node in ast.walk(parse(_direction(text)[0])):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+                continue
+            if node.func.id in {"sum", "avg", "median", "total"} and node.args:
+                names = {n.id for n in ast.walk(node.args[0]) if isinstance(n, ast.Name)}
+                if names & {"us", "them", "lead", "lead_before"}:
+                    raise PlanError(
+                        "us, them and lead are the running score, so they can't be added up or "
+                        "averaged over plays. How the team did in a player's minutes is only in "
+                        "player_games plus_minus"
+                    )
+
+
 def _execute(query: Query, tables: Mapping[str, Table], archive: Archive) -> Table:
+    if query.rows == "plays":
+        _refuse_running_totals(query)
     source, fields, resolve, notes = _source(query, tables, archive)
     shared = archive.shared(query.rows) if query.rows in SOURCES else frozenset()
     references = {key: table.values() for key, table in tables.items()}
@@ -226,10 +246,12 @@ def _execute(query: Query, tables: Mapping[str, Table], archive: Archive) -> Tab
         return name
 
     conditions = [column(text) for text in query.having]
-    order = [(column(text), reverse) for text, reverse in map(_direction, query.order)]
+    summarized = bool(query.group) or any(aggregates(parse(text)) for text in select.values())
+    # One summary row has nothing to order.
+    ranked = query.order if query.group or not summarized else ()
+    order = [(column(text), reverse) for text, reverse in map(_direction, ranked)]
     shown = (*query.group, *select)
     select |= hidden
-    summarized = bool(query.group) or any(aggregates(parse(text)) for text in select.values())
     out: list[Row] = []
     if summarized:
         for name in query.group:
@@ -258,6 +280,9 @@ def _execute(query: Query, tables: Mapping[str, Table], archive: Archive) -> Tab
     return Table(shown, out, len(kept), games, notes + limited)
 
 
+_RECORD_GAP = re.compile(r"(\w+)\.\w*wins\w* - \1\.\w*losses\w*")
+
+
 def _summary(
     plan: Plan, tables: Mapping[str, Table], partial: bool
 ) -> tuple[dict[str, Any], bool | None]:
@@ -267,6 +292,8 @@ def _summary(
     for name, text in plan.answer.items():
         if text.strip() in tables:
             continue
+        if _RECORD_GAP.fullmatch(text.strip()):
+            raise PlanError(f"answer {name}: a record is not wins minus losses. Give both columns")
         try:
             value = result_value(text, Scope(frozenset(answer), references))
             answer[name] = finite(value(answer) if callable(value) else value)

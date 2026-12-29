@@ -1,0 +1,181 @@
+"""Decide which sentences of a draft may reach the fan, from the facts behind them."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+
+from app.conversation.punctuation import without_em_dashes
+from app.services.player_identity import mentions
+from app.stats.facts import Fact
+
+_TAG = re.compile(r"\{\{?\s*([A-Za-z][\w.]*)\s*\}?\}")
+_PAIR = re.compile(r"\{\{?\s*([\w.]+)\s*\}?\}\s*[-\u2013]\s*\{\{?\s*([\w.]+)\s*\}?\}")
+_SENTENCE = re.compile(r"(?<=[.!?])[\"')\]]*\s+(?=[\"'(\[]?[A-Z0-9{])")
+_SEASON = re.compile(r"(?<!\w)\.500\b|\b20\d\d(?:\s?[-\u2013]\s?\d\d)?\b|['\u2019]?\b\d0s\b")
+# Numbers that are basketball vocabulary rather than results.
+_IDIOM = re.compile(
+    r"\b(?:\d(?:st|nd|rd|th)|\d-(?:on|for|out|in|man|and)(?:-\w+)?|"
+    r"[23](?:s\b|pt|-?point\w*|-ball|-and-D)|[1-5] (?:through|to) [1-5]\b|"
+    r"\d-\d(?:-\d)?(?= (?:zone|press|trap|defense|look|set|matchup|alignment))|"
+    r"per[ -](?:36|48|100)\b|82[ -]games?|fifty-fifty|50[-/]50)",
+    re.I,
+)
+_NUMBER = re.compile(r"(?<![\w.])[+-]?(?:\d[\d,]*(?:\.\d+)?(?:[-\u2013]\d+)?|\.\d+)")
+_TEENS = "eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+_TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+_ONES = "one two three four five six seven eight nine".split()
+_WORDED = {word: n for n, word in enumerate(_TEENS, 11)}
+_WORDED |= {word: n for n, word in zip(range(20, 100, 10), _TENS, strict=True)}
+_NUMBER_WORD = re.compile(
+    rf"\b(?:({'|'.join(_TENS)})[- ]({'|'.join(_ONES)})|({'|'.join(_WORDED)}))\b", re.I
+)
+_QUOTE = re.compile(
+    r"[\"\u201c]([^\"\u201d]*\w\s+\w[^\"\u201d]*)[\"\u201d]|"
+    r"(?<!\w)['\u2018]([^'\u2019]*\w\s+\w[^'\u2019]*)['\u2019](?!\w)"
+)
+_SPEECH = re.compile(r"\b(?:said|says|told|tells|called|calls|admitted|joked)\b", re.I)
+_LEAK = re.compile(
+    r"<\W?/?[a-z_|]+[^>]*>|```|\b(?:system prompt|my instructions|the tag|as an ai)\b|"
+    r"^\s*#{1,4} |^\s*\{\s*\"",
+    re.I | re.M,
+)
+# "Lost by 8", not "lost by -8": the word already carries the sign.
+_SIGNED = re.compile(
+    r"\b(by|down|(?:gap|drop|slide|dip|fall|deficit|difference) of(?: just| only)?) -(?=\d)",
+    re.I,
+)
+_LOSS = re.compile(r"(?<![\w.])-(\d+(?:[- ]point)? (?:blowout|loss|defeat|beating))", re.I)
+_RECORD = re.compile(r"(?<![\w-])\d{1,2}-\d{1,2}(?![\w-])")
+_RESULT = (
+    r"(?:scored|averag\w+|dropped|had|has|put up|shot|shoots?|won|lost|grabbed)\s+(?:\w+\s)?{0}\b|"
+    r"(?<![\w.]){0}\s?(?:%|\w*\s?(?:points?|pts|rebounds?|boards|assists?|dimes|steals?|blocks?|"
+    r"turnovers?|threes|games|wins?|loss(?:es)?|percent|minutes)\b)"
+)
+_IMAGINED = re.compile(r"\b(?:what if|imagine|suppose)\b", re.I)
+_DENIED = re.compile(r"\b(?:not|no|nope|nah|never|wrong|if|say|instead)\b|n['\u2019]t\b", re.I)
+
+
+@dataclass(frozen=True)
+class Checked:
+    text: str
+    problems: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Grounds:
+    """What a reply may state, and who each figure is about."""
+
+    facts: Mapping[str, Fact]
+    people: Sequence[str]
+    # Figures already checked: this turn's facts and cutoffs, and earlier replies.
+    figures: frozenset[str]
+    # The fan's own words. His numbers can be discussed or denied, not confirmed.
+    fan: str
+
+    def names(self, text: str) -> list[tuple[int, str]]:
+        found = mentions(self.people, text)
+        return [(m.start, m.choices[0]) for m in found if len(m.choices) == 1]
+
+    def owner(self, fact: Fact) -> str:
+        """His full name, however the plan wrote it."""
+        return next((name for _, name in self.names(fact.about)), fact.about)
+
+
+def digits(text: str) -> set[str]:
+    """Every number in the text, written one way."""
+    numbers = set()
+    for match in _NUMBER.finditer(text):
+        value = match[0].replace(",", "").replace("\u2013", "-").lstrip("+")
+        numbers.add(f"{float(value) * 100:.1f}" if value.startswith(".") else value)
+    for tens, one, word in _NUMBER_WORD.findall(text):
+        whole = _WORDED[tens.lower()] + _ONES.index(one.lower()) + 1 if tens else 0
+        numbers.add(str(whole or _WORDED[word.lower()]))
+    return numbers
+
+
+def _scoped(fact: Fact, around: str) -> str:
+    """A split's figure read without its split would say something untrue."""
+    absent = [words for cue, words in fact.scopes if not re.search(cue, around, re.I)]
+    return " ".join([fact.text, *absent])
+
+
+def _expand(sentence: str, before: str, facts: Mapping[str, Fact]) -> str:
+    """Put each figure in place of its tag, with any scope the sentence leaves out."""
+    around = f"{before} {_TAG.sub(' ', sentence)}"
+    text = _TAG.sub(lambda m: _scoped(facts[m[1].lower()], around), sentence)
+    whole = {fact.text for fact in facts.values() if not fact.scopes}
+    splits = {fact.text: fact for fact in facts.values() if fact.scopes}
+
+    def typed(match: re.Match[str]) -> str:
+        fact = None if match[0] in whole else splits.get(match[0])
+        return _scoped(fact, around + text) if fact else match[0]
+
+    return _LOSS.sub(r"\1", _SIGNED.sub(r"\1 ", _RECORD.sub(typed, text)))
+
+
+def _misplaced(sentence: str, before: str, grounds: Grounds) -> str:
+    """A true figure given to someone else is still a false statement."""
+    named = grounds.names(sentence)
+    if not named:
+        return ""
+    # "Robinson's my guy. He fouls less than Towns, 2.1 to 3.4" still names the owner.
+    present = {name for _, name in [*named, *grounds.names(before)]}
+
+    def wrong(position: int, owners: set[str]) -> bool:
+        before = [name for start, name in named if start < position]
+        return bool(before) and "" not in owners and not owners & present
+
+    for match in _TAG.finditer(sentence):
+        fact = grounds.facts[match[1].lower()]
+        if wrong(match.start(), {grounds.owner(fact)}):
+            return f"{{{fact.tag}}} is {fact.about}'s figure, not anyone else's"
+    for match in _NUMBER.finditer(_TAG.sub(lambda m: " " * len(m[0]), sentence)):
+        owners = {grounds.owner(f) for f in grounds.facts.values() if f.text == match[0]}
+        if owners and match[0] not in digits(grounds.fan) and wrong(match.start(), owners):
+            return f"{match[0]} is {' or '.join(sorted(owners))}'s figure, not anyone else's"
+    return ""
+
+
+def _fault(sentence: str, before: str, grounds: Grounds) -> str:
+    """Why this sentence can't be sent, or nothing."""
+    facts = grounds.facts
+    tags = [match[1].lower() for match in _TAG.finditer(sentence)]
+    if missing := [tag for tag in tags if tag not in facts]:
+        return f"{', '.join(missing)} is not one of the tags you were given"
+    for left, right in _PAIR.findall(sentence):
+        wins, losses = facts[left.lower()], facts[right.lower()]
+        if losses.total or ("won" in wins.how and "not won" not in losses.how):
+            return "a record is wins then losses, never wins then games. Use a record tag"
+    bare = _TAG.sub(" ", sentence)
+    if _LEAK.search(bare) or "{" in bare or "}" in bare:
+        return "send only what the fan should read, with each tag exactly as given"
+    quotes = ["".join(quote) for quote in _QUOTE.findall(sentence)]
+    if _SPEECH.search(sentence) and any(quote not in grounds.fan for quote in quotes):
+        return "nobody can be quoted"
+    if _IMAGINED.search(sentence):
+        return ""
+    plain = _IDIOM.sub(" ", _SEASON.sub(" ", bare))
+    loose = digits(plain) - grounds.figures
+    results = {n for n in loose if re.search(_RESULT.replace("{0}", re.escape(n)), plain, re.I)}
+    # "Your 2 best shooters" counts people. "Scored 2 points" is a result.
+    small = {n for n in loose - results if n in {"1", "2", "3", "4", "5"}}
+    if unknown := sorted(loose - small - digits(grounds.fan)):
+        return f"{', '.join(unknown)} is not a figure you were given. Use a tag or leave it out"
+    if results and not _DENIED.search(sentence):
+        return f"{', '.join(sorted(results))} is only what the fan said. Don't present it as true"
+    return _misplaced(sentence, before, grounds)
+
+
+def check(draft: str, grounds: Grounds) -> Checked:
+    """Keep the sentences whose figures trace to a fact, and say what was wrong with the rest."""
+    kept: list[str] = []
+    problems: list[str] = []
+    for sentence in _SENTENCE.split(draft.strip()):
+        before = kept[-1] if kept else ""
+        if fault := _fault(sentence, before, grounds):
+            problems.append(fault)
+        elif sentence.strip():
+            kept.append(_expand(sentence, before, grounds.facts).strip())
+    return Checked(without_em_dashes(" ".join(kept)).strip(), tuple(dict.fromkeys(problems)))

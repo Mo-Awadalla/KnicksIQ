@@ -9,21 +9,103 @@ is rejected at load, and a delta with no window is unverified rather than credit
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
 import pytest
 from app.evaluation.mapping import load_mapping
 from app.evaluation.mapping_identity import MappingError
-from app.tests.support.evaluation_archive import VERSION
-from app.tests.support.evaluation_mapping import (
-    _calculation_record,
-    _calculation_reference,
-    _claim,
-    _entry,
-    _row_record,
-    _write_mapping,
-)
+from app.evaluation.observations import canonical_digest
+from app.evaluation.observations_records import EvidenceRecord
+
+VERSION = "2025-26.arithmetic-test"
+
+
+def _write_mapping(
+    tmp_path: Path,
+    rows: dict[str, dict],
+    players: dict | None = None,
+    *,
+    name: str = "runtime-mapping.json",
+):
+    payload = {
+        "version": VERSION,
+        "release_id": 1,
+        "rows": rows,
+        "players": players or {},
+    }
+    path = tmp_path / name
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return load_mapping(path)
+
+
+def _entry(collection: str, projection: dict, *, row_id: int, game_id: int, receipt: str) -> dict:
+    return {
+        "collection": collection,
+        "row_sha256": canonical_digest(projection),
+        "database_row_id": row_id,
+        "game_id": game_id,
+        "release_id": 1,
+        "runtime_receipt": receipt,
+        "player_id": None,
+    }
+
+
+def _row_record(receipt: str, projection: dict) -> EvidenceRecord:
+    return EvidenceRecord.from_dict(
+        {
+            "evidence_id": receipt,
+            "release_id": VERSION,
+            "text": "row",
+            "source_row": projection,
+            "row_sha256": canonical_digest(projection),
+        }
+    )
+
+
+def _calculation_record(
+    reference: str,
+    sources: list[str],
+    *,
+    sample_size: int,
+    denominator: float | None,
+    numerator: float | None = None,
+    decimals: int | None = None,
+    made: float | None = None,
+    attempted: float | None = None,
+) -> EvidenceRecord:
+    return EvidenceRecord.from_dict(
+        {
+            "evidence_id": reference,
+            "release_id": VERSION,
+            "text": "calc",
+            "metadata": {
+                "source_evidence_ids": sources,
+                "calculation_version": "analyst-v1",
+                "sample_size": sample_size,
+                "denominator": denominator,
+                "numerator": numerator,
+                "value_decimals": decimals,
+                "ingredients": {"made": made, "attempted": attempted} if made is not None else {},
+            },
+        }
+    )
+
+
+def _calculation_reference(*, subject: str, metric: str, sources: list[str], value) -> str:
+    body = json.dumps([VERSION, subject, metric, sources, value], sort_keys=True)
+    return "calculation:" + hashlib.sha256(body.encode()).hexdigest()
+
+
+def _claim(*, subject: str, metric: str, value, denominator, sample_size: int) -> dict:
+    return {
+        "subject_id": subject,
+        "metric_id": metric,
+        "value": value,
+        "denominator": denominator,
+        "sample_size": sample_size,
+    }
 
 
 def test_derived_ratio_average_is_weighted_not_a_mean_of_ratios(tmp_path: Path) -> None:

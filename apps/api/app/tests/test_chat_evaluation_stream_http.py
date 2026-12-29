@@ -17,7 +17,7 @@ from app.evaluation.collection_transport import collect_case
 from app.evaluation.labels import ExpectationCase
 from app.evaluation.observations import canonical_digest, parse_record
 from app.evaluation.scoring_chat import score_chat_case
-from app.tests.support.chat_client import runtime
+from app.tests.support.chat_client import client_for, message, plan, runtime, text_call, token
 
 __all__ = ["runtime"]
 
@@ -245,13 +245,9 @@ def test_noncomplete_record_cannot_earn_scored_credit(status):
 
 
 async def test_real_completed_turn_remains_eligible_for_scoring(runtime):
-    from app.tests.support.chat_client import message, plan, text_call, token
-
     await plan(runtime, [text_call("A useful reply.")])
     command, headers = message("Your take?"), token()
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
-    ) as client:
+    async with client_for(runtime) as client:
         response, _ = await stream_turn(client, command, headers["X-Chat-Token"])
     observation = parse_record(
         {

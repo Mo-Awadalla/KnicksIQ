@@ -68,12 +68,11 @@ def live_spend_bound(max_total_nano_usd: int) -> SpendBound:
             raise FundingError("Unexpected model metadata")
         (route,) = (row for row in endpoints if row["tag"] in ELIGIBLE_PROVIDER_TAGS)
         pricing = route["pricing"]
-        required = {"tools", "tool_choice", "max_tokens", "temperature", "reasoning"}
+        required = {"max_tokens", "temperature", "reasoning"}
         if (
             route["model_id"] != PROVIDER_MODEL
             or route["context_length"] != MODEL_CONTEXT_TOKENS
             or not required.issubset(route["supported_parameters"])
-            or route["supports_tool_choice"]["auto"] is not True
             or not isinstance(pricing, dict)
         ):
             raise FundingError("The approved chat route is not available")

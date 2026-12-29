@@ -62,7 +62,7 @@ async def seed(url: str) -> None:
     Settings.model_config["env_file"] = None
     from app.core.seed_loader import seed_all
     from app.models import Base
-    from app.tests.support.player_archive import _seed_release_stats
+    from app.tests.support.player_archive import seed_release_stats
     from sqlalchemy import inspect
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -77,7 +77,7 @@ async def seed(url: str) -> None:
             await connection.run_sync(Base.metadata.create_all)
         async with async_sessionmaker(engine, expire_on_commit=False)() as session:
             await seed_all(session)
-            await _seed_release_stats(session)
+            await seed_release_stats(session)
     finally:
         await engine.dispose()
 

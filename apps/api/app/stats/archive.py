@@ -12,8 +12,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date
 from typing import Any
 
-from app.services.player_identity import known_target, mentions
-from app.services.query_operations import normalize_text
+from app.services.player_identity import known_target, mentions, normalize_text
 from app.services.team_aliases import TEAM_ALIASES
 from app.stats.expressions import PlanError, Row, parse
 from app.stats.plan import Phase
@@ -334,6 +333,8 @@ class SeasonRows:
 
     def span(self) -> str:
         """What this season's rows cover, so nobody mistakes them for live news."""
+        if not self.team_games:
+            return f"The {self.season} data has no finished games yet."
         last = self.team_games[-1]
         return (
             f"The {self.season} data has {len(self.team_games)} games. The latest is "

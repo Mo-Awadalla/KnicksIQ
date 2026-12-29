@@ -1,9 +1,17 @@
-"""No reply may contain an em dash, as it streams or after a reload."""
+"""No reply may contain an em dash, when it arrives or after a reload."""
 
-import httpx
 import pytest
-from app.tests.support.chat_client import packet, plan, runtime, text_call, token
-from app.tests.test_chat_fan_journeys import exchange, seed
+from app.conversation.writer import ATTEMPTS
+from app.tests.support.chat_client import (
+    client_for,
+    exchange,
+    packet,
+    plan,
+    plan_call,
+    runtime,
+    text_call,
+    token,
+)
 
 __all__ = ["runtime"]
 
@@ -12,10 +20,8 @@ async def reply_to(runtime, *pieces):
     """The model streams these pieces. `exchange` checks the stream, the save and a replay."""
     steps = [{"data": packet(piece)} for piece in pieces]
     await plan(runtime, [{"steps": [*steps, {"data": packet(finish="stop")}, {"data": "[DONE]"}]}])
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
-    ) as client:
-        reply, _ = await exchange(client, token(), "Give me your take", 0)
+    async with client_for(runtime) as client:
+        reply, _ = await exchange(client, token(), "Give me your take")
     return reply
 
 
@@ -32,35 +38,19 @@ async def reply_to(runtime, *pieces):
         (["Trust the group \u2013 give it time."], "Trust the group, give it time."),
         (["Trust the group ", "\u2014", " give it time."], "Trust the group, give it time."),
         (["Trust the group. ", "\u2014 Give it time."], "Trust the group. Give it time."),
-        (["Trust the group \u2014\n", "Give it time."], "Trust the group,\nGive it time."),
+        (["Trust the group \u2014\n", "give it time."], "Trust the group,\ngive it time."),
     ],
 )
 async def test_a_dash_becomes_plain_punctuation(runtime, pieces, expected):
     assert await reply_to(runtime, *pieces) == expected
 
 
-async def test_ranges_hyphens_and_paragraphs_survive(runtime):
-    text = "Compare 2026\u201327 with 2025-26.\n\nWatch the catch-and-shoot looks."
+async def test_seasons_and_hyphens_survive(runtime):
+    text = "Compare 2026-27 with 2025-26. Watch the catch-and-shoot looks."
     assert await reply_to(runtime, text) == text
 
 
-async def test_an_answer_the_model_did_not_write_has_no_dash(runtime):
-    await seed(runtime)
-    await plan(runtime, [])
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
-    ) as client:
-        reply, _ = await exchange(
-            client,
-            token(),
-            "How many points per game does Jalen Brunson average in the regular season?",
-            0,
-        )
-    assert "points per game" in reply
-    assert "\u2014" not in reply
-
-
-async def test_a_repaired_reply_does_not_repeat_a_sentence_that_had_a_dash(runtime):
+async def test_a_repaired_reply_has_no_dash_either(runtime):
     opening = "Trust the group \u2014 give it time."
     await plan(
         runtime,
@@ -69,8 +59,21 @@ async def test_a_repaired_reply_does_not_repeat_a_sentence_that_had_a_dash(runti
             text_call(f"{opening} Watch the corners."),
         ],
     )
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
-    ) as client:
-        reply, _ = await exchange(client, token(), "Give me your take", 0)
+    async with client_for(runtime) as client:
+        reply, _ = await exchange(client, token(), "Give me your take")
     assert reply == "Trust the group, give it time. Watch the corners."
+
+
+@pytest.mark.parametrize("path", ["clarification", "fallback"])
+async def test_planner_wording_has_no_dash(runtime, path):
+    plan_reply = {"ask": "Which one \u2014 Boston or Miami?"}
+    if path == "fallback":
+        plan_reply = {
+            "queries": [{"id": "a", "rows": "team_games", "select": {"wins": "count(won)"}}],
+            "claim": "the Knicks won \u2014 every time",
+            "verdict": "a.wins == 3",
+        }
+    await plan(runtime, [plan_call(plan_reply), *[text_call("")] * ATTEMPTS])
+    async with client_for(runtime) as client:
+        reply, _ = await exchange(client, token(), "Did we win?")
+    assert "\u2014" not in reply

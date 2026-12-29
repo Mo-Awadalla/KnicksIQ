@@ -1,11 +1,14 @@
-"""Capture real hybrid archive-tool retrieval without model wording."""
+"""Capture real hybrid archive retrieval without model wording."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import ipaddress
 import os
+import re
 import uuid
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -18,19 +21,37 @@ from app.core.config import get_settings
 from app.evaluation.narrative_benchmark import (
     PROFILE_SETTINGS,
     NarrativeBenchmark,
+    NarrativeCase,
     NarrativeError,
     digest,
     implementation_sha256,
 )
 from app.models.dataset_release import DatasetRelease
 from app.models.game import Game
-from app.services.analyst_tools import AnalystTools
+from app.services.archive_clock import moment_from_question
+from app.services.archive_retrieval import (
+    RetrievalTrace,
+    fuse_archive_evidence,
+    ranked_evidence,
+    search_archive_lexical,
+    search_archive_vectors,
+)
 from app.services.embeddings import embedding_profile
-from app.services.evidence_contracts import ToolCall
-from app.services.query_resolution import ResolvedQuery
 from app.services.release_bundle import canonical_json
 
 SCHEMA = "narrative-retrieval-observations-v1"
+LIMIT = 20
+COLLECTION_ORDER = ("games", "box_scores", "reports", "possessions")
+# Collections a question asks for by name. A question that names none searches them all.
+_REQUESTED = {
+    "possessions": re.compile(
+        r"\bplay[- ]?by[- ]?play\b|\bpossessions?\b"
+        r"|\b(?:(?:an?|one) (?:actual |real |specific |example )?|(?:actual|real|specific) )"
+        r"play\b(?![- ]by[- ]play)",
+        re.I,
+    ),
+    "reports": re.compile(r"\b(?:game |written )?reports?\b|\brecaps?\b", re.I),
+}
 
 
 def _loopback(value: str) -> bool:
@@ -68,6 +89,76 @@ def _write(stream: Any, value: dict[str, Any]) -> bytes:
     stream.flush()
     os.fsync(stream.fileno())
     return raw
+
+
+async def _retrieve(db: AsyncSession, case: NarrativeCase, request: dict[str, Any], version: str):
+    """Search both indexes for one case and record the ordering actually emitted."""
+    filters = dict(request["filters"])
+    moment = moment_from_question(case.question, [case.period])
+    if moment is not None:
+        filters["event_clock"] = moment.as_filter()
+    wanted = {name for name, pattern in _REQUESTED.items() if pattern.search(case.question)}
+    collections = [name for name in COLLECTION_ORDER if not wanted or name in wanted]
+    lexical = await search_archive_lexical(
+        db,
+        query=case.question,
+        collections=collections,
+        filters=filters,
+        data_version=version,
+        limit=LIMIT,
+    )
+    dense, dense_status = [], "ok"
+    errors: tuple[str, ...] = ()
+    try:
+        dense = await asyncio.to_thread(
+            search_archive_vectors,
+            queries=[case.question],
+            collections=collections,
+            filters=filters,
+            data_version=version,
+            limit=LIMIT,
+            candidate_limit=LIMIT,
+        )
+    except Exception as exc:
+        dense_status = "failed"
+        errors = (f"dense_search_failed:{type(exc).__name__}",)
+    traces: list[RetrievalTrace] = []
+    found = fuse_archive_evidence(
+        lexical,
+        dense,
+        limit=LIMIT,
+        trace=traces,
+        data_version=version,
+        request_id=request["request_id"],
+        errors=errors,
+        dense_status=dense_status,
+        lexical_limit=LIMIT,
+        dense_limit=LIMIT,
+    )
+    emitted = [
+        item
+        for item in found
+        if item.metadata.get("data_version") == version
+        and item.metadata.get("game_id") == case.game_id
+    ]
+    if dense_status == "failed":
+        status = "incomplete_coverage" if emitted else "dependency_failure"
+    else:
+        status = "ok" if emitted else "no_matching_results"
+    return {
+        "status": status,
+        "trace": replace(traces[0], selected=ranked_evidence(emitted)).as_trace(),
+        "evidence": [
+            {
+                "evidence_id": f"{version}:{item.evidence_id}",
+                "document_id": item.metadata.get("document_id"),
+                "point_id": item.metadata.get("point_id"),
+                "payload_sha256": item.metadata.get("payload_sha256"),
+                "game_id": item.metadata.get("game_id"),
+            }
+            for item in emitted
+        ],
+    }
 
 
 async def collect_narrative(
@@ -125,36 +216,7 @@ async def collect_narrative(
                 ).scalar_one()
                 if game.id != case.game_id or game.nba_game_id != case.nba_game_id:
                     raise NarrativeError("Live SQL game differs from pinned source")
-                scope = ResolvedQuery(
-                    intent="search_archive",
-                    team_ids=["NYK", case.opponent_id],
-                    opponent_id=case.opponent_id,
-                    game_ids=[game.id],
-                    date_start=game.game_date,
-                    date_end=game.game_date,
-                    periods=[case.period],
-                    data_version=release.version,
-                )
-                call = ToolCall(name="search_archive", question=case.question)
-                tools = AnalystTools(db, release, case.question, case.season, {})
-                tools.request_id = request_id
-                result = await tools.search(call, scope, [game])
-                if len(tools.retrieval_traces) != 1:
-                    raise NarrativeError("Tool did not emit exactly one retrieval trace")
-                observed = {
-                    "status": result.status,
-                    "trace": tools.retrieval_traces[0],
-                    "evidence": [
-                        {
-                            "evidence_id": item.evidence_id,
-                            "document_id": item.metadata.get("document_id"),
-                            "point_id": item.metadata.get("point_id"),
-                            "payload_sha256": item.metadata.get("payload_sha256"),
-                            "game_id": item.game_id,
-                        }
-                        for item in result.evidence
-                    ],
-                }
+                observed = await _retrieve(db, case, request, release.version)
             except Exception as exc:
                 observed = {
                     "status": "dependency_failure",

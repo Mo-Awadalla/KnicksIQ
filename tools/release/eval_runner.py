@@ -109,12 +109,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--redis-url", default=DEFAULT_REDIS_URL)
     narrative_cli.add_arguments(parser)
-    parser.add_argument(
-        "--evidence-loop",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="exercise the evidence-loop route (provider-free proxy stages when disabled)",
-    )
     return parser
 
 
@@ -191,11 +185,6 @@ def main(argv: list[str] | None = None) -> int:
             if args.limit is not None:
                 raise RunnerFailure(
                     "an approved run collects its whole identity; --limit is not a bounded run"
-                )
-            if not args.evidence_loop:
-                raise RunnerFailure(
-                    "a service run needs the evidence loop: it is the route that reaches the "
-                    "approved model"
                 )
             service, _, key = service_settings(
                 args,

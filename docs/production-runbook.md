@@ -113,13 +113,13 @@ database grants, hosted health and directory membership remain separate producti
 
 ## Dependency outage
 
-- If Qdrant fails, check retrieval separately. A box score does not prove that a play or report was retrieved. Restore the index and verify the corpus and Recall@5 before promotion.
+- If Qdrant fails, chat keeps working. The offline narrative benchmark and `tools.radar.query` do not. Restore the index and verify the corpus and Recall@5 before promotion.
 - If Redis fails, recover conversation storage before retrying any uncertain request. A lost ledger restarts at zero. Verify the independent provider cap.
 - If the provider fails or the budget runs out, expect an interrupted reply. Preserve any delivered text. Never treat an HTTP 200 stream as proof of a complete answer.
 
 ### Optional statistical profiles
 
-Leave `ANALYST_RADAR_ENABLED` off until the profiles match the active release. The offline worker uses the `radar` extra. The API reads the profiles and verifies its numbers against the archived box scores. If the profiles are unavailable, discovery can still use the existing catalog.
+The offline worker uses the `radar` extra. Chat reads the league box scores this job publishes to Postgres, and only while they match the active release. Without them, questions that compare the Knicks with the league cannot be answered. The numeric profiles in Qdrant serve the offline `tools.radar.query` command, not chat.
 
 The `stat-radar.yml` workflow runs daily at 12:45 UTC when `RADAR_NIGHTLY_ENABLED=true`.
 Restrict the `radar-production` environment to the `main` branch. Supply
@@ -157,7 +157,7 @@ directory). This compares that snapshot to the live API now, not the schedule.
 Check a current vs previous comparison. To recover a previous release, restore its
 matching SQL and profile snapshot together before restarting the schedule.
 
-For a local check, set `DB_URL`, `QDRANT_URL` and `REDIS_URL` to disposable loopback services. Restore the approved archive and its profiles first. Run `uv run --frozen --package knicksiq-worker --extra radar python -m tools.radar.verify`. Verify the direct opponent sample before interpreting the separate group of similar defenses.
+For a local check, set `DB_URL` and `QDRANT_URL` to disposable loopback services. Restore the approved archive and its profiles first. Run `uv run --frozen --package knicksiq-worker --extra radar python -m tools.radar.verify`. Verify the direct opponent sample before interpreting the separate group of similar defenses.
 
 ### Analyst reports “Model or budget unavailable”
 
@@ -190,14 +190,12 @@ Correlate the public `request_id` with scrubbed API logs. Do not request or copy
 
 ## Conversation provider outage or spend stop
 
-After checking the model configuration, chat can publish a complete checked
-answer or ask for a missing detail without calling the provider. Clearing
-`AI_API_KEY` interrupts new replies. Reaching the Redis cutoff stops turns
-that need a provider call. History stays readable in both cases.
+Every new reply needs the provider. Clearing `AI_API_KEY` or reaching the Redis
+cutoff interrupts new replies. History stays readable in both cases.
 Do not raise `OPENROUTER_MONTHLY_CUTOFF_USD`
 or change `AI_CHAT_MODEL` and `OPENROUTER_ALLOWED_MODELS` without owner approval.
 Investigate with the per-attempt `conversation.turn` log fields (outcome, reason,
-calls, tool rounds, gate violations, continuations); they contain no user text.
+route, calls, corrections); they contain no user text.
 
 ## Secret rotation
 

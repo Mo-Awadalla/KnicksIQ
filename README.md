@@ -5,17 +5,17 @@ Chat defaults to the latest published season, not a live scoreboard.
 Ask for a previous season by name or compare two seasons. Ask “What season are you using?”
 to check the last completed game in each published season.
 One chat supports takes, disagreements, relevant basketball history, hypotheticals and quizzes.
-Replies stream from the model. Read-only tools check exact season facts quietly;
-game records, reports, receipts and source panels are not public browsing surfaces.
+The model plans the calculation and writes the reply; code works out every season figure.
+Game records, reports, receipts and source panels are not public browsing surfaces.
 
 ## Production shape
 
 - `apps/web`: one fixed-light React chat built with Vercel UI SDK.
-- `apps/api`: conversation streaming, recovery, health and private read-only factual tools.
+- `apps/api`: conversation, season calculations, recovery and health.
 - Neon Free Postgres: authoritative factual data and active release metadata.
 - Render Free Key Value: ephemeral conversation state, shared rate limits and AI spending reservations. A lost monthly ledger restarts at zero under a recorded owner decision. The `$2` application cutoff applies while that ledger survives. Repeated losses can reopen spending, so a verified provider-side limit must bound total monthly charges.
-- Qdrant Cloud provides optional hybrid retrieval; Postgres/lexical retrieval remains authoritative when it is unavailable.
-- OpenRouter: conversational replies and bounded internal fact lookup. Missing credentials produce honest unavailability, not a mock or stat-only answer.
+- Qdrant Cloud holds search indexes for the offline retrieval benchmark and statistical profiles. Chat does not read it.
+- OpenRouter: the model that plans calculations and writes replies. Missing credentials produce honest unavailability, not a mock or stat-only answer.
 - Sentry: optional scrubbed monitoring. The browser does not enable session replay or performance tracing.
 
 Workers, ingestion, report generation, MCP, admin routes, Swagger, and runtime data mutations are
@@ -189,7 +189,6 @@ uv run --frozen --all-packages python tools/release/production_e2e.py
 
 uv run pytest \
   apps/api/app/tests/test_live_release_scenarios.py \
-  apps/api/app/tests/test_directory_release_scope.py \
   apps/api/app/tests/test_rate_limit_state.py
 ```
 

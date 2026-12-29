@@ -6,12 +6,11 @@ KnicksIQ is one conversation backed by published season archives.
 Render hosts a static React chat and a FastAPI service. Neon Free
 Postgres is the authoritative store. Render Free Key Value holds conversation
 records, owner leases, shared rate limits and the application AI budget ledger.
-Qdrant Cloud holds release-versioned retrieval indexes. OpenRouter streams the
-conversational replies. Sentry receives scrubbed errors and low-sample traces.
+Qdrant Cloud holds release-versioned retrieval indexes, which chat does not read. OpenRouter
+serves the model that plans calculations and writes replies. Sentry receives scrubbed errors and low-sample traces.
 
 Postgres and one validated active `dataset_releases` row are required for
-data readiness and for exact facts. Team opinions use the latest published stats
-when available. Without Redis the chat is unavailable; without the provider a reply
+data readiness and for every reply. Without Redis the chat is unavailable; without the provider a reply
 settles interrupted rather than falling back to a mock.
 
 ## Immutable release boundary
@@ -39,11 +38,10 @@ verified play feeds within the same season.
 The web application is one chat. It calls `POST /chat/turns`, `GET /chat/current`
 and `POST /chat/cancel` with a per-tab capability in `X-Chat-Token`. Redis holds
 the conversation record and the live owner lease; every transition is an atomic
-script in `app/conversation/store.py`. A turn selects one answer path. Exact
-answers can be returned directly from checked facts. Private `lookup` calls
-use release-pinned calculations, Postgres and optional Qdrant search. Team
-opinions and play decisions are checked before publication. General discussion
-can stream sentence by sentence.
+script in `app/conversation/store.py`. Every turn follows one path. The model turns the
+message into a calculation plan, code in `app/stats` runs it over the published games in
+Postgres, and the model writes a reply around the checked figures. The reply is published
+once its figures pass the check.
 See `docs/conversation.md` for the lifecycle and `docs/api.md` for the contract.
 
 Production routing exposes only health probes and the conversation. It

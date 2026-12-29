@@ -88,8 +88,8 @@ line:
 | Event | Data | Meaning |
 | --- | --- | --- |
 | `accepted` | `request_id`, `exchange_id`, `revision` | The attempt began at this revision. |
-| `checking` | `request_id` | A quiet cue that exact facts are being checked. |
-| `delta` | `request_id`, `text` | Released text, already saved in the snapshot. |
+| `checking` | `request_id` | A quiet cue that work on the reply has started. |
+| `delta` | `request_id`, `text` | The whole checked reply, already saved in the snapshot. |
 | `settled` | `request_id`, `snapshot` | The canonical snapshot after settlement. |
 | `recovery` | `request_id`, `code`, `retryable` | The outcome is not established by this stream. |
 

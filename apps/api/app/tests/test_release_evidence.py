@@ -420,8 +420,8 @@ def _complete_record(root):
                 settled_ms=elapsed,
             )
             for kind, route, calls, elapsed in (
-                ("archive", "direct", 0, 300),
-                ("analyst", "draft", 1, 1000),
+                ("archive", "found", 2, 300),
+                ("analyst", "none", 2, 1000),
             )
             for i in range(10)
         ],

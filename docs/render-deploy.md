@@ -24,8 +24,8 @@ Save the command and deploy only after the normal release approval.
 - Qdrant Cloud: external release-versioned vector store supplied through
   `QDRANT_URL` and `QDRANT_API_KEY`.
 
-Production serves the season conversation with Qdrant Cloud Inference and
-hybrid retrieval enabled for private fact lookups. Redis holds conversation
+Chat answers from Postgres. Qdrant Cloud holds the retrieval indexes and is reported by the
+readiness check, but no reply depends on it. Redis holds conversation
 records (24 hour retention), owner leases, rate limits and the budget ledger;
 without Redis the chat is unavailable. Without OpenRouter replies settle
 interrupted instead of falling back to a mock. The free Key Value instance is

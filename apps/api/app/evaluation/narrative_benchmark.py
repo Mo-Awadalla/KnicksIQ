@@ -50,7 +50,6 @@ IMPLEMENTATION_FILES = (
     "evaluation/narrative_benchmark.py",
     "evaluation/narrative_collection.py",
     "evaluation/narrative_scoring.py",
-    "services/analyst_tools.py",
     "services/archive_clock.py",
     "services/archive_documents.py",
     "services/archive_evidence.py",

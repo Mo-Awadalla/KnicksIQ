@@ -34,7 +34,7 @@ const done = [
   { data: '[DONE]' },
 ]
 type Step = { data: unknown } | { gate: string }
-type Call = { steps: Step[] } | { status: number; steps: Step[] }
+type Call = { stage?: 'planner' | 'writer'; status?: number; steps: Step[] }
 
 async function plan(request: APIRequestContext, calls: Call[]) {
   const response = await request.post(`${upstream}/__control__/plan`, {
@@ -54,11 +54,20 @@ async function state(request: APIRequestContext) {
   return z
     .object({
       requests: z.array(z.unknown()),
+      plan_requests: z.array(z.unknown()),
       active: z.number().int().nonnegative(),
       gates: z.record(z.string(), z.boolean()),
     })
     .strict()
     .parse(await response.json())
+}
+async function writing(request: APIRequestContext, writers = 1) {
+  await expect
+    .poll(async () => {
+      const seen = await state(request)
+      return seen.active > 0 && seen.requests.length
+    })
+    .toBe(writers)
 }
 async function finish(request: APIRequestContext) {
   await expect.poll(async () => (await state(request)).active).toBe(0)
@@ -115,4 +124,5 @@ export {
   textbox,
   button,
   sentenceInView,
+  writing,
 }

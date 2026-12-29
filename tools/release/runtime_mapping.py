@@ -41,6 +41,7 @@ from app.core.config import Settings  # noqa: E402
 
 Settings.model_config["env_file"] = None
 
+from app.evaluation.observations import canonical_digest as digest  # noqa: E402
 from app.models import (  # noqa: E402
     DatasetRelease,
     Game,
@@ -49,10 +50,13 @@ from app.models import (  # noqa: E402
     PlayerGameStat,
     TeamGameStat,
 )
-from app.services.analyst_provenance import canonical_digest as digest  # noqa: E402
-from app.services.analyst_provenance import row_receipt  # noqa: E402
 from app.services.release_bundle import ReleaseValidationError, read_bundle  # noqa: E402
-from runtime_mapping_rows import SqlRow, load_event_rows, verify_rows  # noqa: E402
+from runtime_mapping_rows import (  # noqa: E402
+    SqlRow,
+    load_event_rows,
+    row_receipt,
+    verify_rows,
+)
 from sqlalchemy import select, text  # noqa: E402
 from sqlalchemy.engine import URL, make_url  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine  # noqa: E402

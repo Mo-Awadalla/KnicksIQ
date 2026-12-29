@@ -35,17 +35,19 @@ fgm fga threes threes_att ftm fta, the same for the other team with opp_ (opp_po
 opp_rebounds...). q1..q4 and opp_q1..opp_q4 points by quarter, ot, \
 opp_ot; lead_q1 lead_half lead_q3 (Knicks margin after 1, 2 and 3 quarters); bench, opp_bench \
 points. largest_lead, largest_deficit (most points ahead/behind at any time), lead_changes, \
-run, opp_run (most unanswered points).
+run, opp_run (most unanswered points). blocks are shots we blocked, opp_blocks our shots they \
+blocked, and so on for every opp_ field.
 - player_games: a player's game he appeared in. Same box names, plus player team starter minutes \
-plus_minus double_double triple_double, and the box totals of his own team (team_fga, \
-team_rebounds...) and of the team he faced (opp_...).
+double_double triple_double plus_minus (his team's margin in his minutes, whole games only), and \
+the box totals of his own team (team_fga, team_rebounds...) and of the team he faced (opp_...).
 - plays: play-by-play in order. team player quarter clock (seconds left in the quarter, so the \
 first play is order ["-clock"]) kind \
 ('shot','free_throw','rebound','turnover','foul','timeout','violation') made three distance \
 points (scored on it) assist (passer's name, None if unassisted) oreb text us them (score \
 after it) lead_before lead (Knicks margin) clutch (last 5 minutes \
 of the 4th or overtime, within 5). Shot type is in text: has(text,'dunk'), 'layup', 'hook'.
-- league_games: every NBA team's games, only where available: team opponent won margin and box.
+- league_games: every NBA team's games, only in seasons marked yes below: team opponent, and \
+that team's own won, margin and box. The only source for how good another team is.
 - or an earlier query's id, to work on its output rows.
 Every Knicks row also has: season phase date ('2025-12-25') month ('2025-12') weekday ('Friday') \
 game_no (1 = first of that season and phase) games_ago (1 = most recent) opponent ('BOS') \
@@ -71,7 +73,8 @@ in one query, then pick his row from it: {"rows":"a","where":["player=='X'"],\
 Expressions: + - * / and or not == != < <= > >= in, x if c else y, abs(x), has(text,'word').
 Over the rows of a group: sum(x) avg(x) min(x) max(x) median(x) stdev(x) distinct(x) first(x) \
 last(x) corr(x,y) count() pct(made,attempted) (pooled percent) share(x) (player_games: percent \
-of his team's x) per36(x) ts() efg() total(x) (over every group together, for a group's share), \
+of his team's x) per36(x) ts() efg() (group by \
+date for each game) total(x) (over every group together, for a group's share), \
 longest(cond) (longest streak), current(cond) (streak at the end of these rows), \
 longest_from(cond) longest_to(cond) (its dates). The games in the longest winning streak: where \
 ["date >= longest_from(won)","date <= longest_to(won)"]. A streak just before a date: where \
@@ -90,10 +93,12 @@ verdict is one expression that is true exactly when that claim is true.
 
 Rules
 - Do exactly what was asked: the measure, who, which games, which season, and every exclusion.
-- A team he names is a filter on opponent. In the playoffs that is the series against them.
+- A team he names is a filter on opponent, unless it only marks a date ("before the Boston \
+game"). In the playoffs that is the series against them.
 - A share or percent multiplies by 100. Averages are avg(x), per game.
 - misses = fga-fgm. Two-pointers = fgm-threes. Offensive rebound rate = \
-100*sum(oreb)/sum(oreb+opp_dreb). A record needs wins and losses.
+100*sum(oreb)/sum(oreb+opp_dreb). A record needs wins and losses as \
+two columns, never subtracted; the 5-2 form is written for you.
 - A month or date without a year: use the season that has it, newest first.
 - Give the figures behind a comparison too, not only its difference, and the sample: count().
 - "Who/which/best" means rank with order and limit, not a hand-picked player. For rates, use \
@@ -103,16 +108,24 @@ Games two players both played: "date in" both.
 - "Remove/take out" games: find them in one query, then exclude their date.
 - Follow-ups: start from the previous plan and change only what the fan changed. Keep the season, \
 filters and measure he didn't mention.
-- Unclear but with one sensible reading? Use it. Only if you truly can't tell what to count: \
-{"ask":"one short question"}.
-- Not in this data (injuries, salaries, tracking, who was on the floor together, live or future \
-games): {"cannot":"what is missing"}.
-- Pure opinion, tactics, a rule, small talk or anything off-topic: {"none":true}.
+- Unclear but with one sensible reading? Use it. {"ask":"one short question"} is only for a \
+figure he wants when you can't tell which one, never for what a word means or who someone is.
+- Not in this data (injuries, salaries, tracking, live or future games, which players were \
+on the floor together or guarding whom): {"cannot":"what is missing"}. Never stand in \
+something else for it without saying so in want.
+- Never judge a team by its games against the Knicks. Records against good, bad, winning or \
+losing teams need league_games: {"id":"good","rows":"league_games","group":["team"],"select":\
+{"wins":"count(won)"},"having":["100*count(won)/count() > 50"]}, then team_games where \
+"opponent in good.team". In a season without it that part can't be shown, so use other figures.
+- "In the paint" or "at the rim" isn't recorded: use plays with distance <= 8 and say "within 8 \
+feet" in want. Assists are recorded only on makes, so an assisted shot has no percentage.
+- Pure opinion, tactics, a rule, what a term means, who someone is, small talk or off-topic: \
+{"none":true}.
 - He wants a judgment that numbers bear on ("is he washed", "am I overrating him", "did travel \
 hurt us")? Plan the few figures that would settle it, in one or two queries, and add \
-"opinion":true. The same if he asks \
-for a fact and a take together. A quiz: plan one good fact to ask about, with "opinion":true.
-- "You sure?" about a figure: return the previous plan again."""
+"opinion":true. The same if he asks for a fact and a take together. A quiz: plan one good fact \
+to ask about, with "opinion":true.
+- "You sure?" about a figure, or "explain that": return the previous plan again."""
 
 _EXAMPLES = """Examples of form, with other subjects:
 "what share of Vassell's shots were threes in losses" ->
@@ -224,7 +237,12 @@ def _overlooked(plan: Plan, archive: Archive, message: str) -> list[str]:
         for m in mentions(pool, message)
         if len(m.choices) == 1 and (m.choices[0] in knicks or " " in message[m.start : m.end])
     ]
-    teams = team_ids_in_text(message) - team_ids_in_text(text) - {"NYK"}
+    # Naming the day of a game already says who it was against.
+    days = set(re.findall(r"\d{4}-\d\d-\d\d", text))
+    dated = {
+        game["opponent"] for season in seasons for game in season.team_games if game["date"] in days
+    }
+    teams = team_ids_in_text(message) - team_ids_in_text(text) - dated - {"NYK"}
     return [*dict.fromkeys(name for name in said if name not in used), *sorted(teams)]
 
 
@@ -240,9 +258,9 @@ def _doubt(found: Outcome, archive: Archive, message: str) -> str:
                 for name in query.season or [archive.current]
                 for game in archive.seasons[name].team_games
             ]
+            span = f" That season runs {min(days)} to {max(days)}." if days else ""
             return (
-                f"It ran, but nothing matched all of {query.id}'s conditions: {query.where}. "
-                f"That season runs {min(days)} to {max(days)}."
+                f"It ran, but nothing matched all of {query.id}'s conditions: {query.where}.{span}"
             )
     return ""
 

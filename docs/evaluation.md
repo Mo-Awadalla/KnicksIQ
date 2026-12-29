@@ -73,7 +73,8 @@ The evaluator never creates approval. The current proposals carry none.
 `app/services/archive_retrieval.py` emits a `RetrievalTrace` at the fusion boundary: the lexical
 ranking, the dense ranking, the fused candidate ordering before the caller's final limit, and the
 selection the caller actually emitted (whatever its length). Each record carries the request id
-and release it belongs to; a trace without both is rejected. The separate narrative collector obtains these private traces directly from `AnalystTools`.
+and release it belongs to; a trace without both is rejected. The separate
+narrative collector calls this retrieval service directly.
 They never appear in public chat replies.
 
 Each stage has its own Recall@5 and Recall@20 diagnostic in the separate narrative report.
@@ -100,7 +101,7 @@ Collection rejects a changed implementation or different embedding weights.
 It takes the primary questions, expectations, SQL mapping, document mapping,
 `--narrative-labels`, `--narrative-profile` and `--narrative-observations`.
 An optional `--narrative-approval` must match the benchmark identity.
-This measurement covers real archive-tool retrieval, not 20 model-authored narrative answers.
+This measurement covers archive retrieval only. Chat does not use it to answer.
 
 ## Recorded reviewer decisions
 
@@ -215,8 +216,7 @@ Each case records checks, failures, citation results, review state, integrity an
 
 ## Fan conversations
 
-Most of the 120 questions are answered without calling the chat model. The
-`fan_conversations` release check covers the model itself with 80 fixed conversations,
+The `fan_conversations` release check covers voice and judgment with 80 fixed conversations,
 20 for each audience: casual, passionate, statistical and team judgment.
 
 Release requires at least three complete runs on the clean tested commit, the evaluation

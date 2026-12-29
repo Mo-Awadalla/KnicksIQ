@@ -11,7 +11,7 @@ Run commands from the repository root through `uv run --package knicksiq-api`.
 - `python tools/release/readiness.py --help` describes provider-free release health and private canonical SQL row verification. It requires an explicit loopback `--dsn` and the direct listening API worker `--api-pid`. The worker's explicit `DB_URL` must match. It reuses `runtime_mapping.verify_restore` inside a read-only PostgreSQL snapshot and never reads a public archive export or accepts a stored mapping as row proof.
 - `python tools/release/analyst_live_e2e.py --help` describes bounded real chat collection from a loopback API. Human review is required; completion is not a factual or voice grade.
 - `python tools/release/stress.py --help` measures ten archive questions and ten generated follow-ups in the same chats. Supply the loopback candidate URL, archive version, output path and its JSON stdout file with `--turn-log`. Only use `--authorized` with explicit provider budget approval. `--rehearsal` skips rate-window cooldowns for a local scripted fixture only; it does not disable billing. Rehearsals cannot authorize release.
-- `python tools/release/runtime_mapping.py --help` describes the private canonical SQL mapping used by unchanged arithmetic checks. Narrative collection still calls `AnalystTools` directly.
+- `python tools/release/runtime_mapping.py --help` describes the private canonical SQL mapping used by unchanged arithmetic checks.
 
 Public replies never carry citations, analytics, tool traces or provider metadata.
 `internal_evidence_grounding` measures reviewed support from checked source rows

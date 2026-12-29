@@ -17,6 +17,7 @@ from app.conversation.provider import (
     request_body,
     stream_completion,
 )
+from app.conversation.punctuation import without_em_dashes
 from app.conversation.store import Attempt, ConversationStore, Fenced, StoreUnavailable
 from app.core.config import Settings
 from app.core.db import AsyncSessionLocal
@@ -125,7 +126,7 @@ class Turn:
         )
 
     async def _publish(self, text: str) -> None:
-        text = text[:MAX_REPLY_CHARS]
+        text = without_em_dashes(text)[:MAX_REPLY_CHARS]
         await self.store.checkpoint(self.attempt, text)
         self.text = text
         self.emit("delta", {"request_id": self.attempt.request_id, "text": text})
@@ -197,6 +198,7 @@ class Turn:
                 facts,
                 sheet(data) if opinion else None,
                 sorted(season.players("NYK")),
+                sorted({name for past in data.seasons.values() for name in past.players("NYK")}),
                 season.span(),
             )
             reply, self.corrected = await writer.write(

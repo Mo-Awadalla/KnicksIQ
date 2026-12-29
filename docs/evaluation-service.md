@@ -20,9 +20,9 @@ route and prices before startup. A change requires fresh price evidence.
 Before HTTP, the ledger reserves the published model input context plus the output ceiling.
 Only valid prompt and completion token counters release the unused reservation.
 Missing usage and failed calls keep their full reservation. The same ledger
-covers each streamed chat attempt, including lookups and repairs. A reservation
+covers every planning, writing and repair call in a chat turn. A reservation
 is a conservative upper bound, not the amount OpenRouter billed.
-Checked answers can precede the first paid case. After each case the collector
+After each case the collector
 stops if any attempt lacks a receipt. The ledger keeps the full reservation.
 A run with outstanding charges or no metered calls cannot pass.
 An attempt ceiling alone is not a dollar bound.

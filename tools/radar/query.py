@@ -8,11 +8,12 @@ import json
 import os
 from urllib.parse import urlsplit
 
-from app.services.analyst_matchups import matchup_report
-from app.services.analyst_profiles import custom_neighbors, drifts
 from qdrant_client import QdrantClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+from tools.radar.matchups import matchup_report
+from tools.radar.profiles import custom_neighbors, drifts
 
 
 async def query(args: argparse.Namespace) -> None:

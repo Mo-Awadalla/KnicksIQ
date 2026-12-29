@@ -14,14 +14,24 @@ from app.stats.plan import Plan, run
 
 ROTATION = 11
 Wording = Mapping[str, tuple[str, str, str]]
+# key: which games, how a fan would say it, and the words to add when he can't tell.
 _RECORDS = {
-    "record": ("True", ""),
-    "home": ("home", "at home"),
-    "road": ("not home", "on the road"),
-    "close": ("abs(margin) <= 5", "in games decided by five or fewer"),
-    "blowouts": ("abs(margin) >= 10", "in games decided by ten or more"),
-    "last10": ("games_ago <= 10", "in the last 10"),
+    "record": ("True", "", ""),
+    "home": ("home", r"\bhome\b|garden|msg", "at home"),
+    "road": ("not home", r"\broad\b|\baway\b", "on the road"),
+    "close": (
+        "abs(margin) <= 5",
+        r"\bfive\b|\b5\b|close|tight|nail",
+        "in games decided by five or fewer",
+    ),
+    "blowouts": (
+        "abs(margin) >= 10",
+        r"\bten\b|\b10\b|double|blowout|lopsided",
+        "in games decided by ten or more",
+    ),
+    "last10": ("games_ago <= 10", r"last (?:10|ten)", "in the last 10"),
 }
+_EARLIER = (r"last (?:season|year)|20\d\d-\d\d|title|that (?:season|year)", "last season")
 _PLAYER = {
     "points": ("avg(points)", "", "points a game"),
     "rebounds": ("avg(rebounds)", "", "rebounds a game"),
@@ -50,7 +60,7 @@ _SCORING = {
 def _plan(season: str) -> Plan:
     records = {
         f"{key}_{side}": f"count({'won' if side == 'w' else 'not won'} and ({rule}))"
-        for key, (rule, _) in _RECORDS.items()
+        for key, (rule, _, _) in _RECORDS.items()
         for side in "wl"
     }
     clutch = "clutch and kind == 'shot' and team == 'NYK'"
@@ -94,9 +104,12 @@ def _plan(season: str) -> Plan:
     )
 
 
-def _figures(row: Row, wording: Wording, prefix: str, when: str) -> list[Fact]:
+Scopes = tuple[tuple[str, str], ...]
+
+
+def _figures(row: Row, wording: Wording, prefix: str, when: Scopes, about: str = "") -> list[Fact]:
     return [
-        Fact(prefix + key, f"{row[key]:.1f}{unit}", label + when)
+        Fact(prefix + key, f"{row[key]:.1f}{unit}", label, when, about=about)
         for key, (_, unit, label) in wording.items()
         if row[key] is not None
     ]
@@ -109,7 +122,7 @@ class Sheet:
 
 
 def _season(
-    archive: Archive, season: str, when: str, roster: list[str] | None
+    archive: Archive, season: str, when: Scopes, roster: list[str] | None
 ) -> tuple[list[Fact], list[str], list[str]]:
     # "s27." cannot be mistaken for a figure calculated for this message.
     prefix = f"s{season[-2:]}."
@@ -120,16 +133,19 @@ def _season(
     facts = [
         Fact(
             prefix + key,
-            f"{team[f'{key}_w']}-{team[f'{key}_l']}" + (f" {scope}" if scope else "") + when,
+            f"{team[f'{key}_w']}-{team[f'{key}_l']}",
+            "wins-losses",
+            (((cue, words), *when) if words else when),
         )
-        for key, (_, scope) in _RECORDS.items()
+        for key, (_, cue, words) in _RECORDS.items()
     ]
     facts += _figures(tables["scoring"].rows[0], _SCORING, prefix, when)
     clutch = tables["clutch"].rows[0]
     if clutch["shots"]:
+        scope = (r"clutch|late|close", "in the clutch")
         made = f"{clutch['made']} of {clutch['shots']}"
-        scope = f"in the clutch over {clutch['games']} games"
-        facts.append(Fact(prefix + "clutch_shots", f"{made} {scope}{when}", "shots made"))
+        label = f"shots made over {clutch['games']} games"
+        facts.append(Fact(prefix + "clutch_shots", made, label, (scope, *when)))
     rows = tables["players"].rows
     chosen = [r for r in rows if r["player"] in roster] if roster else rows[:ROTATION]
     names = [row["player"] for row in chosen]
@@ -137,9 +153,9 @@ def _season(
     for row, short in zip(chosen, display_names(names), strict=True):
         key = prefix + "".join(c for c in short.lower() if c.isalnum())
         mine = [
-            Fact(f"{key}.games", str(row["games"]), "games" + when),
-            Fact(f"{key}.starts", str(row["starts"]), "starts" + when),
-            *_figures(row, _PLAYER, f"{key}.", when),
+            Fact(f"{key}.games", str(row["games"]), "games", when, about=row["player"]),
+            Fact(f"{key}.starts", str(row["starts"]), "starts", when, about=row["player"]),
+            *_figures(row, _PLAYER, f"{key}.", when, row["player"]),
         ]
         facts += mine
         lines.append(f"{row['player']}: {listing(mine)}.")
@@ -150,10 +166,10 @@ def _season(
 def _build(now: SeasonRows, before: SeasonRows | None) -> Sheet:
     seasons = {rows.season: rows for rows in (now, before) if rows}
     archive = Archive(seasons, now.season)
-    facts, lines, roster = _season(archive, now.season, "", None)
+    facts, lines, roster = _season(archive, now.season, (), None)
     text = [f"This season, {now.season} regular season so far.", *lines]
     if before:
-        old, old_lines, _ = _season(archive, before.season, " last season", roster)
+        old, old_lines, _ = _season(archive, before.season, (_EARLIER,), roster)
         facts += old
         text += [f"Last season, {before.season} regular season.", *old_lines]
     return Sheet(tuple(facts), "\n".join(text))

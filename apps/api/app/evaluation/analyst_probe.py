@@ -63,7 +63,6 @@ async def probe() -> ProbeReport:
         body = request_body(
             config,
             [{"role": "user", "content": "Say hello to a Knicks fan in one short sentence."}],
-            None,
         )
         async with httpx.AsyncClient(
             timeout=settings.analyst_deadline_seconds, trust_env=False

@@ -62,7 +62,6 @@ class Settings(BaseSettings):
     qdrant_port: int = 6333
     qdrant_timeout_seconds: int = Field(default=5, ge=1)
     rag_qdrant_enabled: bool = False
-    analyst_radar_enabled: bool = False
     rag_qdrant_cloud_inference: bool = False
     rag_hybrid_enabled: bool = False
     rag_qdrant_vector_size: int = 384
@@ -93,14 +92,10 @@ class Settings(BaseSettings):
     rag_generation_max_output_tokens: int = Field(default=500, ge=64, le=4000)
     analyst_deadline_seconds: float = Field(default=30, gt=0, le=30)
     analyst_max_model_calls: int = Field(default=6, ge=2, le=6)
-    analyst_max_tool_rounds: int = Field(default=2, ge=1, le=2)
-    analyst_evidence_tokens: int = Field(default=6000, ge=100, le=6000)
-    analyst_input_tokens: int = Field(default=8000, ge=1000, le=8000)
     analyst_call_reservation_usd: float = Field(default=0.01, gt=0)
 
     public_chat_rate_limit_per_minute: int = 10
     public_chat_rate_limit_per_day: int = 100
-    dataset_season: str = "2025-26"
     require_active_release: bool = True
     sentry_dsn: str | None = None
     openrouter_monthly_cutoff_usd: float = 8.0

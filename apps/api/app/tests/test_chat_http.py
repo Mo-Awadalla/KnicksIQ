@@ -1,27 +1,30 @@
 """Real HTTP regressions for the season conversation boundary.
 
 The scripted upstream proves protocol behavior, not model voice or factual quality.
-The fixture's Boston games are not the production Cleveland game.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-import uuid
 
-import httpx
 import pytest
 from app.tests.support.chat_client import (
+    client_for,
     current,
     events,
+    exchange,
+    generating,
     ledger,
     message,
     packet,
     plan,
+    plan_call,
     public_only,
     release,
+    retry_of,
     runtime,
+    said,
     settled,
     state,
     text_call,
@@ -33,72 +36,70 @@ from app.tests.support.conversation_runtime import ConversationRuntime
 __all__ = ["runtime"]
 
 
-async def test_stream_is_live_and_replay_does_not_generate(runtime):
+async def test_unfinished_text_stays_private_and_replay_does_not_generate(runtime):
     await plan(runtime, [text_call("The Knicks were dangerous.", "finish")])
     headers, command = token(), message()
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
-    ) as client:
+    async with client_for(runtime) as client:
         async with client.stream("POST", "/chat/turns", headers=headers, json=command) as response:
             assert response.status_code == 200
             iterator = events(response)
-            prefix = []
             async with asyncio.timeout(10):
-                while not any(name == "delta" for name, _ in prefix):
-                    prefix.append(await anext(iterator))
-            assert "dangerous" in "".join(p.get("text", "") for n, p in prefix if n == "delta")
-            assert not (await state(runtime))["gates"]["finish"]
-            snapshot = await current(client, headers)
-            assert snapshot["exchanges"][0]["reply"]["status"] == "writing"
+                items = [await anext(iterator), await anext(iterator)]
+            await generating(runtime, writers=1)
+            assert [name for name, _ in items] == ["accepted", "checking"]
+            writing = (await current(client, headers))["exchanges"][0]["reply"]
+            assert (writing["status"], writing["text"]) == ("writing", "")
             await release(runtime, "finish")
-            items = prefix + [item async for item in iterator]
+            items += [item async for item in iterator]
         public_only(items)
+        assert [name for name, _ in items] == ["accepted", "checking", "delta", "settled"]
+        assert said(items) == "The Knicks were dangerous."
         canonical = settled(items)
+        assert canonical["exchanges"][0]["reply"]["text"] == said(items)
         replay = await turn(client, headers, command)
-        assert settled(replay) == canonical
-        assert not any(name == "delta" for name, _ in replay)
-        assert len((await state(runtime))["requests"]) == 1
+        assert [name for name, _ in replay] == ["settled"] and settled(replay) == canonical
+    seen = await state(runtime)
+    assert len(seen["requests"]) == len(seen["plan_requests"]) == 1
 
 
 async def test_duplicate_conflict_and_revision_are_fenced(runtime):
     await plan(runtime, [text_call("I think so.", "finish")])
     headers, command = token(), message()
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
-    ) as client:
+    async with client_for(runtime) as client:
         async with client.stream("POST", "/chat/turns", headers=headers, json=command) as response:
             iterator = events(response)
-            async with asyncio.timeout(10):
-                while (await anext(iterator))[0] != "delta":
-                    pass
+            await generating(runtime, writers=1)
             duplicate = await client.post("/chat/turns", headers=headers, json=command)
-            assert duplicate.status_code in (409, 425) or "pending" in duplicate.text.lower()
+            assert duplicate.status_code == 409
+            assert duplicate.json()["error"]["code"] == "reply_pending"
             conflict = await client.post(
                 "/chat/turns", headers=headers, json={**command, "message": "Different message"}
             )
             assert conflict.status_code == 409
+            assert conflict.json()["error"]["code"] == "request_conflict"
             await release(runtime, "finish")
             _ = [item async for item in iterator]
         stale = await client.post(
             "/chat/turns", headers=headers, json=message("Another thought", 0)
         )
         assert stale.status_code == 409
-        assert len((await state(runtime))["requests"]) == 1
+        assert stale.json()["error"]["code"] == "revision_conflict"
+    seen = await state(runtime)
+    assert len(seen["requests"]) == len(seen["plan_requests"]) == 1
 
 
-async def test_stop_preserves_prefix_retry_replaces_reply_and_stale_stop_is_fenced(runtime):
+@pytest.mark.parametrize("stage", ["planner", "writer"])
+async def test_stop_leaves_no_text_retry_replaces_reply_and_stale_stop_is_fenced(runtime, stage):
+    first = plan_call({"none": True}, "first") if stage == "planner" else None
     await plan(
-        runtime, [text_call("A strong start.", "first"), text_call("A better answer.", "second")]
+        runtime,
+        [first or text_call("A strong start.", "first"), text_call("A better answer.", "second")],
     )
     headers, command = token(), message()
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
-    ) as client:
+    async with client_for(runtime) as client:
         async with client.stream("POST", "/chat/turns", headers=headers, json=command) as response:
             iterator = events(response)
-            async with asyncio.timeout(10):
-                while (await anext(iterator))[0] != "delta":
-                    pass
+            await generating(runtime, planners=1, writers=int(stage == "writer"))
             snapshot = await current(client, headers)
             stop = await client.post(
                 "/chat/cancel",
@@ -111,29 +112,25 @@ async def test_stop_preserves_prefix_retry_replaces_reply_and_stale_stop_is_fenc
             assert stop.status_code == 200, stop.text
             stopped = await current(client, headers)
             reply = stopped["exchanges"][0]["reply"]
-            assert reply["status"] == "stopped" and "strong start" in reply["text"]
+            assert reply["status"] == "stopped" and reply["text"] == ""
             await release(runtime, "first")
-        retry = {
-            "kind": "retry",
-            "request_id": str(uuid.uuid4()),
-            "expected_revision": stopped["revision"],
-            "exchange_id": command["request_id"],
-        }
+            if stage == "writer":
+                # The stopped attempt still ends its own stream, without the text it had.
+                assert not any(name == "delta" for name, _ in [item async for item in iterator])
+        retry = retry_of(command, stopped)
+        writers = len((await state(runtime))["requests"]) + 1
         async with client.stream("POST", "/chat/turns", headers=headers, json=retry) as response:
             iterator = events(response)
-            async with asyncio.timeout(10):
-                while (await anext(iterator))[0] != "delta":
-                    pass
+            await generating(runtime, writers=writers)
             active = await current(client, headers)
             await client.post(
                 "/chat/cancel",
                 headers=headers,
                 json={"request_id": command["request_id"], "expected_revision": active["revision"]},
             )
-            assert (await current(client, headers))["exchanges"][0]["reply"]["id"] == retry[
-                "request_id"
-            ]
-            assert (await current(client, headers))["exchanges"][0]["reply"]["status"] == "writing"
+            assert await current(client, headers) == active
+            assert active["exchanges"][0]["reply"]["id"] == retry["request_id"]
+            assert active["exchanges"][0]["reply"]["status"] == "writing"
             await release(runtime, "second")
             result = settled([item async for item in iterator])
         assert len(result["exchanges"]) == 1
@@ -144,92 +141,64 @@ async def test_stop_preserves_prefix_retry_replaces_reply_and_stale_stop_is_fenc
 async def test_disconnect_reconciles_without_regeneration(runtime):
     await plan(runtime, [text_call("First sentence.", "blocked")])
     headers, command = token(), message()
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
-    ) as client:
-        async with client.stream("POST", "/chat/turns", headers=headers, json=command) as response:
-            iterator = events(response)
-            async with asyncio.timeout(10):
-                while (await anext(iterator))[0] != "delta":
-                    pass
-        await release(runtime, "blocked")
+    async with client_for(runtime) as client:
+        async with client.stream("POST", "/chat/turns", headers=headers, json=command):
+            await generating(runtime, writers=1)
         async with asyncio.timeout(10):
             while True:
                 snapshot = await current(client, headers)
                 if snapshot["exchanges"][0]["reply"]["status"] != "writing":
                     break
                 await asyncio.sleep(0.05)
-        assert snapshot["exchanges"][0]["reply"]["status"] == "interrupted"
-        assert "First sentence" in snapshot["exchanges"][0]["reply"]["text"]
+        await release(runtime, "blocked")
+        reply = snapshot["exchanges"][0]["reply"]
+        assert (reply["status"], reply["reason"], reply["text"]) == (
+            "interrupted",
+            "disconnected",
+            "",
+        )
+        assert await current(client, headers) == snapshot
         assert len((await state(runtime))["requests"]) == 1
 
 
-@pytest.mark.parametrize(
-    "unsafe",
-    ["Brunson scored 999 points.", "Towns scored 20 points.", "The Knicks scored 999 points."],
-)
-async def test_unverified_numbers_never_reach_client(runtime, unsafe):
-    await plan(runtime, [text_call(unsafe), text_call("I cannot verify that.")])
-    headers = token()
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
-    ) as client:
-        items = await turn(client, headers, message("Brunson scored 999 points. Is that right?"))
-        public_only(items)
-        visible = " ".join(p.get("text", "") for name, p in items if name == "delta")
-        assert unsafe not in visible
-        assert "999" not in visible
-        assert "Towns scored 20" not in visible
-
-
-async def test_lookup_reference_expands_real_fixture_fact(runtime):
-    call = {
-        "id": "call_1",
-        "type": "function",
-        "function": {
-            "name": "lookup",
-            "arguments": json.dumps(
-                {
-                    "question": (
-                        "How many points did Jalen Brunson score against Boston on January 1, 2026?"
-                    )
-                }
-            ),
-        },
+async def test_fragmented_streams_and_a_usage_only_packet_are_reassembled(runtime):
+    brunson = {
+        "queries": [
+            {
+                "id": "a",
+                "rows": "player_games",
+                "where": ["player=='Brunson'"],
+                "select": {"points": "sum(points)"},
+            }
+        ]
     }
+
+    def pieces(text):
+        middle = len(text) // 2
+        return [
+            {"data": packet(text[:middle]), "fragment_bytes": 1},
+            {"data": packet(text[middle:]), "fragment_bytes": 2},
+            {"data": packet(finish="stop")},
+            {"data": {"choices": [], "usage": {"prompt_tokens": 10, "cost": 0.0002}}},
+            {"data": "[DONE]"},
+        ]
+
     await plan(
         runtime,
         [
-            {
-                "steps": [
-                    {"data": packet("Let me check. ")},
-                    {"data": packet(tool_calls=[{"index": 0, **call}])},
-                    {"data": packet(finish="tool_calls")},
-                    {"data": "[DONE]"},
-                ]
-            },
-            {"steps": [{"lookup_refs": True}, {"data": packet(finish="stop")}, {"data": "[DONE]"}]},
+            {"stage": "planner", "steps": pieces(json.dumps(brunson))},
+            {"steps": pieces("Brunson\u2019s total is {a.points} \U0001f525.")},
         ],
     )
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
-    ) as client:
-        items = await turn(
-            client,
-            token(),
-            message("Tell me about Brunson and Boston."),
-        )
-        public_only(items)
-        text = settled(items)["exchanges"][0]["reply"]["text"]
-        assert "Brunson" in text and "20" in text
-        assert "[[" not in text and "analytics-" not in text
-        assert len((await state(runtime))["requests"]) == 2
+    async with client_for(runtime) as client:
+        answer, _ = await exchange(client, token(), "How many points does Brunson have?")
+    assert answer == "Brunson\u2019s total is 50 \U0001f525."
+    # Both calls reported their cost, so nothing stays reserved.
+    assert await ledger(runtime) == pytest.approx(0.0004)
 
 
 async def test_old_public_records_are_retired_in_production_profile(runtime):
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
-    ) as client:
+    async with client_for(runtime) as client:
         for path in (
             "/games",
             "/players",
@@ -250,9 +219,7 @@ async def test_old_public_records_are_retired_in_production_profile(runtime):
 async def test_first_send_lost_after_acceptance_reconciles_without_duplicate(runtime):
     await plan(runtime, [text_call("We had a shot.", "finish")])
     headers, command = token(), message()
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
-    ) as client:
+    async with client_for(runtime) as client:
         async with client.stream("POST", "/chat/turns", headers=headers, json=command) as response:
             iterator = events(response)
             async with asyncio.timeout(10):
@@ -273,9 +240,7 @@ async def test_first_send_lost_after_acceptance_reconciles_without_duplicate(run
 async def test_completion_before_stop_remains_complete(runtime):
     await plan(runtime, [text_call("That team could compete.")])
     headers, command = token(), message()
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
-    ) as client:
+    async with client_for(runtime) as client:
         completed = settled(await turn(client, headers, command))
         assert completed["exchanges"][0]["reply"]["status"] == "complete"
         await client.post(
@@ -286,75 +251,18 @@ async def test_completion_before_stop_remains_complete(runtime):
         assert await current(client, headers) == completed
 
 
-async def test_fragmented_tool_call_and_usage_only_packet(runtime):
-    tool1 = {
-        "index": 0,
-        "id": "call_fragment",
-        "type": "function",
-        "function": {"name": "look", "arguments": '{"question":"How many '},
-    }
-    tool2 = {
-        "index": 0,
-        "function": {
-            "name": "up",
-            "arguments": 'points did Brunson score against Boston on January 1, 2026?"}',
-        },
-    }
-    await plan(
-        runtime,
-        [
-            {
-                "steps": [
-                    {"data": packet("Let me check. ")},
-                    {"data": packet(tool_calls=[tool1]), "fragment_bytes": 1},
-                    {"data": packet(tool_calls=[tool2]), "fragment_bytes": 2},
-                    {"data": packet(finish="tool_calls")},
-                    {
-                        "data": {
-                            "choices": [],
-                            "usage": {
-                                "prompt_tokens": 10,
-                                "completion_tokens": 5,
-                                "total_tokens": 15,
-                            },
-                        }
-                    },
-                    {"data": "[DONE]"},
-                ]
-            },
-            {"steps": [{"lookup_refs": True}, {"data": packet(finish="stop")}, {"data": "[DONE]"}]},
-        ],
-    )
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
-    ) as client:
-        items = await turn(
-            client,
-            token(),
-            message("Tell me about Brunson and Boston."),
-        )
-        text = settled(items)["exchanges"][0]["reply"]["text"]
-        assert "20" in text and "Brunson" in text
-        public_only(items)
-
-
 @pytest.mark.parametrize("overrides", [{"AI_API_KEY": ""}, {"AI_BASE_URL": ""}])
 async def test_missing_credentials_are_not_mock_success(tmp_path, overrides):
     runtime = ConversationRuntime(tmp_path, overrides=overrides)
     try:
         await runtime.start()
-        async with httpx.AsyncClient(
-            base_url=runtime.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
-        ) as client:
+        async with client_for(runtime) as client:
             ready = await client.get("/health/ready")
             assert ready.json()["chat"]["provider"] == "disabled"
             response = await client.post("/chat/turns", headers=token(), json=message())
-            assert (
-                response.status_code >= 400
-                or "recovery" in response.text
-                or "interrupted" in response.text
-            )
-            assert len((await state(runtime))["requests"]) == 0
+            assert "interrupted" in response.text and "event: delta" not in response.text
+            seen = await state(runtime)
+            assert not seen["requests"] and not seen["plan_requests"]
     finally:
         await runtime.stop()
 
@@ -363,12 +271,11 @@ async def test_budget_cutoff_prevents_provider_call(tmp_path):
     runtime = ConversationRuntime(tmp_path, overrides={"OPENROUTER_MONTHLY_CUTOFF_USD": "0.001"})
     try:
         await runtime.start()
-        async with httpx.AsyncClient(
-            base_url=runtime.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
-        ) as client:
+        async with client_for(runtime) as client:
             reply = settled(await turn(client, token(), message()))["exchanges"][0]["reply"]
             assert (reply["status"], reply.get("reason")) == ("interrupted", "budget")
-            assert len((await state(runtime))["requests"]) == 0
+            seen = await state(runtime)
+            assert not seen["requests"] and not seen["plan_requests"]
     finally:
         await runtime.stop()
 
@@ -386,9 +293,7 @@ async def test_unknown_usage_remains_charged(runtime):
             }
         ],
     )
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
-    ) as client:
+    async with client_for(runtime) as client:
         await turn(client, token(), message())
     assert await ledger(runtime) > 0
 
@@ -396,14 +301,9 @@ async def test_unknown_usage_remains_charged(runtime):
 async def test_cancelled_provider_call_remains_charged(runtime):
     await plan(runtime, [text_call("A partial answer.", "finish")])
     headers, command = token(), message()
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
-    ) as client:
-        async with client.stream("POST", "/chat/turns", headers=headers, json=command) as response:
-            iterator = events(response)
-            async with asyncio.timeout(10):
-                while (await anext(iterator))[0] != "delta":
-                    pass
+    async with client_for(runtime) as client:
+        async with client.stream("POST", "/chat/turns", headers=headers, json=command):
+            await generating(runtime, writers=1)
             revision = (await current(client, headers))["revision"]
             stopped = await client.post(
                 "/chat/cancel",
@@ -413,86 +313,3 @@ async def test_cancelled_provider_call_remains_charged(runtime):
             assert stopped.status_code == 200
             await release(runtime, "finish")
     assert await ledger(runtime) > 0
-
-
-async def test_invalid_and_excess_tool_calls_all_receive_results(runtime):
-    calls = [
-        {
-            "index": index,
-            "id": f"call_{index}",
-            "type": "function",
-            "function": {"name": "lookup", "arguments": "not-json" if index == 0 else "{}"},
-        }
-        for index in range(8)
-    ]
-    await plan(
-        runtime,
-        [
-            {
-                "steps": [
-                    {"data": packet(tool_calls=calls)},
-                    {"data": packet(finish="tool_calls")},
-                    {"data": "[DONE]"},
-                ]
-            },
-            text_call("I cannot verify that."),
-        ],
-    )
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
-    ) as client:
-        items = await turn(client, token(), message())
-        public_only(items)
-        requests = (await state(runtime))["requests"]
-        assert len(requests) == 2
-        results = [m for m in requests[1]["messages"] if m.get("role") == "tool"]
-        assert {m["tool_call_id"] for m in results} == {call["id"] for call in calls}
-        assert all(
-            "error" in m["content"].lower()
-            or "invalid" in m["content"].lower()
-            or "unsupported" in m["content"].lower()
-            for m in results
-        )
-
-
-async def test_verified_player_fact_does_not_authorize_another_player(runtime):
-    call = {
-        "index": 0,
-        "id": "brunson_lookup",
-        "type": "function",
-        "function": {
-            "name": "lookup",
-            "arguments": json.dumps(
-                {"question": "How many points did Brunson score against Boston on January 1, 2026?"}
-            ),
-        },
-    }
-    await plan(
-        runtime,
-        [
-            {
-                "steps": [
-                    {"data": packet(tool_calls=[call])},
-                    {"data": packet(finish="tool_calls")},
-                    {"data": "[DONE]"},
-                ]
-            },
-            text_call("Towns scored 20 points."),
-            text_call("I cannot verify that claim."),
-        ],
-    )
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, timeout=20, headers={"X-Forwarded-Proto": "https"}
-    ) as client:
-        items = await turn(
-            client, token(), message("Did Towns score 20? Check Brunson's score too.")
-        )
-        public_only(items)
-        visible = " ".join(payload.get("text", "") for name, payload in items if name == "delta")
-        assert "Towns scored 20" not in visible
-        requests = (await state(runtime))["requests"]
-        assert any(
-            message.get("role") == "tool" and "20" in message.get("content", "")
-            for request in requests
-            for message in request.get("messages", [])
-        )
