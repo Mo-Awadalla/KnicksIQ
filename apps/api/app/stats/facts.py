@@ -5,13 +5,14 @@ from __future__ import annotations
 import ast
 import json
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from app.stats.compare import comparisons
 from app.stats.expressions import parse
 from app.stats.plan import PLACE, Plan, Query, Result, Table
 
@@ -82,7 +83,7 @@ _SPOKEN = {
 }
 
 
-def show(value: Any, unit: Unit = PLAIN) -> str:
+def show(value: Any, unit: Unit = PLAIN, close: Collection[Any] = ()) -> str:
     if value is None:
         return "not recorded"
     if isinstance(value, bool):
@@ -93,6 +94,8 @@ def show(value: Any, unit: Unit = PLAIN) -> str:
         if unit.decimals is None and float(value).is_integer():
             return str(int(value))
         places = 1 if unit.decimals is None or abs(value) >= 5 else unit.decimals
+        # A small gap must not read as no gap at all.
+        places = 2 if value in close or 0 < abs(value) < 0.05 else places
         return f"{value:.{places}f}{unit.suffix}"
     text = str(value)
     if _DAY.fullmatch(text):
@@ -153,7 +156,7 @@ def _scope(query: Query, table: Table, plan: Plan, current: str) -> str:
         return f"from {query.rows}"
     parts = [" and ".join(query.season) or current]
     parts.append({"combined": "regular season and playoffs"}.get(query.phase, query.phase))
-    text = " ".join(parts) + f", {table.games} games counted"
+    text = " ".join(parts) + f", {table.games} games match"
     if query.where:
         rules = " and ".join(query.where)
         text += ", where " + re.sub(r"(?<=['\"])[A-Z]{3}(?=['\"])", lambda m: show(m[0]), rules)
@@ -177,6 +180,8 @@ class Found:
     plain: str
     # Whole numbers the plan filtered on.
     cutoffs: frozenset[int] = frozenset()
+    # Games and rows behind each table.
+    sizes: frozenset[int] = frozenset()
 
 
 _WINS = re.compile(r"(?:count|sum)\(won(?:and(.+))?\)$")
@@ -202,6 +207,9 @@ _NOT_HIS = re.compile(
     r"\b(?:team_|opp_|lead|season|month)\w*|\b(?:us|them|won|margin|date|team|opponent|quarter|clock|"
     r"home|run|bench|overtimes|text)\b"
 )
+# Whose figure it is when it covers everyone who played.
+TEAM = "the Knicks"
+_ONE_TEAM = re.compile(r"opponent\s*==\s*['\"](.+)['\"]$")
 _ONE_PLAYER = re.compile(r"player\s*==\s*['\"](.+)['\"]$")
 
 
@@ -210,8 +218,26 @@ def _about(query: Query, earlier: Mapping[str, str]) -> str:
     return named[0] if len(named) == 1 else earlier.get(query.rows, "")
 
 
+def _score(query: Query, row: Mapping[str, Any]) -> str:
+    """One final score, winner first and named, so it can't be read backwards."""
+    named = {text.strip(): name for name, text in query.select.items()}
+    if query.rows != "team_games" or not {"points", "opp_points"} <= named.keys():
+        return ""
+    ours, theirs = row[named["points"]], row[named["opp_points"]]
+    if ours is None or theirs is None:
+        return ""
+    single = [match[1] for rule in query.where if (match := _ONE_TEAM.match(rule.strip()))]
+    opponent = row.get(named.get("opponent", ""), single[0] if len(single) == 1 else "")
+    sides = [(ours, "Knicks"), (theirs, show(opponent) if opponent else "opponent")]
+    return ", ".join(f"{team} {int(points)}" for points, team in sorted(sides, reverse=True))
+
+
 def _rows(
-    query: Query, table: Table, units: Mapping[str, Unit], subject: str
+    query: Query,
+    table: Table,
+    units: Mapping[str, Unit],
+    subject: str,
+    close: Collection[Any],
 ) -> tuple[list[Fact], list[str]]:
     facts: list[Fact] = []
     lines = [] if table.rows else ["  nothing matched"]
@@ -223,18 +249,24 @@ def _rows(
         for name in table.columns:
             if name == PLACE and len(table.rows) == 1:
                 continue
-            value = show(row[name], units.get(name) or _SPOKEN.get(name, PLAIN))
+            value = show(row[name], units.get(name, PLAIN), close)
             if isinstance(row[name], bool) or row[name] is None:
                 # Something to say in words, not a figure to drop into a sentence.
                 shown.append(f"{_words(name)}: {value}")
                 continue
             every = query.select.get(name, "").replace(" ", "") == "count()"
             whose = "" if _NOT_HIS.search(query.select.get(name, name)) else about
+            whose = "" if every else whose
+            if not about and query.rows in {"team_games", "plays"} and not row.get("team"):
+                whose = TEAM
             how = query.select.get(name, name)
             how = "" if how == name else how
             facts.append(Fact(middle + name, value, _words(name), (), every, whose, how))
             if name == PLACE:
                 facts[-1] = replace(facts[-1], label=f"place among the {table.ranked} compared")
+            shown.append(facts[-1].line())
+        if score := _score(query, row):
+            facts.append(Fact(f"{middle}score", score, "the final score, names included"))
             shown.append(facts[-1].line())
         for name, wins, other, every in records:
             lost = row[other] - row[wins] if every else row[other]
@@ -247,6 +279,9 @@ def _rows(
     elif table.ranked > len(table.rows):
         lines.append(f"  the first {len(table.rows)} of {table.ranked}, the rest not listed")
     notes = list(table.notes)
+    for only, words in (("won", "won"), ("not won", "lost")):
+        if only in (rule.strip() for rule in query.where):
+            notes.append(f"only games the Knicks {words} were looked at, so this is not a record")
     if query.rows == "team_games" and "opponent" in query.group:
         notes.append("wins and margins here are the Knicks' against each team, not its own record")
     return facts, lines + [f"  Note: {note}" for note in notes]
@@ -275,9 +310,64 @@ def _shared(text: str, abouts: Mapping[str, str]) -> str:
     return owners.pop() if len(owners) == 1 else ""
 
 
-def found(plan: Plan, result: Result, current: str) -> Found:
-    units: dict[str, dict[str, Unit]] = {"": {}}
+def _units(plan: Plan, answered: Collection[str]) -> dict[str, dict[str, Unit]]:
+    """Units by query and column. The answer's own names are under ""."""
+    units: dict[str, dict[str, Unit]] = {}
+    for query in plan.queries:
+        source = units.get(query.rows, _SPOKEN)
+        units[query.id] = _SPOKEN | {
+            name: _unit(parse(text), lambda n, s=source: s.get(getattr(n, "id", ""), PLAIN))
+            for name, text in query.select.items()
+        }
+    answer = units[""] = {}
+
+    def known(node: ast.Attribute | ast.Name) -> Unit:
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            return units.get(node.value.id, {}).get(node.attr, PLAIN)
+        return answer.get(getattr(node, "id", ""), PLAIN)
+
+    # A line that could not be worked out was left out of the result.
+    for name in answered:
+        answer[name] = _unit(parse(plan.answer[name]), known)
+    return units
+
+
+def _answers(
+    plan: Plan,
+    result: Result,
+    units: Mapping[str, Unit],
+    abouts: Mapping[str, str],
+    totals: Collection[str],
+    close: Collection[Any],
+) -> tuple[list[Fact], list[str], list[str]]:
     facts: list[Fact] = []
+    lines: list[str] = []
+    plain: list[str] = []
+    for name, value in result.answer.items():
+        text = plan.answer[name]
+        values = value[:MAX_LISTED] if isinstance(value, list) else [value]
+        shown = " and ".join(show(item, units[name], close) for item in values) or "none"
+        if isinstance(value, list | bool) or value is None:
+            lines.append(f"{_words(name)}: {shown}")
+        else:
+            every, whose = text.strip() in totals, _shared(text, abouts)
+            fact = Fact(name, shown, _words(name), (), every, whose, _how(text, plan))
+            facts.append(fact)
+            lines.append(fact.line())
+        plain.append(f"{_words(name)[:1].upper()}{_words(name)[1:]}: {shown}.")
+    return facts, lines, plain
+
+
+def found(plan: Plan, result: Result, current: str) -> Found:
+    units = _units(plan, result.answer.keys())
+
+    def amount(query: str, name: str, difference: float) -> str:
+        unit = units[query].get(name, PLAIN)
+        return show(difference, POINTS if unit == PERCENT else unit)
+
+    compared, pairs = comparisons(plan, result, amount)
+    # Figures that round to the same thing but aren't the same get another decimal.
+    close = {v for a, b in pairs if a != b and show(a, AVERAGE) == show(b, AVERAGE) for v in (a, b)}
     # What he wants is the plan's reading of the question. The tables say what was really counted.
     lines = [f"What he wants to know: {plan.want}"] if plan.want else []
     plain: list[str] = []
@@ -285,56 +375,29 @@ def found(plan: Plan, result: Result, current: str) -> Found:
         claim = plan.claim or "what the fan said"
         lines.append(f'Checked: "{claim}" is {"TRUE" if result.verdict else "FALSE"}.')
         plain.append(f"{claim[:1].upper()}{claim[1:]}: {'yes' if result.verdict else 'no'}.")
-
-    def known(node: ast.Attribute | ast.Name) -> Unit:
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-            return units.get(node.value.id, {}).get(node.attr, PLAIN)
-        return units[""].get(getattr(node, "id", ""), PLAIN)
-
+    facts: list[Fact] = []
     tables: list[str] = []
-    counts: set[str] = set()
     abouts: dict[str, str] = {}
     for query in plan.queries:
-        source = units.get(query.rows, _SPOKEN)
-        units[query.id] = _SPOKEN | {
-            name: _unit(parse(text), lambda n, s=source: s.get(getattr(n, "id", ""), PLAIN))
-            for name, text in query.select.items()
-        }
         table = result.tables[query.id]
         tables.append(f"{query.id}: {_scope(query, table, plan, current)}")
         subject = abouts[query.id] = _about(query, abouts)
-        rows, listed = _rows(query, table, units[query.id], subject)
+        rows, listed = _rows(query, table, units[query.id], subject, close)
         if len(table.rows) == 1 and table.rows[0].get("player"):
             abouts[query.id] = str(table.rows[0]["player"])
         facts += rows
         tables += listed
-        counts |= {fact.tag for fact in rows if fact.total}
-    for name, text in plan.answer.items():
-        if name not in result.answer:
-            continue
-        unit = units[""][name] = _unit(parse(text), known)
-        value = result.answer[name]
-        values = value[:MAX_LISTED] if isinstance(value, list) else [value]
-        shown = " and ".join(show(item, unit) for item in values) or "none"
-        if isinstance(value, list | bool) or value is None:
-            lines.append(f"{_words(name)}: {shown}")
-        else:
-            every = text.strip() in counts
-            facts.append(
-                Fact(
-                    name,
-                    shown,
-                    _words(name),
-                    total=every,
-                    about=_shared(text, abouts),
-                    how=_how(text, plan),
-                )
-            )
-            lines.append(facts[-1].line())
-        plain.append(f"{_words(name)[:1].upper()}{_words(name)[1:]}: {shown}.")
+    tables += [f"Compared: {line}" for line in compared]
+    totals = {fact.tag for fact in facts if fact.total}
+    answers, answer_lines, answer_plain = _answers(plan, result, units[""], abouts, totals, close)
+    facts += answers
+    plain += answer_plain
     if not plan.answer:
         plain += [f"{f.label[:1].upper()}{f.label[1:]}: {f.text}." for f in facts[:MAX_LISTED]]
-    return Found(tuple(facts), (*lines, *tables), " ".join(plain), _cutoffs(plan))
+    sizes = frozenset(n for t in result.tables.values() for n in (t.games, t.counted, t.ranked))
+    return Found(
+        tuple(facts), (*lines, *answer_lines, *tables), " ".join(plain), _cutoffs(plan), sizes
+    )
 
 
 def index(facts: Iterable[Fact]) -> Mapping[str, Fact]:

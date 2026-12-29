@@ -6,6 +6,7 @@ import json
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from keyword import iskeyword
 from typing import Any, Literal
 
 from pydantic import ValidationError
@@ -17,6 +18,7 @@ from app.stats.expressions import PlanError
 from app.stats.plan import Plan, Result, run
 
 ATTEMPTS = 3
+_RETRY = "Return one different, simpler plan."
 MAX_REPLY_CHARS = 400
 Ask = Callable[[list[dict[str, str]]], Awaitable[str]]
 
@@ -43,7 +45,7 @@ the box totals of his own team (team_fga, team_rebounds...) and of the team he f
 - plays: play-by-play in order. team player quarter clock (seconds left in the quarter, so the \
 first play is order ["-clock"]) kind \
 ('shot','free_throw','rebound','turnover','foul','timeout','violation') made three distance \
-points (scored on it) assist (passer's name, None if unassisted) oreb text us them (score \
+at_rim points (scored on it) assist (passer's name, None if unassisted) oreb text us them (score \
 after it) lead_before lead (Knicks margin) clutch (last 5 minutes \
 of the 4th or overtime, within 5). Shot type is in text: has(text,'dunk'), 'layup', 'hook'.
 - league_games: every NBA team's games, only in seasons marked yes below: team opponent, and \
@@ -97,8 +99,14 @@ Rules
 game"). In the playoffs that is the series against them.
 - A share or percent multiplies by 100. Averages are avg(x), per game.
 - misses = fga-fgm. Two-pointers = fgm-threes. Offensive rebound rate = \
-100*sum(oreb)/sum(oreb+opp_dreb). A record needs wins and losses as \
+100*sum(oreb)/sum(oreb+opp_dreb). Team possessions = \
+fga+0.44*fta-oreb+turnovers, for per 100 rates; players have none, so use per36(). A record \
+needs wins and losses as \
 two columns, never subtracted; the 5-2 form is written for you.
+- For how many of something were won, count(won) over all of them, so the sample shows; don't \
+filter to wins.
+- Fan talk: "dropped", "put up" or "went for" is points scored. We "dropped" a game is a loss. \
+"The night we won it all" or a clincher is the last game of that playoff run or series.
 - A month or date without a year: use the season that has it, newest first.
 - Give the figures behind a comparison too, not only its difference, and the sample: count().
 - "Who/which/best" means rank with order and limit, not a hand-picked player. For rates, use \
@@ -118,8 +126,9 @@ games, which players were on the floor together or guarding whom): {"cannot":\
 losing teams need league_games: {"id":"good","rows":"league_games","group":["team"],"select":\
 {"wins":"count(won)"},"having":["100*count(won)/count() > 50"]}, then team_games where \
 "opponent in good.team". In a season without it that part can't be shown, so use other figures.
-- "In the paint" or "at the rim" isn't recorded: use plays with distance <= 8 and say "within 8 \
-feet" in want. Assists are recorded only on makes, so an assisted shot has no percentage.
+- "At the rim" is at_rim in plays (layups, dunks, tips or within 4 feet). "In the paint" isn't \
+recorded: use "at_rim or distance <= 8" and say so in want. Assists are \
+recorded only on makes, so an assisted shot has no percentage.
 - Pure opinion, tactics, a rule, what a term means, who someone is, small talk or off-topic: \
 {"none":true}.
 - He wants a judgment that numbers bear on ("is he washed", "am I overrating him", "did travel \
@@ -222,6 +231,14 @@ def _read(raw: str) -> dict[str, Any]:
         raise PlanError("That was not one JSON object") from exc
     if not isinstance(value, dict):
         raise PlanError("That was not one JSON object")
+    queries = value.get("queries")
+    ids = [q.get("id") for q in queries if isinstance(q, dict)] if isinstance(queries, list) else []
+    # "with" and "without" are natural names, but an expression can't start with a reserved word.
+    if taken := [name for name in ids if isinstance(name, str) and iskeyword(name)]:
+        words = "|".join(taken)
+        text = re.sub(rf"\b({words})\.(?=\w)", r"\1_.", json.dumps(value))
+        text = re.sub(rf'("(?:id|rows)": ")({words})"', r'\1\2_"', text)
+        return json.loads(text)
     return value
 
 
@@ -247,6 +264,19 @@ def _overlooked(plan: Plan, archive: Archive, message: str) -> list[str]:
     return [*dict.fromkeys(name for name in said if name not in used), *sorted(teams)]
 
 
+def _absent(plan: Plan, archive: Archive) -> str:
+    """Players the plan asks about who never appeared in that season."""
+    text = dump(plan.model_copy(update={"want": "", "claim": ""}))
+    pool = sorted({n for season in archive.seasons.values() for n in season.players("all")})
+    named = {m.choices[0] for m in mentions(pool, text) if len(m.choices) == 1}
+    asked = {season for query in plan.queries for season in query.season or [archive.current]}
+    return " ".join(
+        f"{name} has not appeared in a {season} game."
+        for season in sorted(asked)
+        for name in sorted(named - set(archive.seasons[season].players("all")))
+    )
+
+
 def _doubt(found: Outcome, archive: Archive, message: str) -> str:
     """Reasons a plan that ran may still not be what the fan asked. Worth one second look."""
     assert found.plan and found.result
@@ -260,9 +290,8 @@ def _doubt(found: Outcome, archive: Archive, message: str) -> str:
                 for game in archive.seasons[name].team_games
             ]
             span = f" That season runs {min(days)} to {max(days)}." if days else ""
-            return (
-                f"It ran, but nothing matched all of {query.id}'s conditions: {query.where}.{span}"
-            )
+            rules = f"{query.id}'s conditions: {query.where}"
+            return f"It ran, but nothing matched all of {rules}.{span} {found.message}"
     return ""
 
 
@@ -299,19 +328,18 @@ async def investigate(
             if value.get("none"):
                 return Outcome("none", calls=attempt)
             plan = Plan.model_validate(value)
-            found = Outcome(
-                "found", plan, run(plan, archive, partial=attempt == ATTEMPTS), calls=attempt
-            )
+            result = run(plan, archive, partial=attempt == ATTEMPTS)
+            found = Outcome("found", plan, result, _absent(plan, archive), attempt)
             if settled or not (problem := _doubt(found, archive, message)):
                 return found
             settled = found
-            problem += " Fix it, or return the same plan if it is right"
+            problem += " Fix it, or return the same plan if it is right."
         except ValidationError as exc:
-            problem = "That plan failed. " + _problems(exc)
+            problem = f"That plan failed. {_problems(exc)}. {_RETRY}"
         except PlanError as exc:
-            problem = f"That plan failed. {exc}"
+            problem = f"That plan failed. {exc}. {_RETRY}"
         messages += [
             {"role": "assistant", "content": raw},
-            {"role": "user", "content": f"{problem}. Return one different, simpler plan."},
+            {"role": "user", "content": problem},
         ]
     return settled or Outcome("failed", message=problem, calls=ATTEMPTS)

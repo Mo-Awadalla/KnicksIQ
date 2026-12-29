@@ -318,12 +318,30 @@ def _summary(
     return answer, verdict
 
 
+_OPPONENTS = re.compile(r"\bopponent\s+(?:not\s+)?in\s+(\w+)\.")
+
+
+def _refuse_circular_strength(query: Query, earlier: Mapping[str, Query]) -> None:
+    """Beating the Knicks doesn't make a team good, so it can't define who the good teams are."""
+    for name in _OPPONENTS.findall(" ".join([*query.where, *query.select.values()])):
+        source = earlier.get(name)
+        if source is None or source.rows != "team_games" or "opponent" not in source.group:
+            continue
+        rules = " ".join([*source.having, *source.order])
+        if source.having and re.search(r"won|win|loss|margin", rules):
+            raise PlanError(
+                "A team can't be called good or bad by its games against the Knicks. Use "
+                "league_games, or leave that part out where the season has none"
+            )
+
+
 def run(plan: Plan, archive: Archive, *, partial: bool = False) -> Result:
     """`partial` keeps correct tables when only a line summarizing them cannot be worked out."""
     tables: dict[str, Table] = {}
     for query in plan.queries:
         if query.id in tables or query.id in SOURCES:
             raise PlanError(f"Query id {query.id} is already taken")
+        _refuse_circular_strength(query, {q.id: q for q in plan.queries})
         try:
             tables[query.id] = _execute(query, tables, archive)
         except PlanError as exc:

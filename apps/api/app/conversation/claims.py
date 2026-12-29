@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from app.conversation.punctuation import without_em_dashes
 from app.services.player_identity import mentions
-from app.stats.facts import Fact
+from app.stats.facts import TEAM, Fact
 
 _TAG = re.compile(r"\{\{?\s*([A-Za-z][\w.]*)\s*\}?\}")
 _PAIR = re.compile(r"\{\{?\s*([\w.]+)\s*\}?\}\s*[-\u2013]\s*\{\{?\s*([\w.]+)\s*\}?\}")
@@ -53,6 +53,21 @@ _LOSS = re.compile(
     re.I,
 )
 _TWICE = re.compile(r"\b(percentage points)(?: percentage points?)+|%(?: ?%| percent\b)", re.I)
+_TEAM_WORDS = re.compile(
+    r"\b(?:team|knicks|new york|we|us|our|you|your|they|them|their|opponents?|both|each other)\b|"
+    r"\b(?:we|they|you)['\u2019]",
+    re.I,
+)
+_LEAGUE = re.compile(
+    r"\b(?:in|across|around) the (?:league|nba)\b|\bleague[- ](?:worst|best|average|leading|wide)|"
+    r"\btop[- ](?:three|five|ten|\d+)[- ](?:offense|defense|team|in the)\b",
+    re.I,
+)
+_SOLE = re.compile(
+    r"\b(?:the|that's the|it's the) only (?:[\w-]+ ){0,3}(?:play|game|one|time|figure|numbers?)\b"
+    r".*\b(?:I['\u2019]?ve got|I have|on record|in the data|recorded|logged)\b",
+    re.I,
+)
 _MINUTES = re.compile(
     r"\b(?:on|off) the (?:floor|court)\b|\b(?:his|their) minutes\b|\bon[-/ ]off\b", re.I
 )
@@ -62,8 +77,19 @@ _RESULT = (
     r"(?<![\w.]){0}\s?(?:%|\w*\s?(?:points?|pts|rebounds?|boards|assists?|dimes|steals?|blocks?|"
     r"turnovers?|threes|games|wins?|loss(?:es)?|percent|minutes)\b)"
 )
+_NEW_CLAUSE = re.compile(
+    r"[,;:()]|\b(?:and|but|he|his|him|who|while|with|without|than|against|to|from|for|when|if|so|the)\b",
+    re.I,
+)
+_STAT_NEXT = re.compile(
+    r"\s(?:points|pts|rebounds|boards|assists|dimes|steals|blocks|threes)\b", re.I
+)
 _IMAGINED = re.compile(r"\b(?:what if|imagine|suppose)\b", re.I)
 _DENIED = re.compile(r"\b(?:not|no|nope|nah|never|wrong|if|say|instead)\b|n['\u2019]t\b", re.I)
+
+
+# Below this, "11-16" is more likely a mistaken record than a final score.
+SCORE = 60
 
 
 @dataclass(frozen=True)
@@ -82,6 +108,8 @@ class Grounds:
     figures: frozenset[str]
     # The fan's own words. His numbers can be discussed or denied, not confirmed.
     fan: str
+    # Whether this turn looked at other teams' seasons.
+    league: bool = False
 
     def names(self, text: str) -> list[tuple[int, str]]:
         found = mentions(self.people, text)
@@ -125,27 +153,42 @@ def _expand(sentence: str, before: str, facts: Mapping[str, Fact]) -> str:
     return _TWICE.sub(lambda m: m[1] or "%", text)
 
 
-def _misplaced(sentence: str, before: str, grounds: Grounds) -> str:
+def _misplaced(sentence: str, grounds: Grounds) -> str:
     """A true figure given to someone else is still a false statement."""
-    named = grounds.names(sentence)
-    if not named:
-        return ""
-    # "Robinson's my guy. He fouls less than Towns, 2.1 to 3.4" still names the owner.
-    present = {name for _, name in [*named, *grounds.names(before)]}
+    named = [m for m in mentions(grounds.people, sentence) if len(m.choices) == 1]
+    present = {m.choices[0] for m in named}
 
     def wrong(position: int, owners: set[str]) -> bool:
-        before = [name for start, name in named if start < position]
-        return bool(before) and "" not in owners and not owners & present
+        """Only a direct claim counts: "Towns scored 20". Across a pronoun it may still be his."""
+        before = [m for m in named if m.end <= position]
+        if not before or "" in owners or owners & present:
+            return False
+        if TEAM in owners and _TEAM_WORDS.search(sentence):
+            return False
+        return not _NEW_CLAUSE.search(sentence[before[-1].end : position])
 
     for match in _TAG.finditer(sentence):
         fact = grounds.facts[match[1].lower()]
         if wrong(match.start(), {grounds.owner(fact)}):
             return f"{{{fact.tag}}} is {fact.about}'s figure, not anyone else's"
     for match in _NUMBER.finditer(_TAG.sub(lambda m: " " * len(m[0]), sentence)):
+        # A round number can be anyone's, so only a figure right beside its stat is checked.
+        if not _STAT_NEXT.match(sentence[match.end() : match.end() + 14]):
+            continue
         owners = {grounds.owner(f) for f in grounds.facts.values() if f.text == match[0]}
         if owners and match[0] not in digits(grounds.fan) and wrong(match.start(), owners):
             return f"{match[0]} is {' or '.join(sorted(owners))}'s figure, not anyone else's"
     return ""
+
+
+def _proven(number: str, shown: set[float], figures: frozenset[str]) -> bool:
+    """A gap between two figures the fan can see here, or a final score made of two."""
+    left, dash, right = number.partition("-")
+    if dash and left and right:
+        return {left, right} <= figures and min(float(left), float(right)) >= SCORE
+    value = abs(float(number))
+    slack = 0.11 if "." in number else 0.51 if any(n % 1 for n in shown) else 0
+    return any(abs(abs(a - b) - value) <= slack for a in shown for b in shown if a > b)
 
 
 def _fault(sentence: str, before: str, grounds: Grounds) -> str:
@@ -165,6 +208,10 @@ def _fault(sentence: str, before: str, grounds: Grounds) -> str:
     bare = _TAG.sub(" ", sentence)
     if _LEAK.search(bare) or "{" in bare or "}" in bare:
         return "send only what the fan should read, with each tag exactly as given"
+    if used and not grounds.league and _LEAGUE.search(sentence):
+        return "there are no league-wide figures here, so don't rank the Knicks in the league"
+    if _SOLE.search(sentence):
+        return "this list may be cut short, so don't call it the only one"
     quotes = ["".join(quote) for quote in _QUOTE.findall(sentence)]
     if _SPEECH.search(sentence) and any(quote not in grounds.fan for quote in quotes):
         return "nobody can be quoted"
@@ -172,6 +219,9 @@ def _fault(sentence: str, before: str, grounds: Grounds) -> str:
         return ""
     plain = _IDIOM.sub(" ", _SEASON.sub(" ", bare))
     loose = digits(plain) - grounds.figures
+    whole = f"{before} {_TAG.sub(lambda m: facts[m[1].lower()].text, sentence)}"
+    shown = {abs(float(n)) for n in digits(whole) - loose if "-" not in n.lstrip("-")}
+    loose = {n for n in loose if not _proven(n, shown, grounds.figures)}
     results = {n for n in loose if re.search(_RESULT.replace("{0}", re.escape(n)), plain, re.I)}
     # "Your 2 best shooters" counts people. "Scored 2 points" is a result.
     small = {n for n in loose - results if n in {"1", "2", "3", "4", "5"}}
@@ -179,7 +229,7 @@ def _fault(sentence: str, before: str, grounds: Grounds) -> str:
         return f"{', '.join(unknown)} is not a figure you were given. Use a tag or leave it out"
     if results and not _DENIED.search(sentence):
         return f"{', '.join(sorted(results))} is only what the fan said. Don't present it as true"
-    return _misplaced(sentence, before, grounds)
+    return _misplaced(sentence, grounds)
 
 
 def check(draft: str, grounds: Grounds) -> Checked:

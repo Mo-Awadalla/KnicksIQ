@@ -9,7 +9,7 @@ from functools import lru_cache
 from app.services.player_identity import display_names
 from app.stats.archive import Archive, SeasonRows
 from app.stats.expressions import Row
-from app.stats.facts import Fact, listing
+from app.stats.facts import TEAM, Fact, listing
 from app.stats.plan import Plan, run
 
 ROTATION = 11
@@ -139,13 +139,13 @@ def _season(
         )
         for key, (_, cue, words) in _RECORDS.items()
     ]
-    facts += _figures(tables["scoring"].rows[0], _SCORING, prefix, when)
+    facts += _figures(tables["scoring"].rows[0], _SCORING, prefix, when, TEAM)
     clutch = tables["clutch"].rows[0]
     if clutch["shots"]:
         scope = (r"clutch|late|close", "in the clutch")
         made = f"{clutch['made']} of {clutch['shots']}"
         label = f"shots made over {clutch['games']} games"
-        facts.append(Fact(prefix + "clutch_shots", made, label, (scope, *when)))
+        facts.append(Fact(prefix + "clutch_shots", made, label, (scope, *when), about=TEAM))
     rows = tables["players"].rows
     chosen = [r for r in rows if r["player"] in roster] if roster else rows[:ROTATION]
     names = [row["player"] for row in chosen]

@@ -45,7 +45,7 @@ _LEADS = ["lead_q1", "lead_half", "lead_q3"]
 _FLOW = ["ot", "opp_ot", "largest_lead", "largest_deficit", "lead_changes", "run", "opp_run"]
 _PLAY = (
     "team player quarter clock kind made three distance points assist oreb text us them "
-    "lead_before lead clutch"
+    "lead_before lead clutch at_rim"
 ).split()
 _DOUBLES = ("points", "rebounds", "assists", "steals", "blocks")
 FIELDS: dict[str, frozenset[str]] = {
@@ -74,9 +74,16 @@ SHARED = {
 }
 CLUTCH_SECONDS, CLUTCH_MARGIN = 300, 5
 ARC_FEET = 23
+RIM_FEET = 4
+_RIM = re.compile(r"layup|dunk|\btip\b|putback|finger roll|alley", re.I)
 _ASSIST = re.compile(r"\(([^()]+?) (?:\d+ AST|assists?)\)")
 _MISS = re.compile(r"^MISS\b|\bmisses\b|\bblocks\b")
 _PLAYOFF_ID = re.compile(r"004\d\d00(\d)\d(\d)$")
+
+
+def _near(distance: float | None, text: str) -> bool:
+    """One feed leaves the distance off most layups and dunks, so the words count too."""
+    return bool(_RIM.search(text)) or (distance is not None and distance <= RIM_FEET)
 
 
 def seconds(clock: str | None) -> float | None:
@@ -192,6 +199,7 @@ def play_rows(
                 "made": made,
                 "three": three,
                 "distance": event.shot_distance_ft,
+                "at_rim": _near(event.shot_distance_ft, text) if kind == "shot" else None,
                 "points": scored if made else 0,
                 "assist": assist,
                 "oreb": offensive,

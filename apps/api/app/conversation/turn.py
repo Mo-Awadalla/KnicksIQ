@@ -176,9 +176,6 @@ class Turn:
             async def plan(messages: list[dict[str, str]]) -> str:
                 return await self._call(client, config, messages, temperature=0.0)
 
-            async def compose(messages: list[dict[str, str]]) -> str:
-                return await self._call(client, config, messages, temperature=0.7)
-
             outcome = await investigate(plan, data, self.attempt.message, self._asked())
             self._route = outcome.kind
             self._remember(outcome)
@@ -201,6 +198,13 @@ class Turn:
                 sorted({name for past in data.seasons.values() for name in past.players("NYK")}),
                 season.span(),
             )
+
+            async def compose(messages: list[dict[str, str]]) -> str:
+                # A stat answer needs no flair. A take reads better with some.
+                return await self._call(
+                    client, config, messages, temperature=0.7 if opinion else 0.2
+                )
+
             reply, self.corrected = await writer.write(
                 compose, brief, self.attempt.history, self.attempt.message
             )

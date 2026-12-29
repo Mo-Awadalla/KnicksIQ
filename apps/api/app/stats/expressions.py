@@ -17,6 +17,7 @@ from typing import Any
 
 from basketball_core.analytics.calculations import true_shooting_attempts
 
+from app.stats.notation import Tidy
 from app.stats.summaries import REDUCERS, correlation, known, longest, ratio, total
 
 Row = Mapping[str, Any]
@@ -90,9 +91,10 @@ def parse(text: str) -> ast.expr:
     if len(text) > MAX_EXPRESSION_CHARS:
         raise PlanError(f"Expression is longer than {MAX_EXPRESSION_CHARS} characters")
     try:
-        return ast.parse(re.sub(r"\bnull\b", "None", text.strip()), mode="eval").body
+        tree = ast.parse(re.sub(r"\bnull\b", "None", text.strip()), mode="eval")
     except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
         raise PlanError(f"Cannot read expression: {text!r}") from exc
+    return Tidy(_PERCENTS).visit(tree).body
 
 
 def aggregates(node: ast.AST) -> bool:
