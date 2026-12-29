@@ -1,4 +1,4 @@
-import { useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import { Button } from '@ui-sdk/react/button'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu'
@@ -12,12 +12,51 @@ import { Textarea } from '@ui-sdk/react/textarea'
 import { ArrowDown, ArrowUp, MoreHorizontal, Plus, Square } from 'lucide-react'
 
 import type { Conversation } from './controller'
+import { type ArchiveCoverage, archiveCoverage } from './transport'
 
 const starters = [
   'Are we contenders this season?',
   'Give me your most unpopular Knicks take',
   'Quiz me on the season',
 ]
+
+const gameDate = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  timeZone: 'UTC',
+})
+
+function CoverageNote() {
+  const [archive, setArchive] = useState<ArchiveCoverage | null>()
+  useEffect(() => {
+    const controller = new AbortController()
+    const signal = AbortSignal.any([
+      controller.signal,
+      AbortSignal.timeout(15_000),
+    ])
+    void archiveCoverage(signal)
+      .catch(() => null)
+      .then((result) => {
+        if (!controller.signal.aborted) setArchive(result)
+      })
+    return () => controller.abort()
+  }, [])
+
+  if (archive === undefined) return 'Checking game coverage…'
+  if (!archive) return 'Game coverage unavailable. This isn’t a live feed.'
+  const { games, through, play_by_play_games: plays } = archive
+  return (
+    <>
+      {games} {games === 1 ? 'game' : 'games'} through{' '}
+      <time dateTime={through}>{gameDate.format(new Date(through))}</time>
+      {' · '}
+      {plays === 0
+        ? 'Box scores only'
+        : `Play-by-play for ${plays} of ${games}`}
+    </>
+  )
+}
 
 export function Chat({ conversation }: { conversation: Conversation }) {
   const view = useSyncExternalStore(
@@ -38,7 +77,7 @@ export function Chat({ conversation }: { conversation: Conversation }) {
     {
       sending: 'Starting reply…',
       writing: 'Replying…',
-      checking: 'Checking a detail…',
+      checking: 'Checking the answer…',
       stopping: 'Stopping reply…',
       restoring: 'Restoring this tab’s chat…',
       ready: '',
@@ -102,8 +141,8 @@ export function Chat({ conversation }: { conversation: Conversation }) {
               <section className='empty-chat' aria-label='Start a conversation'>
                 <h1>All Knicks. What’s your take?</h1>
                 <p>
-                  Talk about the latest completed games we have, or ask about a
-                  past season.
+                  Ask about a game, compare seasons or argue a take. No live
+                  scores.
                 </p>
                 <div className='starters'>
                   {starters.map((starter) => (
@@ -143,7 +182,11 @@ export function Chat({ conversation }: { conversation: Conversation }) {
                 )}
                 {exchange.reply.status === 'interrupted' && (
                   <p className='reply-note'>
-                    Reply interrupted. You can try again.
+                    {exchange.reply.reason === 'budget'
+                      ? 'The chat limit has been reached. Try again later.'
+                      : exchange.reply.text
+                        ? 'The reply stopped early. Retrying will replace this answer.'
+                        : 'Reply interrupted. You can try again.'}
                   </p>
                 )}
                 {['stopped', 'interrupted'].includes(exchange.reply.status) &&
@@ -243,7 +286,7 @@ export function Chat({ conversation }: { conversation: Conversation }) {
           )}
         </form>
         <p className='composer-note'>
-          A Knicks conversation, not a live news feed.
+          <CoverageNote key={scrollKey} />
         </p>
       </footer>
     </main>

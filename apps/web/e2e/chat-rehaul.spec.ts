@@ -88,6 +88,31 @@ for (const [label, viewport] of [
   })
 }
 
+test('fans can see the date and play coverage of the published games', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await expect(page.locator('time[datetime="2026-01-03"]')).toHaveText(
+    'Jan 3, 2026'
+  )
+  await expect(page.locator('.composer-note')).toContainText('3 games')
+  await expect(page.locator('.composer-note')).toContainText('Box scores only')
+  await expect(textbox(page)).toBeEditable()
+})
+
+test('missing coverage never blocks chat or claims current data', async ({
+  page,
+}) => {
+  await page.route('**/health/ready', (route) => route.abort())
+  await page.goto('/')
+  await expect(page.locator('.composer-note')).toContainText(
+    'Game coverage unavailable'
+  )
+  await textbox(page).fill('What exactly is a fast break?')
+  await expect(button(page, 'Send message')).toBeEnabled()
+  await expect(page.locator('time')).toHaveCount(0)
+})
+
 test('keyboard composition, first-send focus, and utility menu', async ({
   page,
   request,
