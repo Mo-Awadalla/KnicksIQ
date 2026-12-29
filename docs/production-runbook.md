@@ -131,8 +131,30 @@ The job verifies the inactive profile index before committing the new active sea
 box scores, eligible plays and model pointers together. It retains the previous season.
 An unavailable or inconsistent play feed leaves the game with a box score only.
 The job does not generate scouting reports or change the previous season's search aliases.
-Check `coverage.json`, `report.json`, `/health/ready` and a current vs previous comparison.
-Disable the variable to pause publication. To recover a previous release, restore its
+Deploy the API change first (no migration). Confirm that
+`https://api.knicksiq.win/health/ready` includes `archive` for the active release
+before rolling out the workflows. Missing or null coverage is unverified, not a
+pass. Readiness checks availability; they never contact GitHub or decide freshness.
+
+After publication, **Verify hosted archive** compares the current attempt's
+`coverage.json` → `archive` (Knicks season, through date, count and game ID digest)
+to that endpoint. `report.json` must match the hosted version and play count.
+An unchanged date is fine on an off-day. Fewer verified plays than games means
+some games have box scores only. This proves agreement with the observed feed,
+not that the upstream feed itself is current.
+
+Subscribe to Actions failures for both workflows. At 17:15 UTC **Check nightly
+archive observation** requires today's latest scheduled `main` run to have
+completed successfully, including the hosted proof. Manual publications don't
+count. A paused publisher (`RADAR_NIGHTLY_ENABLED` off) still alerts. If GitHub
+stops both schedules, neither can alert; check run history independently.
+
+On failure, inspect the publish log and that attempt's `radar-verification-<run>-<attempt>`
+artifact. Reconcile the active version before retrying any write. To recheck without
+publishing, extract just that artifact and run
+`python -m tools.radar.freshness archive <extracted-root>` (contains one season
+directory). This compares that snapshot to the live API now, not the schedule.
+Check a current vs previous comparison. To recover a previous release, restore its
 matching SQL and profile snapshot together before restarting the schedule.
 
 For a local check, set `DB_URL`, `QDRANT_URL` and `REDIS_URL` to disposable loopback services. Restore the approved archive and its profiles first. Run `uv run --frozen --package knicksiq-worker --extra radar python -m tools.radar.verify`. Verify the direct opponent sample before interpreting the separate group of similar defenses.

@@ -209,7 +209,10 @@ async def publish(
             if chat_source:
                 await lock_release_activation(db)
             await db.execute("SELECT pg_advisory_xact_lock(19779, 1427)")
-            if not (chat_source and remote):
+            # A provisioned archive needs only the nightly role, including in local rehearsals.
+            if not chat_source or (
+                not remote and not await db.fetchval("SELECT to_regclass('radar.embedding_models')")
+            ):
                 await db.execute(Path(__file__).with_name("schema.sql").read_text())
             previous = await db.fetchrow(
                 "SELECT generation,collection,metadata FROM radar.embedding_models "

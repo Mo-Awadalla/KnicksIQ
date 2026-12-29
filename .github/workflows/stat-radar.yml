@@ -16,6 +16,7 @@ jobs:
     timeout-minutes: 25
     env:
       OPENBLAS_NUM_THREADS: '1'
+      RADAR_BUILD: release-artifacts/radar-build-${{ github.run_id }}-${{ github.run_attempt }}
       PGSSLROOTCERT: /etc/ssl/certs/ca-certificates.crt
     steps:
       - uses: actions/checkout@v4
@@ -43,13 +44,16 @@ jobs:
           RADAR_QDRANT_API_KEY: ${{ secrets.RADAR_QDRANT_API_KEY }}
         run: >-
           .venv/bin/python -m tools.radar.refresh --nightly --fetch --publish --publish-chat --remote
-          --source release-artifacts/radar-source --out release-artifacts/radar-build
+          --source release-artifacts/radar-source --out "$RADAR_BUILD"
+      - name: Verify hosted archive
+        run: .venv/bin/python -m tools.radar.freshness archive "$RADAR_BUILD"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: radar-verification-${{ github.run_id }}
+          name: radar-verification-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            release-artifacts/radar-build/*/diagnostics.json
-            release-artifacts/radar-build/*/coverage.json
-            release-artifacts/radar-build/*/report.json
+            ${{ env.RADAR_BUILD }}/*/diagnostics.json
+            ${{ env.RADAR_BUILD }}/*/coverage.json
+            ${{ env.RADAR_BUILD }}/*/report.json
+          if-no-files-found: error
           retention-days: 14

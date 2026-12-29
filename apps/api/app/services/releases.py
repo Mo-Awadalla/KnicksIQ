@@ -47,10 +47,10 @@ async def activate_locked_release(db: AsyncSession | asyncpg.Connection, release
         return False
 
     now = "CURRENT_TIMESTAMP" if sqlite else "statement_timestamp()"
-    supersede = f"UPDATE {table} SET status='superseded', updated_at={now} WHERE status='active'"
-    promote = (
-        f"UPDATE {table} SET status='active', activated_at={now}, updated_at={now} WHERE id={param}"
-    )
+    # The restricted nightly writer owns status and activated_at, not the ORM audit column.
+    audit = f", updated_at={now}" if isinstance(db, AsyncSession) else ""
+    supersede = f"UPDATE {table} SET status='superseded'{audit} WHERE status='active'"
+    promote = f"UPDATE {table} SET status='active', activated_at={now}{audit} WHERE id={param}"
     if isinstance(db, AsyncSession):
         # Populate both rows in the identity map, including a previously active release.
         for sql in (supersede, promote):

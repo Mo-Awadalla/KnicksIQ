@@ -75,6 +75,55 @@ async def _alter(dsn: str, model, **values) -> None:
         await engine.dispose()
 
 
+async def _add_coverage_rows(dsn: str) -> None:
+    from datetime import date
+
+    engine = create_async_engine(dsn)
+    try:
+        async with async_sessionmaker(engine)() as session:
+            session.add(
+                Team(
+                    id="MIA", nba_team_id=1610612748, name="Heat", city="Miami", abbreviation="MIA"
+                )
+            )
+            for status in ("superseded", "staged"):
+                session.add(
+                    DatasetRelease(
+                        version=status,
+                        season="2025-26",
+                        source="readiness-regression",
+                        manifest_sha256=hashlib.sha256(status.encode()).hexdigest(),
+                        status=status,
+                        validation_passed=True,
+                    )
+                )
+            await session.flush()
+            for release, day, home, away, status, data in (
+                (1, 24, "BOS", "NYK", "final", "events_ready"),
+                (1, 25, "NYK", "MIA", "final", "summary_only"),
+                (1, 26, "BOS", "MIA", "final", "analysis_ready"),
+                (1, 27, "NYK", "BOS", "live", "summary_only"),
+                (1, 28, "MIA", "NYK", "scheduled", "summary_only"),
+                (2, 29, "MIA", "NYK", "final", "analysis_ready"),
+                (3, 30, "NYK", "BOS", "final", "analysis_ready"),
+            ):
+                session.add(
+                    Game(
+                        release_id=release,
+                        season="2025-26",
+                        nba_game_id=f"00225000{day}",
+                        game_date=date(2025, 10, day),
+                        home_team_id=home,
+                        away_team_id=away,
+                        status=status,
+                        data_status=data,
+                    )
+                )
+            await session.commit()
+    finally:
+        await engine.dispose()
+
+
 def test_readiness_cli_checks_actual_rows_and_api_database(tmp_path: Path) -> None:
     explicit = os.environ.get("READINESS_TEST_DATABASE_URL")
     if not explicit:
@@ -250,6 +299,36 @@ def test_readiness_cli_checks_actual_rows_and_api_database(tmp_path: Path) -> No
                 asyncio.run(_alter(dsn, DatasetRelease, manifest_sha256="0" * 64))
                 wrong_hash = check("wrong-original-hash", False)
                 assert "manifest sha256" in json.dumps(wrong_hash)
+
+                asyncio.run(_add_coverage_rows(dsn))
+                ready = client.get(base_url + "/health/ready")
+                assert ready.status_code == 200
+                assert ready.json()["data_version"] == VERSION
+                assert ready.json()["archive"] == {
+                    "season": "2025-26",
+                    "through": "2025-10-25",
+                    "games": 3,
+                    "game_ids_sha256": hashlib.sha256(
+                        b"0022500003\n0022500024\n0022500025"
+                    ).hexdigest(),
+                    "play_by_play_games": 2,
+                }
+                asyncio.run(_alter(dsn, Game, status="postponed"))
+                empty = client.get(base_url + "/health/ready")
+                assert empty.status_code == 200
+                assert empty.json()["archive"] == {
+                    "season": "2025-26",
+                    "through": None,
+                    "games": 0,
+                    "game_ids_sha256": hashlib.sha256(b"").hexdigest(),
+                    "play_by_play_games": 0,
+                }
+                asyncio.run(_alter(dsn, DatasetRelease, validation_passed=False))
+                unvalidated = client.get(base_url + "/health/ready")
+                assert unvalidated.status_code == 503
+                assert unvalidated.json()["archive"] is None
+                assert unvalidated.json()["data_version"] is None
+                assert unvalidated.json()["required_failures"] == ["active_release"]
     finally:
         if process is not None:
             process.terminate()

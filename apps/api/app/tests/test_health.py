@@ -27,6 +27,7 @@ async def test_ready_distinguishes_disabled_optional_services(client, monkeypatc
     response = await client.get("/health/ready")
 
     assert response.status_code == 200
+    assert response.json()["archive"] is None
     assert response.json()["optional_dependencies"] == {
         "qdrant": "disabled",
         "redis": "disabled",
@@ -82,8 +83,6 @@ async def test_missing_release_schema_returns_not_ready(client):
 
     class MissingSchema:
         async def execute(self, statement):
-            if str(statement) == "SELECT 1":
-                return None
             raise RuntimeError("dataset_releases table missing")
 
     async def unavailable_db():
@@ -96,4 +95,5 @@ async def test_missing_release_schema_returns_not_ready(client):
     finally:
         app.dependency_overrides.clear()
     assert response.status_code == 503
+    assert response.json()["archive"] is None
     assert "postgres" in response.json()["required_failures"]

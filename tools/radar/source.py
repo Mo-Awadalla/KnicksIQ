@@ -9,6 +9,8 @@ from collections import defaultdict
 from datetime import date
 from pathlib import Path
 
+from basketball_core.archive_coverage import archive_coverage
+
 from tools.radar.source_downloads import fetch
 
 __all__ = ["fetch", "load_season", "load_matchups", "coverage"]
@@ -375,7 +377,8 @@ def coverage(directory: Path, season: str, rows: list[dict], matchups: list[dict
     _year(season)
     team_rows = [r for r in rows if r["entity_type"] == "team"]
     games = {r["game_id"] for r in team_rows}
-    nyk_games = {r["game_id"] for r in team_rows if r["team_id"] == "NYK"}
+    nyk_dates = {r["game_id"]: r["game_date"] for r in team_rows if r["team_id"] == "NYK"}
+    nyk_games = nyk_dates.keys()
     matchup_games = {r["game_id"] for r in matchups}
     sums = defaultdict(int)
     for row in rows:
@@ -407,6 +410,7 @@ def coverage(directory: Path, season: str, rows: list[dict], matchups: list[dict
         playoff_games=len({r["game_id"] for r in team_rows if r["phase"] == "playoffs"}),
         matchup_rows=len(matchups),
         nyk_games=len(nyk_games),
+        archive=archive_coverage(season, max(nyk_dates.values(), default=None), nyk_games),
         matchup_games=len(matchup_games),
         missing_matchup_games=sorted(nyk_games - matchup_games),
         dates=[min(r["game_date"] for r in rows), max(r["game_date"] for r in rows)]
