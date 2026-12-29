@@ -11,7 +11,6 @@ from app.models.player import Player
 from app.services.analyst_scope import window_games
 from app.services.evidence_contracts import ToolResult
 from app.services.query_resolution import ResolvedQuery
-from basketball_core import RECONCILED_BOX_SOURCE
 from basketball_core.analytics.calculations import aggregate_rows, count_double_doubles
 from basketball_core.analytics.registry import STAT_REGISTRY
 
@@ -45,11 +44,7 @@ def metric_id_for(stat: str) -> str:
 
 
 def complete_appearances(tools: AnalystTools, game: Game) -> bool:
-    # The nightly importer reconciles team minutes and totals, then omits zero-minute rows.
-    return (
-        tools.release.validation_passed
-        and tools.release.source == game.source_name == RECONCILED_BOX_SOURCE
-    )
+    return tools.release.validation_passed and game.id in tools.complete_boxes
 
 
 def observed_appearances(

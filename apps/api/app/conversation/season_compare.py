@@ -30,7 +30,6 @@ from app.conversation.result_values import result_claim
 from app.conversation.season_request import _years
 from app.models.dataset_release import DatasetRelease
 from app.services.analyst_citations import requested_sources
-from app.services.analyst_context import load_archive
 from app.services.analyst_tools import AnalystTools
 from app.services.evidence_contracts import VerifiedClaim
 from app.services.query_comparison_specs import MONTH_NAMES
@@ -413,9 +412,9 @@ async def compare_seasons(
             scopes[index] = scope
         tools = AnalystTools(db, release, question, release.season, {})
         tools.request_id = request_id
-        games, tools.rows, tools.conferences = await load_archive(db, release)
+        await tools.load_population()
         tools.games = [
-            game for game in games if game.status == "final" and game.home_score != game.away_score
+            g for g in tools.games if g.status == "final" and g.home_score != g.away_score
         ]
         tools.scope = scope
         if player_ids:

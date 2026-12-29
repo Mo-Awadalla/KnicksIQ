@@ -4,13 +4,14 @@ from datetime import date
 
 import httpx
 import pytest
-from app.models.box_score import PlayerGameStat, TeamGameStat
+from app.models.box_score import PeriodScore, PlayerGameStat, TeamGameStat
 from app.models.game import Game
+from app.models.player import Player
 from app.tests.support.chat_client import runtime, state, token
 from app.tests.test_chat_fan_journeys import exchange
 from app.tests.test_chat_measure_set_http import seed_measure_sets
-from sqlalchemy import delete, update
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy import delete, select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 __all__ = ["runtime"]
 
@@ -74,6 +75,64 @@ async def test_unknown_participation_cannot_decide_a_rank(runtime, ask):
     assert "missing" in leader.lower() and "led the Knicks" not in leader, leader
     game = await ask(best)
     assert "enough data" in game and "missing" in game.lower(), game
+
+
+async def test_reconciled_playing_time_distinguishes_a_missing_row_from_a_dnp(runtime, ask):
+    question = "Rank Brunson and Towns by points per game this season, highest to lowest."
+    engine = create_async_engine(runtime.url)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db, db.begin():
+            game = (await db.scalars(select(Game).where(Game.nba_game_id == "analytics-2"))).one()
+            await db.execute(delete(PlayerGameStat).where(PlayerGameStat.game_id == game.id))
+            teammates = (
+                await db.scalars(
+                    select(Player.id)
+                    .where(Player.full_name.not_in(["Jalen Brunson", "Karl-Anthony Towns"]))
+                    .limit(4)
+                )
+            ).all()
+            towns = (
+                await db.scalars(select(Player.id).where(Player.full_name == "Karl-Anthony Towns"))
+            ).one()
+            for pid, points in zip([towns, *teammates], [17, 25, 30, 20, 20], strict=True):
+                db.add(
+                    PlayerGameStat(
+                        release_id=game.release_id,
+                        game_id=game.id,
+                        player_id=pid,
+                        team_id="NYK",
+                        points=points,
+                        starter=True,
+                        minutes=48,
+                        plus_minus=12,
+                    )
+                )
+            for period in range(1, 5):
+                db.add(
+                    PeriodScore(
+                        release_id=game.release_id,
+                        game_id=game.id,
+                        team_id="NYK",
+                        period=period,
+                        points=28,
+                    )
+                )
+        ranked = await ask(question)
+        assert "Highest to lowest" in ranked and "25.0 (2 appearances)" in ranked, ranked
+        # The same point totals cannot establish complete participation in overtime.
+        async with async_sessionmaker(engine)() as db, db.begin():
+            db.add(
+                PeriodScore(
+                    release_id=game.release_id,
+                    game_id=game.id,
+                    team_id="NYK",
+                    period=5,
+                    points=0,
+                )
+            )
+        assert "enough data" in await ask(question)
+    finally:
+        await engine.dispose()
 
 
 async def test_scheduled_game_is_not_a_missing_box_or_an_appearance(runtime, ask):

@@ -70,14 +70,20 @@ class AnalystTools:
         self.retrieval_traces: list[dict[str, Any]] = []
         self.request_id: str | None = None
         self.games: list[Game] = []
+        self.complete_boxes: set[int] = set()
         self.rows: list[tuple[PlayerGameStat, Player]] = []
         self.scope: ResolvedQuery | None = None
         self.conferences: dict[str, str] = {}
         self.referential = bool(REFERENTIAL_ASK.search(normalize_text(question)))
         self.different = bool(re.search(r"\bdifferent player\b", question, re.I))
 
+    async def load_population(self) -> None:
+        self.games, self.rows, self.conferences, self.complete_boxes = await load_archive(
+            self.db, self.release
+        )
+
     async def prepare(self) -> None:
-        self.games, self.rows, self.conferences = await load_archive(self.db, self.release)
+        await self.load_population()
         prior = prior_scope(self.state, version=self.release.version, rows=self.rows)
         q = normalize_text(self.question)
         followup = bool(
