@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import Callable
 from contextlib import aclosing
+from time import monotonic
 from typing import Any
 
 import httpx
@@ -58,8 +59,11 @@ class Turn:
         )
         self.text = ""
         self.quality = Quality()
+        self._route: str | None = None
+        self._first_content_ms: float | None = None
 
     async def run(self) -> None:
+        self._started = monotonic()
         status, reason, fenced = "interrupted", "unavailable", False
         generation = max(1.0, self.settings.analyst_deadline_seconds - GENERATION_MARGIN_SECONDS)
         try:
@@ -113,6 +117,11 @@ class Turn:
         logger.info(
             "conversation.turn",
             command_id=request_id,
+            route=self._route,
+            evidence_available=bool(self.desk.facts),
+            evidence_count=len(self.desk.facts),
+            first_content_ms=self._first_content_ms,
+            finalization_ms=round((monotonic() - self._started) * 1000, 3),
             outcome=outcome,
             reason=reason if status == "interrupted" else None,
             calls=q.calls,
@@ -142,6 +151,8 @@ class Turn:
         await self.store.checkpoint(self.attempt, self.text + chunk)
         self.text += chunk
         self.emit("delta", {"request_id": self.attempt.request_id, "text": chunk})
+        if self._first_content_ms is None:
+            self._first_content_ms = round((monotonic() - self._started) * 1000, 3)
 
     async def _generate(self) -> tuple[str, str]:
         settings = self.settings
@@ -172,8 +183,10 @@ class Turn:
             interpret,
         )
         if isinstance(plan, str):
+            self._route = "direct"
             await self._publish(plan)
             return "complete", ""
+        self._route = plan.route
         messages = plan.messages
         refs = self.desk.answer_refs
         async with httpx.AsyncClient(
