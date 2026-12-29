@@ -136,11 +136,30 @@ def _gap(
     if op.yes_no and first not in {high.name, low.name}:
         return None
     difference = _amount(high.value - low.value, measure)
+    verdict = _verdict(op.yes_no, first == winner.name)
+    gap = f"{difference} {_unit(measure)}"
     if spec.axes:
-        lead = f"{winner.name}, {'lower' if op.lower else 'higher'} by"
-    else:
-        lead = f"{winner.name} {'trailed' if op.lower else 'led'} by"
-    return f"{_verdict(op.yes_no, first == winner.name)}{lead} {difference} {_unit(measure)}."
+        basis = {"average": "average", "total": "total"}.get(measure.mode, "rate")
+        direction = "lower" if op.lower else "higher"
+        return f"{verdict}{winner.name}, the {basis} was {gap} {direction}."
+    return f"{verdict}{winner.name} {'trailed' if op.lower else 'led'} by {gap}."
+
+
+def _split_details(rows: list[_Row], measure: Measure, subject: str, scope: ResolvedQuery) -> str:
+    """State shared context once, keeping each value beside its own denominator."""
+    if measure.mode not in {"average", "total"} or measure.key in SHOTS:
+        return " ".join(r.claim.statement for r in rows)
+    season = rows[0].claim.season
+    context = _label(Population("", scope), season)
+    player = rows[0].claim.subject_id != "team:NYK"
+    verb = "averaged" if measure.mode == "average" else "had"
+    unit = _unit(measure) if measure.mode == "average" else f"total {_unit(measure)}"
+    parts = []
+    for row in rows:
+        label = row.name[0].lower() + row.name[1:]
+        sample = sample_label(row.claim.sample_size or 0, player)
+        parts.append(f"{_amount(row.value, measure)} {unit} {label} ({sample})")
+    return f"{subject} {verb} {' and '.join(parts)} in the {context}."
 
 
 def _ranking(op: ResultOperation, rows: list[_Row]) -> str:
@@ -334,6 +353,13 @@ def result_claim(
             return None
         if not spec.axes:
             details = _list(rows, measure, scopes[rows[0].claim.season])
+        elif operation.kind == "gap" and spec.axes != ("phase",):
+            subject_id = rows[0].claim.subject_id
+            assert subject_id
+            subject = (
+                "The Knicks" if subject_id == "team:NYK" else roster[int(subject_id.split(":")[1])]
+            )
+            details = _split_details(rows, measure, subject, scopes[rows[0].claim.season])
         else:
             details = " ".join(r.claim.statement for r in rows)
     if not lead:

@@ -260,6 +260,8 @@ async def test_a_season_followup_carries_the_population_not_specific_game_ids(ru
             0,
         )
         assert choice.lower().startswith("away") and "10.0 points per game" in choice, choice
+        assert choice.count("Jalen Brunson") == choice.count("2026-27") == 1, choice
+        assert choice.count("1 appearance") == 2 and "26.0" in choice and "36.0" in choice
 
 
 async def test_the_gap_between_declines_and_the_lowest_named_shooter(runtime):

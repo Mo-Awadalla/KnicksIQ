@@ -61,7 +61,8 @@ def fan_request(message: str) -> FanRequest:
     if len(parts) == 2:
         # A requested measurement and a judgment are independent obligations, in either order.
         for question, decision in (parts, parts[::-1]):
-            if not _DECISION.search(normalize_text(decision)):
+            ask = normalize_text(decision)
+            if _EVIDENCE_ASK.search(ask) or not _DECISION.search(ask):
                 continue
             q = normalize_text(question)
             if (
