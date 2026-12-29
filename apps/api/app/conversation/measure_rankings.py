@@ -3,9 +3,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from app.conversation.measure_calculation import METRIC_LABELS, Population, sample_label
+from app.conversation.measure_calculation import (
+    METRIC_LABELS,
+    Population,
+    final_games,
+    sample_label,
+)
 from app.conversation.measure_request import Measure, mode_for
-from app.services.analyst_player_stats import METRICS, leaderboard, player_threshold
+from app.services.analyst_player_stats import (
+    METRICS,
+    complete_appearances,
+    leaderboard,
+    player_threshold,
+)
 from app.services.analyst_tools import AnalystTools
 from app.services.evidence_contracts import VerifiedClaim
 from app.services.query_operations import normalize_text
@@ -50,7 +60,35 @@ def rank(
             "aggregation": mode,
         }
     )
-    result = leaderboard(tools, ranking, mode)
+    # A missing row for another contender can change the winner just as easily
+    # as a missing row for the apparent leader. Reconciled games omit DNPs.
+    games = final_games(tools, ranking)
+    if not games:
+        return None
+    required = {game.id for game in games if not complete_appearances(tools, game)}
+    if required:
+        pool = {game.id for game in games}
+        counts: dict[int, int] = {}
+        for row, _ in tools.rows:
+            if row.game_id in pool:
+                counts[row.player_id] = counts.get(row.player_id, 0) + (row.game_id in required)
+        missing = sum(len(required) - count for count in counts.values())
+        if missing:
+            claim = tools.claim(
+                subject="team:NYK",
+                metric="player_box_coverage",
+                value=missing,
+                unit="missing player box scores",
+                games=games,
+                evidence=[tools.receipt(game) for game in games],
+                statement="I can't verify the leader because player box scores are missing.",
+                scope=ranking,
+                sample=len(games),
+                denominator=None,
+            )
+            return Ranking([claim], ranking, {}, None)
+    selected = ranking.model_copy(update={"game_ids": [game.id for game in games]})
+    result = leaderboard(tools, selected, mode)
     if not result.claims:
         return None
     ids = []

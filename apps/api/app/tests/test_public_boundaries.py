@@ -17,18 +17,10 @@ async def test_supported_release_version_survives_followup(client, length):
         release.version = version
         await db.commit()
     desk = FactDesk("2025-26", {}, 6000, "release-boundary-initial")
-    try:
-        first = await desk.lookup("What was the Knicks record this season?")
-        assert first["status"] == "found"
-        state = desk.persisted_state()
-        assert state["release"] == version
-    finally:
-        await desk.close()
+    first = await desk.lookup("What was the Knicks record this season?")
+    assert first["status"] == "found"
+    state = desk.persisted_state()
+    assert state["release"] == version
     followup = FactDesk("2025-26", state, 6000, "release-boundary-followup")
-    try:
-        assert (await followup.lookup("What was the Knicks record this season?"))[
-            "status"
-        ] == "found"
-        assert followup.persisted_state()["release"] == version
-    finally:
-        await followup.close()
+    assert (await followup.lookup("What was the Knicks record this season?"))["status"] == "found"
+    assert followup.persisted_state()["release"] == version

@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, date, datetime
 
 import httpx
@@ -6,8 +7,9 @@ from app.models.dataset_release import DatasetRelease
 from app.models.game import Game
 from app.models.player import Player
 from app.services.releases import activate_release
-from app.tests.support.chat_client import plan, runtime, text_call, token
+from app.tests.support.chat_client import packet, plan, release, runtime, state, text_call, token
 from app.tests.test_chat_fan_journeys import exchange, seed
+from app.tests.test_chat_population_http import lookup
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -69,6 +71,45 @@ async def add_current_year(url):
         await engine.dispose()
 
 
+async def promote_next_season(url):
+    engine = create_async_engine(url)
+    try:
+        async with async_sessionmaker(engine)() as db, db.begin():
+            staged = await db.scalar(
+                select(DatasetRelease).where(DatasetRelease.version == "new-2027-28")
+            )
+            assert staged
+            await activate_release(db, staged)
+    finally:
+        await engine.dispose()
+
+
+async def test_turn_pins_its_evidence_during_cutover_but_next_turn_sees_new_games(runtime):
+    await add_current_year(runtime.url)
+    question = "What is Brunson averaging in points this season?"
+    request = lookup(question, 0)
+    request["steps"].insert(0, {"gate": "cutover"})
+    finish = {"steps": [{"lookup_refs": True}, {"data": packet(finish="stop")}, {"data": "[DONE]"}]}
+    await plan(runtime, [request, finish])
+    async with httpx.AsyncClient(
+        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
+    ) as client:
+        headers = token()
+        async with asyncio.TaskGroup() as group:
+            reply = group.create_task(exchange(client, headers, "Is Brunson washed?", 0))
+            try:
+                async with asyncio.timeout(10):
+                    while not (await state(runtime))["active"]:
+                        await asyncio.sleep(0.01)
+                await promote_next_season(runtime.url)
+            finally:
+                await release(runtime, "cutover")
+        first, revision = reply.result()
+        assert "34.0" in first and "2026-27" in first and "35.0" not in first, first
+        second, _ = await exchange(client, headers, question, revision)
+        assert "35.0" in second and "2027-28" in second and "34.0" not in second, second
+
+
 async def test_opinions_switch_to_the_newly_published_release_without_a_restart(runtime):
     await add_current_year(runtime.url)
     first = "Brunson is averaging 34.0 points."
@@ -79,16 +120,7 @@ async def test_opinions_switch_to_the_newly_published_release_without_a_restart(
     ) as client:
         question = "is Brunson washed?"
         assert (await exchange(client, token(), question, 0))[0] == first
-        engine = create_async_engine(runtime.url)
-        try:
-            async with async_sessionmaker(engine)() as db, db.begin():
-                staged = await db.scalar(
-                    select(DatasetRelease).where(DatasetRelease.version == "new-2027-28")
-                )
-                assert staged
-                await activate_release(db, staged)
-        finally:
-            await engine.dispose()
+        await promote_next_season(runtime.url)
         assert (await exchange(client, token(), question, 0))[0] == second
 
 

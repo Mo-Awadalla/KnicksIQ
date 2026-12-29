@@ -198,10 +198,7 @@ async def test_private_retrieval_failure_is_unavailable(client, monkeypatch):
         await seed_record(db)
     monkeypatch.setattr(AnalystTools, "execute", AsyncMock(side_effect=RuntimeError("controlled")))
     desk = FactDesk("2025-26", {}, 6000, "lookup-failure")
-    try:
-        result = await desk.lookup("What was their record?")
-        assert result["status"] == "unavailable"
-        assert "facts" not in result
-        assert "controlled" not in result["message"]
-    finally:
-        await desk.close()
+    result = await desk.lookup("What was their record?")
+    assert result["status"] == "unavailable"
+    assert "facts" not in result
+    assert "controlled" not in result["message"]

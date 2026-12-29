@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from collections import Counter
+from typing import TYPE_CHECKING
 
 from app.conversation.season_facts import PlayerSeason, SeasonFacts, season_facts
-from app.conversation.season_request import published
 from app.conversation.stat_sheet import Line, Sheet
-from app.core.db import AsyncSessionLocal
 from app.core.logging import get_logger
 from sqlalchemy.exc import SQLAlchemyError
+
+if TYPE_CHECKING:
+    from app.conversation.facts import FactDesk
 
 ROTATION = 10
 logger = get_logger("knicksiq.conversation")
@@ -82,11 +84,11 @@ def build_sheet(now: SeasonFacts, last: SeasonFacts | None) -> Sheet:
     )
 
 
-async def latest_sheet() -> Sheet | None:
-    """Pin the two published seasons together, including for a subsequent clutch question."""
+async def latest_sheet(desk: FactDesk) -> Sheet | None:
+    """Use the same published seasons as the turn's lookups and clutch questions."""
     try:
-        async with AsyncSessionLocal() as db:
-            releases = sorted(await published(db), key=lambda r: r.season, reverse=True)
+        async with desk.snapshot() as (db, pinned):
+            releases = sorted(pinned, key=lambda r: r.season, reverse=True)
             if not releases:
                 return None
             now = await season_facts(db, releases[0])

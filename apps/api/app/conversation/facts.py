@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -101,7 +103,6 @@ class FactDesk:
         self._team_aliases()
         self._references: dict[tuple[str, str], str] = {}
         self.lookups = 0
-        self._session: AsyncSession | None = None
         self._releases: tuple[DatasetRelease, ...] | None = None
 
     def persisted_state(self, shown: set[str] | None = None) -> dict[str, Any]:
@@ -112,35 +113,28 @@ class FactDesk:
             self._topic,
         )
 
-    async def close(self) -> None:
-        if self._session is not None:
-            session, self._session = self._session, None
-            await session.close()
-
-    async def _open(self) -> tuple[AsyncSession, tuple[DatasetRelease, ...]]:
-        if self._session is None:
-            self._session = AsyncSessionLocal()
-        if self._releases is None:
-            self._releases = await published(self._session)
-        return self._session, self._releases
+    @asynccontextmanager
+    async def snapshot(self) -> AsyncIterator[tuple[AsyncSession, tuple[DatasetRelease, ...]]]:
+        """Pin immutable release identities once per turn, not a connection across model calls."""
+        async with AsyncSessionLocal() as db:
+            if self._releases is None:
+                self._releases = await published(db)
+            yield db, self._releases
 
     async def season_context(self, message: str) -> tuple[str, tuple[PlayerSeason, ...]]:
         try:
-            db, releases = await self._open()
-            plan = resolve_seasons(releases, message, self.state)
-            if plan.releases:
+            async with self.snapshot() as (db, releases):
+                plan = resolve_seasons(releases, message, self.state)
+                if not plan.releases:
+                    return plan.message, ()
                 release = plan.releases[0]
                 self.season = release.season
                 text, self._topic, players = await team_context(db, release, message)
                 prefix = await season_context_prefix(db, release, releases[0].season)
                 return prefix + text, players
-            return plan.message, ()
         except SQLAlchemyError as exc:
             logger.warning("conversation.roster_unavailable", error_type=type(exc).__name__)
-        finally:
-            await self.close()
-            self._releases = None
-        return "", ()
+            return "", ()
 
     def _alias(self, alias: str, identity: str) -> None:
         normalized = normalize_text(alias)
@@ -204,7 +198,13 @@ class FactDesk:
             return {"status": "error", "error": "invalid arguments: a question is required"}
         self.lookups += 1
         try:
-            session, releases = await self._open()
+            return await self._lookup(question, request)
+        except Exception as exc:
+            logger.warning("conversation.lookup_failed", error_type=type(exc).__name__)
+            return UNAVAILABLE
+
+    async def _lookup(self, question: str, request: Request | None) -> dict[str, Any]:
+        async with self.snapshot() as (session, releases):
             if not releases:
                 return UNAVAILABLE
             operation = request if isinstance(request, ResultOperation) else None
@@ -276,11 +276,6 @@ class FactDesk:
             if result is None:
                 result = await lookup_result(tools, request_id=self.request_id)
             return await self._publishable(tools, result)
-        except Exception as exc:
-            logger.warning("conversation.lookup_failed", error_type=type(exc).__name__)
-            await self.close()
-            self._releases = None
-            return UNAVAILABLE
 
     async def _publishable(self, tools: AnalystTools, result: ToolResult) -> dict[str, Any]:
         grouped = grouped_claim(tools, result, self.state)

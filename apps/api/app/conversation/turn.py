@@ -90,7 +90,6 @@ class Turn:
         request_id = self.attempt.request_id
         try:
             async with asyncio.timeout(FINALIZE_SECONDS):
-                await self.desk.close()
                 if fenced:
                     raise Fenced()
                 snapshot = await self.store.settle(

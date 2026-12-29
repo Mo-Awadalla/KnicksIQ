@@ -127,17 +127,14 @@ async def season_brief(db: AsyncSession, release: DatasetRelease) -> list[Publis
 
 async def brief_facts(desk: FactDesk, message: str) -> list[dict[str, str]]:
     try:
-        db, releases = await desk._open()
-        plan = resolve_seasons(releases, message, desk.state)
-        if not plan.releases:
-            return []
-        desk.season = plan.releases[0].season
-        claims = await season_brief(db, plan.releases[0])
+        async with desk.snapshot() as (db, releases):
+            plan = resolve_seasons(releases, message, desk.state)
+            if not plan.releases:
+                return []
+            desk.season = plan.releases[0].season
+            claims = await season_brief(db, plan.releases[0])
     except SQLAlchemyError:
         return []
-    finally:
-        await desk.close()
-        desk._releases = None
     return [{"ref": ref, "text": c.text} for c in claims if (ref := desk._register(c))]
 
 

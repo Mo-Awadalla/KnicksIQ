@@ -5,12 +5,17 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import Any
 
-from app.conversation.measure_calculation import Population, _label, calculate, sample_label
+from app.conversation.measure_calculation import (
+    Population,
+    _label,
+    calculate,
+    measured_value,
+    sample_label,
+)
 from app.conversation.measure_request import SHOTS, Measure, MeasureSet
 from app.conversation.publication import PublishedClaim
-from app.conversation.season_facts import average, season_facts
+from app.conversation.season_facts import LeagueRate, average, season_facts
 from app.services.analyst_tools import AnalystTools
 from app.services.evidence_contracts import VerifiedClaim
 
@@ -38,22 +43,18 @@ def _name(measure: Measure) -> str:
     return measure.key.replace("_", " ")
 
 
-def _value(claim: VerifiedClaim, measure: Measure) -> Any:
-    if claim.eligibility.get("box_scores", claim.sample_size) != claim.sample_size:
-        return None
-    assert isinstance(claim.value, dict)
-    value = claim.value[f"{measure.key}:{measure.mode}"]["value"]
-    return value["percent"] if isinstance(value, dict) else value
-
-
 def _comparison(
-    measure: Measure, value: float, baseline: float | None, name: str, above: bool | None
+    measure: Measure,
+    value: float,
+    baseline: LeagueRate | float | None,
+    name: str,
+    above: bool | None,
 ) -> str:
     label = _name(measure)
     rate = f"{value:.1f}% on {label}" if measure.key in SHOTS else f"{value:.1f}% {label}"
     if baseline is None:
         return f"{rate}. I can't verify the {name} average for those games"
-    delta = value - baseline
+    delta = value - (baseline.percent if isinstance(baseline, LeagueRate) else baseline)
     verdict = ""
     if above is not None:
         verdict = "Yes. " if (delta > 0 if above else delta < 0) else "No. "
@@ -62,9 +63,10 @@ def _comparison(
     direction = "above" if delta > 0 else "below"
     gap = f"{abs(delta):.1f}" if abs(delta) >= 0.05 else "less than 0.1"
     unit = "point" if gap == "1.0" else "points"
+    displayed = baseline.display if isinstance(baseline, LeagueRate) else baseline
     return (
         f"{verdict}{rate}, {gap} percentage {unit} {direction} "
-        f"the {name} average of {baseline:.1f}%"
+        f"the {name} average of {displayed:.1f}%"
     )
 
 
@@ -72,15 +74,19 @@ def _share(measures: tuple[Measure, ...], players: list[VerifiedClaim], team: Ve
     parts = []
     for measure in measures:
         label = _name(measure)
-        total = _value(team, measure)
-        if total is None or any(
-            not p.sample_size or p.eligibility.get("missing_box_scores") for p in players
-        ):
+        total = measured_value(team, measure)
+        value: float | None = 0
+        for player in players:
+            part = measured_value(player, measure)
+            if part is None:
+                value = None
+                break
+            value += part
+        if total is None or value is None:
             parts.append(f"I can't verify the share of Knicks {label} without all the box scores")
         elif not total:
             parts.append(f"The share is undefined with zero Knicks {label}")
         else:
-            value = sum(_value(p, measure) for p in players)
             share = average(100 * value, total)
             parts.append(f"{share:.1f}% of Knicks {label} ({value} of {total})")
     return "; ".join(parts)
@@ -90,13 +96,13 @@ def _result(
     calc: Calculation,
     claim: VerifiedClaim,
     team: VerifiedClaim | None,
-    league: Mapping[str, float],
+    league: Mapping[str, LeagueRate],
 ) -> str:
     if not claim.sample_size:
         return "No observed appearances" if claim.subject_id != "team:NYK" else "No recorded games"
     if calc.kind == "ratio":
         numerator, denominator = calc.measures
-        first, second = _value(claim, numerator), _value(claim, denominator)
+        first, second = measured_value(claim, numerator), measured_value(claim, denominator)
         if first is None or second is None:
             return "I can't verify the ratio without complete box scores"
         if not second:
@@ -106,22 +112,28 @@ def _result(
     parts = []
     for measure in calc.measures:
         label = _name(measure)
-        value = _value(claim, measure)
+        value = measured_value(claim, measure)
         if value is None:
-            if claim.eligibility.get("box_scores", claim.sample_size) != claim.sample_size:
+            if claim.eligibility.get("missing_box_scores"):
+                parts.append(f"I can't verify {label} without complete player box scores")
+            elif claim.eligibility.get("box_scores", claim.sample_size) != claim.sample_size:
                 parts.append(f"I can't verify {label} without complete team box scores")
             else:
                 parts.append(f"No attempts on {label}, so there's no rate to compare")
         elif calc.kind == "per36":
-            minutes = _value(claim, _MINUTES)
-            parts.append(f"{average(36 * value, minutes):.1f} {label} per 36 minutes")
+            minutes = measured_value(claim, _MINUTES)
+            if minutes:
+                parts.append(f"{average(36 * value, minutes):.1f} {label} per 36 minutes")
+            else:
+                parts.append(f"I can't verify {label} per 36 minutes without minutes played")
         elif calc.kind == "league":
             baseline = league.get(_LEAGUE_STATS.get(measure.key, ""))
             parts.append(_comparison(measure, value, baseline, "league", calc.above))
         else:
             assert team is not None
-            baseline = _value(team, measure)
-            parts.append(_comparison(measure, value, baseline, "Knicks", calc.above))
+            parts.append(
+                _comparison(measure, value, measured_value(team, measure), "Knicks", calc.above)
+            )
     return "; ".join(parts)
 
 
@@ -150,7 +162,7 @@ async def rates(
     spec = calc.inputs()
     claims = await calculate(tools, spec, populations, player_ids)
     teams: list[VerifiedClaim] = []
-    league: Mapping[str, float] = {}
+    league: Mapping[str, LeagueRate] = {}
     if calc.kind in {"team", "share", "combined_share"}:
         # Season shares include team games the player missed. A window specifically
         # defined by his appearances, however, selects exactly those game IDs for both.
@@ -162,7 +174,7 @@ async def rates(
             ]
         teams = await calculate(tools, spec, groups, [])
     elif calc.kind == "league" and any(_league_scope(pop) for pop in populations):
-        league = (await season_facts(tools.db, tools.release)).league
+        league = (await season_facts(tools.db, tools.release)).league_rates
     names = {player.id: player.full_name for _, player in tools.rows}
     sentences = []
     count = len(populations)

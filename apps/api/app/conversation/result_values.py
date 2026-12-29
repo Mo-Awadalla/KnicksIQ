@@ -10,7 +10,7 @@ from itertools import groupby
 from operator import attrgetter
 from typing import Any
 
-from app.conversation.measure_calculation import Population, _label, sample_label
+from app.conversation.measure_calculation import Population, _label, measured_value, sample_label
 from app.conversation.measure_request import SHOTS, Measure, MeasureSet
 from app.conversation.publication import PublishedClaim, record_margin
 from app.conversation.result_math import ResultOperation
@@ -70,14 +70,6 @@ class _Row:
     claim: VerifiedClaim
 
 
-def _value(claim: VerifiedClaim, measure: Measure) -> float | None:
-    assert isinstance(claim.value, dict)
-    raw = claim.value[f"{measure.key}:{measure.mode}"]["value"]
-    if isinstance(raw, dict):
-        raw = raw.get("percent")
-    return raw if isinstance(raw, int | float) else None
-
-
 def _unit(measure: Measure) -> str:
     if measure.mode == "percentage":
         return "percentage points"
@@ -102,7 +94,7 @@ def window_difference(spec: MeasureSet, claims: list[VerifiedClaim]) -> str:
     if len(spec.measures) != 1 or len(claims) != 2:
         return ""
     measure = spec.measures[0]
-    recent, prior = (_value(claim, measure) for claim in claims)
+    recent, prior = (measured_value(claim, measure) for claim in claims)
     if recent is None or prior is None:
         return ""
     if recent == prior:
@@ -309,7 +301,7 @@ def result_claim(
                 field, labels, _ = _SPLITS[axis]
                 key = claim.season_type if axis == "phase" else claim.filters[field]
                 name = labels.get(key, "") if key else ""
-        value = _value(claim, measure)
+        value = measured_value(claim, measure)
         if value is None:
             missing = True
             break

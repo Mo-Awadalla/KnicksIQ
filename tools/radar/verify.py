@@ -259,21 +259,16 @@ async def verify() -> None:
         assert old.candidates and all(c.fact_family != "profile_drift" for c in old.candidates)
         settings.analyst_radar_enabled = True
         desk = FactDesk(season, {}, 6000, "diagnostic")
-        try:
-            report["discovery"] = await desk.lookup(question)
-            facts = report["discovery"]["facts"]
-            assert facts and all("15" in f["text"] and "regular-season" in f["text"] for f in facts)
-            found = await desk.lookup("How does Brunson handle Boston's defense?")
-            texts = [f["text"] for f in found["facts"]]
-            assert "BOS alone" in texts[0] and "4 appearances" in texts[0]
-            assert "plus six" in texts[1] and str(matchup["pooled"][0]["games"]) in texts[1]
-            report["matchup_answer"] = texts
-            exact = await desk.lookup(
-                "How many points did Jalen Brunson score on October 26, 2025?"
-            )
-            assert "37 points" in exact["facts"][0]["text"]
-        finally:
-            await desk.close()
+        report["discovery"] = await desk.lookup(question)
+        facts = report["discovery"]["facts"]
+        assert facts and all("15" in f["text"] and "regular-season" in f["text"] for f in facts)
+        found = await desk.lookup("How does Brunson handle Boston's defense?")
+        texts = [f["text"] for f in found["facts"]]
+        assert "BOS alone" in texts[0] and "4 appearances" in texts[0]
+        assert "plus six" in texts[1] and str(matchup["pooled"][0]["games"]) in texts[1]
+        report["matchup_answer"] = texts
+        exact = await desk.lookup("How many points did Jalen Brunson score on October 26, 2025?")
+        assert "37 points" in exact["facts"][0]["text"]
     print(json.dumps(report, indent=2, allow_nan=False))
 
 

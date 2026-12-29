@@ -7,7 +7,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, Literal, get_args
 
-from app.conversation.measure_calculation import Population, calculate
+from app.conversation.measure_calculation import Population, calculate, final_games, measured_value
 from app.conversation.measure_request import COUNTS, SHOTS, Measure, MeasureSet, mode_for
 from app.conversation.team_selection import team_selection
 from app.models.box_score import PlayerGameStat, TeamGameStat
@@ -212,9 +212,8 @@ def monthly_request(q: str) -> bool:
 
 def _buckets(tools: AnalystTools, base: ResolvedQuery, unit: str) -> dict[str, list[int]]:
     buckets: dict[str, list[int]] = defaultdict(list)
-    for game in tools.selected_games(base):
-        if game.status == "final" and game.home_score != game.away_score:
-            buckets[game.game_date.isoformat()[: 7 if unit == "month" else 10]].append(game.id)
+    for game in final_games(tools, base):
+        buckets[game.game_date.isoformat()[: 7 if unit == "month" else 10]].append(game.id)
     return buckets
 
 
@@ -368,12 +367,20 @@ async def select_games(
     buckets = _buckets(tools, base, unit)
     groups = [Population(label, base, frozenset(ids)) for label, ids in buckets.items()]
     claims = await calculate(tools, spec, groups, base.player_ids)
-    field = f"{metric}:{spec.measures[0].mode}"
-    scored = [
-        (c.value[field]["value"], c, g.label)
-        for c, g in zip(claims, groups, strict=True)
-        if isinstance(c.value, dict) and c.value[field]["value"] is not None
-    ]
+    scored = []
+    for claim, group in zip(claims, groups, strict=True):
+        value = measured_value(claim, spec.measures[0])
+        if value is None:
+            if (
+                base.player_ids
+                and not claim.sample_size
+                and not claim.eligibility.get("missing_box_scores")
+            ):
+                # A verified DNP isn't an eligible game or an unknown score.
+                continue
+            text = f"There isn't enough data to rank those {unit}s. {claim.statement}"
+            return Selection(base, spec, [claim.model_copy(update={"statement": text})], {})
+        scored.append((value, claim, group.label))
     if not scored:
         return None
     best = (min if re.search(r"\b(?:lowest|worst|fewest)\b", q) else max)(v for v, _, _ in scored)

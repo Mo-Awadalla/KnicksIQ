@@ -163,7 +163,7 @@ async def test_undefined_ratio_and_unavailable_benchmarks_are_not_other_stats(ru
     )
 
 
-async def test_league_comparison_checks_direction_and_does_not_borrow_a_different_scope(runtime):
+async def _seed_league(runtime, *, close_rates=False):
     if not runtime.url.startswith("postgresql"):
         pytest.skip("Published league projections require PostgreSQL")
     await seed_measure_sets(runtime.url)
@@ -185,8 +185,49 @@ async def test_league_comparison_checks_direction_and_does_not_borrow_a_differen
                 "('2025-26','1','2026-01-01','regular','team','NYK','NYK','BOS',240,"
                 "111,90,45,20,5,20,16,10,20,22,14,3,4,16)"
             )
+            if close_rates:
+                await db.execute(
+                    update(PlayerGameStat)
+                    .where(PlayerGameStat.field_goals_attempted == 12)
+                    .values(three_pointers_made=3, three_pointers_attempted=9)
+                )
+                await db.execute(
+                    update(PlayerGameStat)
+                    .where(PlayerGameStat.field_goals_attempted == 6)
+                    .values(three_pointers_made=2, three_pointers_attempted=5)
+                )
+                await db.exec_driver_sql(
+                    "UPDATE radar.game_stats SET "
+                    "points=CASE WHEN team_id='NYK' THEN 111 ELSE 101 END, "
+                    "fg3a=CASE WHEN team_id='NYK' THEN 71 ELSE 70 END, "
+                    "fg3m=CASE WHEN team_id='NYK' THEN 25 ELSE 24 END"
+                )
     finally:
         await engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        # 51 / 63.52 vs 212 / 390.8: 26.04198 points, not 80.28967 - 54.2.
+        (
+            "Was Towns' true shooting percentage above league average this season?",
+            ("Yes", "80.3%", "26.0 percentage points above", "54.2%"),
+        ),
+        # 8 / 23 vs 49 / 141: both display as 34.8%, but rounding the league flips the verdict.
+        (
+            "Was Towns' three point percentage above league average this season?",
+            ("Yes", "34.8%", "less than 0.1 percentage points above", "league"),
+        ),
+    ],
+)
+async def test_league_gap_uses_unrounded_rates(runtime, question, expected):
+    await _seed_league(runtime, close_rates=True)
+    await _direct(runtime, [(question, expected)])
+
+
+async def test_league_comparison_checks_direction_and_does_not_borrow_a_different_scope(runtime):
+    await _seed_league(runtime)
     await _direct(
         runtime,
         [

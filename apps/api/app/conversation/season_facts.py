@@ -77,6 +77,19 @@ class PlayerSeason:
         return self.starts * 2 > self.games
 
 
+class LeagueRate(NamedTuple):
+    numerator: int
+    denominator: float
+
+    @property
+    def percent(self) -> float:
+        return 100 * self.numerator / self.denominator
+
+    @property
+    def display(self) -> float:
+        return average(100 * self.numerator, self.denominator)
+
+
 @dataclass(frozen=True)
 class SeasonFacts:
     release_id: int
@@ -84,9 +97,14 @@ class SeasonFacts:
     season: str
     games: tuple[Final, ...]
     players: tuple[PlayerSeason, ...]
-    league: Mapping[str, float]
+    league_rates: Mapping[str, LeagueRate]
     against_winners: Record | None
     roster_revision: datetime | None
+
+    @cached_property
+    def league(self) -> Mapping[str, float]:
+        """Display values shared by season briefs and draft verification."""
+        return {key: rate.display for key, rate in self.league_rates.items()}
 
     @property
     def complete(self) -> bool:
@@ -208,7 +226,7 @@ async def _load(
     )
     games = tuple(Final._make(row) for row in rows)
     players = await _players(db, release.id, games) if games else ()
-    league: dict[str, float] = {}
+    league: dict[str, LeagueRate] = {}
     record = None
     if generation:
         totals = await db.execute(
@@ -223,9 +241,9 @@ async def _load(
         if count:
             record = Record(won, count - won)
         if tried:
-            league["three_pct"] = average(100 * made, tried)
+            league["three_pct"] = LeagueRate(made, tried)
         if fga or fta:
-            league["ts"] = average(100 * points, true_shooting_attempts(fga, fta))
+            league["ts"] = LeagueRate(points, true_shooting_attempts(fga, fta))
     return SeasonFacts(
         release.id, release.version, release.season, games, players, league, record, revision
     )

@@ -4,8 +4,10 @@ from dataclasses import dataclass
 
 from app.conversation.measure_request import SHOTS, Measure, MeasureSet
 from app.models.box_score import PlayerGameStat, TeamGameStat
+from app.models.game import Game
 from app.services.analyst_player_stats import observed_appearances
 from app.services.analyst_provenance import team_stat_projection
+from app.services.analyst_scope import window_games
 from app.services.analyst_team_splits import capture_row_evidence
 from app.services.analyst_tools import AnalystTools
 from app.services.evidence_contracts import VerifiedClaim
@@ -30,6 +32,27 @@ _RESULT_LABELS = {"win_percentage": "win", "loss_percentage": "loss"}
 _SCORE_MEASURES = frozenset(
     {"points", "points_allowed", "margin", "record", "games", *_RESULT_LABELS}
 )
+
+
+def measured_value(claim: VerifiedClaim, measure: Measure) -> float | None:
+    """Only a fully observed measure can be an operand; zero is a valid value."""
+    if not claim.sample_size or claim.eligibility.get("missing_box_scores"):
+        return None
+    if (
+        measure.key not in _SCORE_MEASURES
+        and claim.subject_id
+        and claim.subject_id.startswith("team:")
+        and claim.eligibility.get("box_scores") != claim.sample_size
+    ):
+        return None
+    assert isinstance(claim.value, dict)
+    field = claim.value.get(f"{measure.key}:{measure.mode}")
+    if not field or not field["denominator"]:
+        return None
+    value = field["value"]
+    if isinstance(value, dict):
+        value = value.get("percent")
+    return value if isinstance(value, int | float) else None
 
 
 def sample_label(count: int, player: bool) -> str:
@@ -124,6 +147,18 @@ def _value(
     return f"{total:g} total {label}", total, count
 
 
+def final_games(tools: AnalystTools, scope: ResolvedQuery) -> list[Game]:
+    """A scheduled game must not consume a slot in a first/last games window."""
+    team_window = scope.relative_game_count and not scope.player_window
+    pool = scope.model_copy(update={"relative_game_count": None}) if team_window else scope
+    games = [
+        game
+        for game in tools.selected_games(pool)
+        if game.status == "final" and game.home_score != game.away_score
+    ]
+    return window_games(games, scope) if team_window else games
+
+
 async def calculate(
     tools: AnalystTools, spec: MeasureSet, populations: list[Population], player_ids: list[int]
 ) -> list[VerifiedClaim]:
@@ -131,10 +166,8 @@ async def calculate(
     groups = [
         {
             game.id: game
-            for game in tools.selected_games(pop.scope)
-            if game.status == "final"
-            and game.home_score != game.away_score
-            and (pop.selection is None or game.id in pop.selection)
+            for game in final_games(tools, pop.scope)
+            if pop.selection is None or game.id in pop.selection
         }
         for pop in populations
     ]
@@ -221,6 +254,9 @@ async def calculate(
                 statement = (
                     f"{heading}: {'; '.join(stats)} ({sample_label(count, pid is not None)})."
                 )
+            missing = coverage.get("missing_box_scores")
+            if isinstance(missing, int):
+                statement += f" Player box scores missing for {sample_label(missing, False)}."
             claims.append(
                 tools.claim(
                     subject=subject,

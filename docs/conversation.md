@@ -104,14 +104,16 @@ owner cannot publish: its next checkpoint or settlement is fenced.
    drafts are not logged, persisted or shown to the user.
    Settlement preserves every emitted character, including trailing whitespace.
 6. Prose and tool calls may share a provider round. Every tool call ID gets one
-   result. Lookups run sequentially on the attempt's one database session;
-   unknown tools, invalid arguments and excess calls get explicit errors.
+   result. The first archive read pins the published versions for the entire reply.
+   A nightly update takes effect on the next turn, never between a season summary
+   and a lookup supporting it. Reads release their connections before generation.
+   Unknown tools, invalid arguments and excess calls get explicit errors.
 7. Bounds: 6 provider calls, 2 tool rounds, 3 lookups per round, 600 output
    tokens per call, 4,000 reply characters, `ANALYST_INPUT_TOKENS` bytes of
    persona, history and message, `ANALYST_EVIDENCE_TOKENS` bytes of facts, and a
    generation deadline 3 seconds inside `ANALYST_DEADLINE_SECONDS`.
-8. Finalization has 5 seconds inside the lease to close the database session and
-   `SETTLE`. A lost acknowledgement yields `recovery`/`outcome_unknown`; the next
+8. Finalization has 5 seconds inside the lease to `SETTLE`.
+   A lost acknowledgement yields `recovery`/`outcome_unknown`; the next
    read establishes the outcome.
 
 Private quality data (calls, tool rounds, lookups, gate violations,

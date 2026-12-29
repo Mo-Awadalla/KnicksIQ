@@ -170,13 +170,13 @@ def _transition(now: Topic | None, message: str, sheet: Sheet | None) -> Topic |
 
 
 async def _subject(
-    message: str, history: tuple[Exchange, ...], has_play: bool
+    desk: FactDesk, message: str, history: tuple[Exchange, ...], has_play: bool
 ) -> tuple[Topic, Sheet | None]:
     message = message.replace("\u2019", "'")
     subject = _transition(None if history else "open", message, None)
     if subject in ("play", "stat", "lesson"):
         return subject, None
-    sheet = await latest_sheet()
+    sheet = await latest_sheet(desk)
     if not sheet:
         return "open", None
     if subject:
@@ -259,7 +259,7 @@ async def plan(
     subject, sheet = (
         ("open", None)
         if request.premise or intent
-        else await _subject(message, history, bool(previous))
+        else await _subject(desk, message, history, bool(previous))
     )
     if (
         last
@@ -296,7 +296,7 @@ async def plan(
             normalized,
         )
     ):
-        subject, sheet = "team", await latest_sheet()
+        subject, sheet = "team", await latest_sheet(desk)
     brief = []
     if subject == "clutch" and sheet:
         sheet = await clutch_sheet(sheet)
