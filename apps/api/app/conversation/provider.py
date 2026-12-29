@@ -5,7 +5,7 @@ import json
 import re
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Literal
 
 import httpx
@@ -19,18 +19,12 @@ from app.evaluation.spend_bound import SpendError
 logger = get_logger("knicksiq.conversation.provider")
 MAX_STREAM_BYTES = 1_048_576
 MAX_EVENT_BYTES = 65_536
-MAX_TOOL_CALLS = 16
-MAX_TOOL_ARGUMENT_CHARS = 4_096
 _LINE_BREAK = re.compile(r"\r\n|\r|\n")
 
 ProviderFailure = Literal[
     "http_status", "protocol", "too_large", "truncated", "upstream_error", "transport", "guard"
 ]
 OUTPUT_TOKENS_PER_CALL = 600
-# One correction per private draft or structured decision. A streamed reply can only
-# continue its already public prefix; preserve its separate recovery allowance.
-PRIVATE_ATTEMPTS = 2
-STREAM_CONTINUATIONS = 2
 
 
 class ProviderError(Exception):
@@ -41,17 +35,8 @@ class ProviderError(Exception):
 
 
 @dataclass
-class ToolCallDraft:
-    index: int
-    id: str = ""
-    name: str = ""
-    arguments: str = ""
-
-
-@dataclass
 class Completion:
     finish: str | None = None
-    tool_calls: list[ToolCallDraft] = field(default_factory=list)
     usage: dict[str, Any] | None = None
     terminal_received: bool = False
 
@@ -118,32 +103,6 @@ class _Events:
         self.data.append(value)
 
 
-def _merge_tool_calls(completion: Completion, deltas: Any) -> None:
-    if not isinstance(deltas, list):
-        raise ProviderError("protocol")
-    for delta in deltas:
-        if not isinstance(delta, dict) or not isinstance(delta.get("index", 0), int):
-            raise ProviderError("protocol")
-        index = delta.get("index", 0)
-        draft = next((call for call in completion.tool_calls if call.index == index), None)
-        if draft is None:
-            if len(completion.tool_calls) >= MAX_TOOL_CALLS:
-                raise ProviderError("too_large")
-            draft = ToolCallDraft(index=index)
-            completion.tool_calls.append(draft)
-        if isinstance(delta.get("id"), str):
-            draft.id = delta["id"][:128]
-        function = delta.get("function") or {}
-        if not isinstance(function, dict):
-            raise ProviderError("protocol")
-        if isinstance(function.get("name"), str):
-            draft.name = (draft.name + function["name"])[:128]
-        if isinstance(function.get("arguments"), str):
-            draft.arguments += function["arguments"]
-            if len(draft.arguments) > MAX_TOOL_ARGUMENT_CHARS:
-                raise ProviderError("too_large")
-
-
 def _packet(completion: Completion, packet: Any) -> str:
     if not isinstance(packet, dict):
         raise ProviderError("protocol")
@@ -160,8 +119,6 @@ def _packet(completion: Completion, packet: Any) -> str:
     delta = choice.get("delta") or {}
     if not isinstance(delta, dict):
         raise ProviderError("protocol")
-    if delta.get("tool_calls") is not None:
-        _merge_tool_calls(completion, delta["tool_calls"])
     finish = choice.get("finish_reason")
     if isinstance(finish, str) and finish:
         completion.finish = finish
@@ -197,20 +154,16 @@ IGNORED_HOSTS = ["fireworks"]
 
 
 def request_body(
-    config: ProviderConfig, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None
+    config: ProviderConfig, messages: list[dict[str, Any]], temperature: float = 0.7
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
         "model": config.model,
         "messages": messages,
         "stream": True,
         "stream_options": {"include_usage": True},
-        "temperature": 0.7,
+        "temperature": temperature,
         "max_tokens": config.max_tokens,
     }
-    if tools:
-        body["tools"] = tools
-        body["tool_choice"] = "auto"
-        body["parallel_tool_calls"] = True
     if "openrouter.ai" in config.base_url:
         body["provider"] = {
             "allow_fallbacks": True,

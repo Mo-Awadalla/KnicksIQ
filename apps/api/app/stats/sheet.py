@@ -1,0 +1,166 @@
+"""The season at a glance, for opinions. Built from the same rows as every other answer."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from functools import lru_cache
+
+from app.services.player_identity import display_names
+from app.stats.archive import Archive, SeasonRows
+from app.stats.expressions import Row
+from app.stats.facts import Fact, listing
+from app.stats.plan import Plan, run
+
+ROTATION = 11
+Wording = Mapping[str, tuple[str, str, str]]
+_RECORDS = {
+    "record": ("True", ""),
+    "home": ("home", "at home"),
+    "road": ("not home", "on the road"),
+    "close": ("abs(margin) <= 5", "in games decided by five or fewer"),
+    "blowouts": ("abs(margin) >= 10", "in games decided by ten or more"),
+    "last10": ("games_ago <= 10", "in the last 10"),
+}
+_PLAYER = {
+    "points": ("avg(points)", "", "points a game"),
+    "rebounds": ("avg(rebounds)", "", "rebounds a game"),
+    "assists": ("avg(assists)", "", "assists a game"),
+    "steals": ("avg(steals)", "", "steals a game"),
+    "turnovers": ("avg(turnovers)", "", "turnovers a game"),
+    "minutes": ("avg(minutes)", "", "minutes a game"),
+    "three_pct": ("pct(threes, threes_att)", "%", "from three"),
+    "three_att": ("avg(threes_att)", "", "threes attempted a game"),
+    "ts": ("ts()", "%", "true shooting"),
+    "plus_minus": ("avg(plus_minus)", "", "plus-minus a game"),
+}
+_SCORING = {
+    "scored": ("avg(points)", "", "points a game"),
+    "allowed": ("avg(opp_points)", "", "points allowed a game"),
+    "margin": ("avg(margin)", "", "point margin a game"),
+    "assists": ("avg(assists)", "", "team assists a game"),
+    "rebounds": ("avg(rebounds)", "", "team rebounds a game"),
+    "opp_rebounds": ("avg(opp_rebounds)", "", "opponent rebounds a game"),
+    "turnovers": ("avg(turnovers)", "", "team turnovers a game"),
+    "three_pct": ("pct(threes, threes_att)", "%", "team shooting from three"),
+    "opp_three_pct": ("pct(opp_threes, opp_threes_att)", "%", "opponents from three"),
+}
+
+
+def _plan(season: str) -> Plan:
+    records = {
+        f"{key}_{side}": f"count({'won' if side == 'w' else 'not won'} and ({rule}))"
+        for key, (rule, _) in _RECORDS.items()
+        for side in "wl"
+    }
+    clutch = "clutch and kind == 'shot' and team == 'NYK'"
+    return Plan.model_validate(
+        {
+            "queries": [
+                {
+                    "id": "team",
+                    "rows": "team_games",
+                    "season": season,
+                    "select": records | {"games": "count()"},
+                },
+                {
+                    "id": "scoring",
+                    "rows": "team_games",
+                    "season": season,
+                    "select": {key: rule for key, (rule, _, _) in _SCORING.items()},
+                },
+                {
+                    "id": "clutch",
+                    "rows": "plays",
+                    "season": season,
+                    "select": {
+                        "made": f"count(made and {clutch})",
+                        "shots": f"count({clutch})",
+                        "games": "distinct(date, clutch)",
+                    },
+                },
+                {
+                    "id": "players",
+                    "rows": "player_games",
+                    "season": season,
+                    "group": "player",
+                    "select": {"total": "sum(minutes)", "games": "count()"}
+                    | {"starts": "count(starter)"}
+                    | {key: rule for key, (rule, _, _) in _PLAYER.items()},
+                    "order": "-total",
+                },
+            ]
+        }
+    )
+
+
+def _figures(row: Row, wording: Wording, prefix: str, when: str) -> list[Fact]:
+    return [
+        Fact(prefix + key, f"{row[key]:.1f}{unit}", label + when)
+        for key, (_, unit, label) in wording.items()
+        if row[key] is not None
+    ]
+
+
+@dataclass(frozen=True)
+class Sheet:
+    facts: tuple[Fact, ...]
+    text: str
+
+
+def _season(
+    archive: Archive, season: str, when: str, roster: list[str] | None
+) -> tuple[list[Fact], list[str], list[str]]:
+    # "s27." cannot be mistaken for a figure calculated for this message.
+    prefix = f"s{season[-2:]}."
+    tables = run(_plan(season), archive).tables
+    team: Row = tables["team"].rows[0]
+    if not team["games"]:
+        return [], [], []
+    facts = [
+        Fact(
+            prefix + key,
+            f"{team[f'{key}_w']}-{team[f'{key}_l']}" + (f" {scope}" if scope else "") + when,
+        )
+        for key, (_, scope) in _RECORDS.items()
+    ]
+    facts += _figures(tables["scoring"].rows[0], _SCORING, prefix, when)
+    clutch = tables["clutch"].rows[0]
+    if clutch["shots"]:
+        made = f"{clutch['made']} of {clutch['shots']}"
+        scope = f"in the clutch over {clutch['games']} games"
+        facts.append(Fact(prefix + "clutch_shots", f"{made} {scope}{when}", "shots made"))
+    rows = tables["players"].rows
+    chosen = [r for r in rows if r["player"] in roster] if roster else rows[:ROTATION]
+    names = [row["player"] for row in chosen]
+    lines = [f"Team: {listing(facts)}."]
+    for row, short in zip(chosen, display_names(names), strict=True):
+        key = prefix + "".join(c for c in short.lower() if c.isalnum())
+        mine = [
+            Fact(f"{key}.games", str(row["games"]), "games" + when),
+            Fact(f"{key}.starts", str(row["starts"]), "starts" + when),
+            *_figures(row, _PLAYER, f"{key}.", when),
+        ]
+        facts += mine
+        lines.append(f"{row['player']}: {listing(mine)}.")
+    return facts, lines, names
+
+
+@lru_cache(maxsize=4)
+def _build(now: SeasonRows, before: SeasonRows | None) -> Sheet:
+    seasons = {rows.season: rows for rows in (now, before) if rows}
+    archive = Archive(seasons, now.season)
+    facts, lines, roster = _season(archive, now.season, "", None)
+    text = [f"This season, {now.season} regular season so far.", *lines]
+    if before:
+        old, old_lines, _ = _season(archive, before.season, " last season", roster)
+        facts += old
+        text += [f"Last season, {before.season} regular season.", *old_lines]
+    return Sheet(tuple(facts), "\n".join(text))
+
+
+def sheet(archive: Archive) -> Sheet:
+    """Published rows never change, so one build serves every request for that release."""
+    earlier = sorted(season for season in archive.seasons if season < archive.current)
+    before = archive.seasons[earlier[-1]] if earlier else None
+    return _build(archive.seasons[archive.current], before)

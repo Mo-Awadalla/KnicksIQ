@@ -1,0 +1,306 @@
+"""A calculation plan: a few composable queries over archive rows, then arithmetic on them.
+
+The plan's author chooses what to count. This module does the counting, and reports the games
+behind every table so a reader can see what was counted.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.stats.expressions import (
+    PlanError,
+    Row,
+    Scope,
+    aggregates,
+    finite,
+    group_value,
+    parse,
+    result_value,
+    row_value,
+)
+
+MAX_TIES = 8
+Phase = Literal["regular", "playoffs", "combined"]
+# Every ordered query says where each row finished. Equal values share a place.
+PLACE = "place"
+SOURCES = ("player_games", "team_games", "plays", "league_games")
+_NO_VERDICT = "The verdict must be a true or false comparison"
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Take(_Strict):
+    """A run of consecutive games, counted per player when the rows are players."""
+
+    first: int | None = Field(default=None, ge=1)
+    last: int | None = Field(default=None, ge=1)
+    skip: int = Field(default=0, ge=0)
+
+    def __call__(self, rows: Sequence[Row]) -> Sequence[Row]:
+        if self.last:
+            end = len(rows) - self.skip
+            return rows[max(0, end - self.last) : max(0, end)]
+        return rows[self.skip : self.skip + self.first if self.first else None]
+
+
+def _many(value: Any) -> Any:
+    return (value,) if isinstance(value, str) else () if value is None else value
+
+
+class Query(_Strict):
+    id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,23}$")
+    rows: str
+    season: tuple[str, ...] = ()
+    phase: Phase = "regular"
+    side: str | None = None
+    where: tuple[str, ...] = ()
+    take: Take | None = None
+    group: tuple[str, ...] = ()
+    select: dict[str, str] = Field(min_length=1, max_length=16)
+    having: tuple[str, ...] = ()
+    order: tuple[str, ...] = ()
+    limit: int | None = Field(default=None, ge=1)
+
+    lists = field_validator("season", "where", "group", "having", "order", mode="before")(_many)
+
+
+class Plan(_Strict):
+    want: str = Field(default="", max_length=400)
+    # The statement the verdict tests, in words, so true and false cannot swap places.
+    claim: str = Field(default="", max_length=300)
+    queries: tuple[Query, ...] = Field(min_length=1, max_length=6)
+    answer: dict[str, str] = Field(default_factory=dict, max_length=12)
+    verdict: str | None = None
+    # He also wants a view, not only the figures.
+    opinion: bool = False
+
+
+@dataclass
+class Table:
+    columns: tuple[str, ...]
+    rows: list[Row]
+    # Archive rows and games that survived the filters, before any limit.
+    counted: int = 0
+    games: int = 0
+    notes: list[str] = field(default_factory=list)
+
+    def values(self) -> dict[str, list[Any]]:
+        return {name: [row[name] for row in self.rows] for name in self.columns}
+
+
+@dataclass
+class Result:
+    tables: dict[str, Table]
+    answer: dict[str, Any]
+    verdict: bool | None
+
+
+class Archive(Protocol):
+    """Published rows. Every source is chronological."""
+
+    current: str
+
+    def rows(self, source: str, season: str, phase: Phase, side: str) -> Sequence[Row]: ...
+
+    def fields(self, source: str) -> frozenset[str]: ...
+
+    def opposing(self, conditions: Sequence[str], seasons: Sequence[str]) -> bool: ...
+
+    def shared(self, source: str) -> frozenset[str]: ...
+
+    def missing(self, source: str, season: str, phase: Phase) -> str | None: ...
+
+    def resolver(self, seasons: Iterable[str], side: str) -> Callable[[str, str], str]: ...
+
+
+def _true(rows: Iterable[Row], conditions: Sequence[Callable[[Row], Any]]) -> list[Row]:
+    return [row for row in rows if all(condition(row) for condition in conditions)]
+
+
+def _unknown(rows: Sequence[Row], used: set[str]) -> list[str]:
+    """A field the archive lacks for some games must not pass for a zero."""
+    notes = []
+    for name in sorted(used):
+        games = {row["date"] for row in rows if row.get(name) is None and "date" in row}
+        if games:
+            notes.append(f"{name} is not recorded for {len(games)} of these games")
+    return notes
+
+
+def _direction(item: str) -> tuple[str, bool]:
+    """ "-x" and "x desc" both mean largest first."""
+    text = item.strip()
+    reverse = text.startswith("-")
+    text = text.removeprefix("-")
+    head, _, tail = text.rpartition(" ")
+    if tail.lower() in {"asc", "desc"}:
+        return head, reverse or tail.lower() == "desc"
+    return text, reverse
+
+
+def _ordered(rows: list[Row], order: Sequence[tuple[str, bool]], scope: Scope) -> list[Row]:
+    values = []
+    for text, reverse in reversed(order):
+        value = row_value(text, scope)
+        known = [row for row in rows if value(row) is not None]
+        known.sort(key=value, reverse=reverse)
+        rows = known + [row for row in rows if value(row) is None]
+        values.append(value)
+    placed: list[Row] = []
+    for i, row in enumerate(rows, 1):
+        key = [value(row) for value in values]
+        tied = placed and [value(placed[-1]) for value in values] == key
+        placed.append({**row, PLACE: placed[-1][PLACE] if tied else i})
+    return placed
+
+
+def _limited(rows: list[Row], query: Query) -> tuple[list[Row], list[str]]:
+    limit = query.limit
+    if limit is None or len(rows) <= limit:
+        return rows, []
+    end = limit
+    if query.order:
+        # A tie for the last place is part of the answer.
+        edge = rows[limit - 1][PLACE]
+        while end < min(len(rows), limit + MAX_TIES) and rows[end][PLACE] == edge:
+            end += 1
+    return rows[:end], [f"{end - limit} more tied for the last place"] if end > limit else []
+
+
+def _source(
+    query: Query, tables: Mapping[str, Table], archive: Archive
+) -> tuple[Sequence[Row], frozenset[str], Callable[[str, str], str], list[str]]:
+    if query.rows in tables:
+        table = tables[query.rows]
+        return table.rows, frozenset(table.columns), archive.resolver((), "all"), []
+    if query.rows not in SOURCES:
+        raise PlanError(f"rows must be one of {', '.join(SOURCES)} or an earlier query's id")
+    seasons = query.season or (archive.current,)
+    side = query.side or ("all" if archive.opposing(query.where, seasons) else "NYK")
+    rows: list[Row] = []
+    notes = []
+    for season in sorted(seasons):
+        rows.extend(archive.rows(query.rows, season, query.phase, side))
+        if note := archive.missing(query.rows, season, query.phase):
+            notes.append(note)
+    return rows, archive.fields(query.rows), archive.resolver(seasons, side), notes
+
+
+def _execute(query: Query, tables: Mapping[str, Table], archive: Archive) -> Table:
+    source, fields, resolve, notes = _source(query, tables, archive)
+    shared = archive.shared(query.rows) if query.rows in SOURCES else frozenset()
+    references = {key: table.values() for key, table in tables.items()}
+    scope = Scope(fields, references, resolve, shared, source)
+    if overlap := set(query.group) & set(query.select):
+        # Repeating a group key is harmless when it is just that key.
+        if any(query.select[name].strip() != name for name in overlap):
+            raise PlanError(f"{', '.join(sorted(overlap))} is already a group key")
+    kept = list(source)
+    for condition in query.where:
+        # A condition such as "clock == min(clock)" looks at the rows still in play.
+        scope.everything = kept
+        kept = _true(kept, [row_value(condition, scope)])
+    if query.take:
+        by_player: dict[Any, list[Row]] = {}
+        for row in kept:
+            by_player.setdefault(row.get("player"), []).append(row)
+        kept = [row for rows in by_player.values() for row in query.take(rows)]
+        kept.sort(key=lambda row: row["date"])
+    scope.everything = kept
+    select = {name: text for name, text in query.select.items() if name not in query.group}
+    # Filtering or sorting by a calculation is the same as selecting it first.
+    hidden: dict[str, str] = {}
+
+    def column(text: str) -> str:
+        if not aggregates(parse(text)):
+            return text
+        name = f"_by{len(hidden)}"
+        hidden[name] = text
+        return name
+
+    conditions = [column(text) for text in query.having]
+    order = [(column(text), reverse) for text, reverse in map(_direction, query.order)]
+    shown = (*query.group, *select)
+    select |= hidden
+    summarized = bool(query.group) or any(aggregates(parse(text)) for text in select.values())
+    out: list[Row] = []
+    if summarized:
+        for name in query.group:
+            if name not in fields:
+                raise PlanError(f"Unknown field {name}")
+        groups: dict[tuple[Any, ...], list[Row]] = {} if query.group else {(): []}
+        for row in kept:
+            groups.setdefault(tuple(row[name] for name in query.group), []).append(row)
+        columns = {name: group_value(text, scope) for name, text in select.items()}
+        for key, rows in groups.items():
+            made = dict(zip(query.group, key, strict=True))
+            made.update({name: finite(value(rows)) for name, value in columns.items()})
+            out.append(made)
+    else:
+        columns = {name: row_value(text, scope) for name, text in select.items()}
+        out = [{name: finite(value(row)) for name, value in columns.items()} for row in kept]
+    notes += _unknown(kept, scope.used)
+    output = Scope(frozenset([*shown, *hidden]), references, resolve, everything=out)
+    out = _true(out, [row_value(condition, output) for condition in conditions])
+    if order:
+        out = _ordered(out, order, output)
+        shown = (*shown, PLACE)
+    out, limited = _limited(out, query)
+    out = [{name: row[name] for name in shown} for row in out]
+    games = len({row["date"] for row in kept if "date" in row})
+    return Table(shown, out, len(kept), games, notes + limited)
+
+
+def _summary(
+    plan: Plan, tables: Mapping[str, Table], partial: bool
+) -> tuple[dict[str, Any], bool | None]:
+    references = {key: table.values() for key, table in tables.items()}
+    answer: dict[str, Any] = {}
+    # Later lines may reuse earlier ones by name.
+    for name, text in plan.answer.items():
+        if text.strip() in tables:
+            continue
+        try:
+            value = result_value(text, Scope(frozenset(answer), references))
+            answer[name] = finite(value(answer) if callable(value) else value)
+        except TypeError as exc:
+            raise PlanError(f"answer {name}: values of different kinds") from exc
+        except PlanError:
+            if not partial:
+                raise
+    if not plan.verdict:
+        return answer, None
+    try:
+        verdict = row_value(plan.verdict, Scope(frozenset(answer), references))(answer)
+    except PlanError:
+        if not partial:
+            raise
+        return answer, None
+    if verdict is not None and not isinstance(verdict, bool):
+        raise PlanError(_NO_VERDICT)
+    return answer, verdict
+
+
+def run(plan: Plan, archive: Archive, *, partial: bool = False) -> Result:
+    """`partial` keeps correct tables when only a line summarizing them cannot be worked out."""
+    tables: dict[str, Table] = {}
+    for query in plan.queries:
+        if query.id in tables or query.id in SOURCES:
+            raise PlanError(f"Query id {query.id} is already taken")
+        try:
+            tables[query.id] = _execute(query, tables, archive)
+        except PlanError as exc:
+            raise PlanError(f"{query.id}: {exc}") from exc
+        except (TypeError, KeyError, AttributeError) as exc:
+            raise PlanError(f"{query.id}: values of different kinds cannot be combined") from exc
+    try:
+        return Result(tables, *_summary(plan, tables, partial))
+    except TypeError as exc:
+        raise PlanError("verdict: values of different kinds") from exc
