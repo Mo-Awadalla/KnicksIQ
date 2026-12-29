@@ -33,7 +33,8 @@ def _archive(root: Path, api: str) -> None:
     if type(games) is not int or games < 0 or games != report["knicks_games"]:
         raise ValueError("invalid or inconsistent Knicks games count")
     if (not games and through is not None) or (
-        games and date.fromisoformat(through).isoformat() != through
+        games
+        and (not isinstance(through, str) or date.fromisoformat(through).isoformat() != through)
     ):
         raise ValueError("invalid archive through date")
     if not re.fullmatch("[0-9a-f]{64}", source["game_ids_sha256"]):
@@ -63,9 +64,8 @@ def _archive(root: Path, api: str) -> None:
 
 def _schedule(repo: str, api: str) -> None:
     actions = f"{api}/repos/{repo}/actions"
-    runs = _get(
-        f"{actions}/workflows/stat-radar.yml/runs?event=schedule&branch=main&per_page=1"
-    )["workflow_runs"]
+    scheduled = f"{actions}/workflows/stat-radar.yml/runs?event=schedule&branch=main&per_page=1"
+    runs = _get(scheduled)["workflow_runs"]
     if not runs:
         raise ValueError("missing scheduled stat-radar run")
     run = runs[0]
