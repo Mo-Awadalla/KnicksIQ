@@ -23,8 +23,8 @@ COMPLETION_NANO_USD_PER_TOKEN = 480
 PROVIDER_MODEL = "deepseek/deepseek-v4.1-flash"
 PROVIDER_BASE_URL = "https://openrouter.ai/api/v1"
 ELIGIBLE_PROVIDER_TAGS = ("wafer/us",)
-# A chat reply is planned at 0 and written at 0.7. Reports are not streamed.
-STREAM_TEMPERATURES = (0, 0.7)
+# A chat reply is planned at 0, a stat is written at 0.2 and a take at 0.7. Reports don't stream.
+STREAM_TEMPERATURES = (0, 0.2, 0.7)
 
 
 class SpendError(ValueError):

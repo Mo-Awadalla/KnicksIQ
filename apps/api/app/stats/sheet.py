@@ -11,6 +11,7 @@ from app.stats.archive import Archive, SeasonRows
 from app.stats.expressions import Row
 from app.stats.facts import TEAM, Fact, listing
 from app.stats.plan import Plan, run
+from app.stats.splits import LAST_REGULAR, splits
 
 ROTATION = 11
 Wording = Mapping[str, tuple[str, str, str]]
@@ -130,6 +131,10 @@ def _season(
     team: Row = tables["team"].rows[0]
     if not team["games"]:
         return [], [], []
+    records = dict(_RECORDS)
+    if any(game["phase"] == "playoffs" for game in archive.seasons[season].team_games):
+        rule, _, _ = records["last10"]
+        records["last10"] = (rule, r"end of the regular|regular.season", LAST_REGULAR)
     facts = [
         Fact(
             prefix + key,
@@ -137,7 +142,7 @@ def _season(
             "wins-losses",
             (((cue, words), *when) if words else when),
         )
-        for key, (_, cue, words) in _RECORDS.items()
+        for key, (_, cue, words) in records.items()
     ]
     facts += _figures(tables["scoring"].rows[0], _SCORING, prefix, when, TEAM)
     clutch = tables["clutch"].rows[0]
@@ -149,9 +154,18 @@ def _season(
     rows = tables["players"].rows
     chosen = [r for r in rows if r["player"] in roster] if roster else rows[:ROTATION]
     names = [row["player"] for row in chosen]
-    lines = [f"Team: {listing(facts)}."]
-    for row, short in zip(chosen, display_names(names), strict=True):
-        key = prefix + "".join(c for c in short.lower() if c.isalnum())
+    short_names = dict(zip(names, display_names(names), strict=True))
+    keys = {
+        name: "".join(c for c in short.lower() if c.isalnum())
+        for name, short in short_names.items()
+    }
+    more, comparisons = splits(
+        archive, season, prefix, when, chosen, list(keys.items()), short_names
+    )
+    lines = [f"Team: {listing(facts)}.", *comparisons]
+    facts += more
+    for row in chosen:
+        key = prefix + keys[row["player"]]
         mine = [
             Fact(f"{key}.games", str(row["games"]), "games", when, about=row["player"]),
             Fact(f"{key}.starts", str(row["starts"]), "starts", when, about=row["player"]),

@@ -110,6 +110,8 @@ class Grounds:
     fan: str
     # Whether this turn looked at other teams' seasons.
     league: bool = False
+    # Records already discussed, by either side.
+    told: frozenset[str] = frozenset()
 
     def names(self, text: str) -> list[tuple[int, str]]:
         found = mentions(self.people, text)
@@ -138,16 +140,22 @@ def _scoped(fact: Fact, around: str) -> str:
     return " ".join([fact.text, *absent])
 
 
-def _expand(sentence: str, before: str, facts: Mapping[str, Fact]) -> str:
+def _expand(sentence: str, before: str, grounds: Grounds) -> str:
     """Put each figure in place of its tag, with any scope the sentence leaves out."""
+    facts = grounds.facts
     around = f"{before} {_TAG.sub(' ', sentence)}"
     text = _TAG.sub(lambda m: _scoped(facts[m[1].lower()], around), sentence)
-    whole = {fact.text for fact in facts.values() if not fact.scopes}
-    splits = {fact.text: fact for fact in facts.values() if fact.scopes}
+    # A typed record is explained only when nothing else in this conversation gives it a meaning.
+    known = {fact.text for fact in facts.values() if not fact.scopes} | grounds.told
+    splits: dict[str, list[Fact]] = {}
+    for fact in facts.values():
+        if fact.scopes:
+            splits.setdefault(fact.text, []).append(fact)
 
     def typed(match: re.Match[str]) -> str:
-        fact = None if match[0] in whole else splits.get(match[0])
-        return _scoped(fact, around + text) if fact else match[0]
+        meanings = [] if match[0] in known else splits.get(match[0], [])
+        # Two splits can share a record. Guessing which he meant would be worse than silence.
+        return _scoped(meanings[0], around + text) if len(meanings) == 1 else match[0]
 
     text = _LOSS.sub(r"\1", _SIGNED.sub(r"\1 ", _RECORD.sub(typed, text)))
     return _TWICE.sub(lambda m: m[1] or "%", text)
@@ -241,5 +249,5 @@ def check(draft: str, grounds: Grounds) -> Checked:
         if fault := _fault(sentence, before, grounds):
             problems.append(fault)
         elif sentence.strip():
-            kept.append(_expand(sentence, before, grounds.facts).strip())
+            kept.append(_expand(sentence, before, grounds).strip())
     return Checked(without_em_dashes(" ".join(kept)).strip(), tuple(dict.fromkeys(problems)))

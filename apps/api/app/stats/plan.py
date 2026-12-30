@@ -213,6 +213,13 @@ def _refuse_running_totals(query: Query) -> None:
                     )
 
 
+def _rates_by_row(texts: Sequence[str]) -> bool:
+    """Plain columns beside shooting rates, and no other summary."""
+    summaries = [text for text in texts if aggregates(parse(text))]
+    plain = len(summaries) < len(texts)
+    return plain and bool(summaries) and all(_RATE.fullmatch(t.strip()) for t in summaries)
+
+
 def _execute(query: Query, tables: Mapping[str, Table], archive: Archive) -> Table:
     if query.rows == "plays":
         _refuse_running_totals(query)
@@ -249,8 +256,10 @@ def _execute(query: Query, tables: Mapping[str, Table], archive: Archive) -> Tab
 
     conditions = [column(text) for text in query.having]
     summarized = bool(query.group) or any(aggregates(parse(text)) for text in select.values())
+    # "date, ts()" with no group means the rate in each game, not over all of them.
+    each = not query.group and _rates_by_row(list(select.values()))
     # One summary row has nothing to order.
-    ranked = query.order if query.group or not summarized else ()
+    ranked = query.order if query.group or each or not summarized else ()
     order = [(column(text), reverse) for text, reverse in map(_direction, ranked)]
     shown = (*query.group, *select)
     select |= hidden
@@ -260,11 +269,13 @@ def _execute(query: Query, tables: Mapping[str, Table], archive: Archive) -> Tab
             if name not in fields:
                 raise PlanError(f"Unknown field {name}")
         groups: dict[tuple[Any, ...], list[Row]] = {} if query.group else {(): []}
-        for row in kept:
+        if each:
+            groups = {(place,): [row] for place, row in enumerate(kept)}
+        for row in [] if each else kept:
             groups.setdefault(tuple(row[name] for name in query.group), []).append(row)
         columns = {name: group_value(text, scope) for name, text in select.items()}
         for key, rows in groups.items():
-            made = dict(zip(query.group, key, strict=True))
+            made = {} if each else dict(zip(query.group, key, strict=True))
             made.update({name: finite(value(rows)) for name, value in columns.items()})
             out.append(made)
     else:
@@ -283,6 +294,7 @@ def _execute(query: Query, tables: Mapping[str, Table], archive: Archive) -> Tab
     return Table(shown, out, len(kept), games, ranked, notes + limited)
 
 
+_RATE = re.compile(r"(?:opp_)?(?:ts|efg)\(\)")
 _RECORD_GAP = re.compile(r"(\w+)\.\w*wins\w* - \1\.\w*losses\w*")
 
 

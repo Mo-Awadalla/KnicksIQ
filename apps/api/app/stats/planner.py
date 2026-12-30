@@ -107,6 +107,8 @@ two columns, never subtracted; the 5-2 form is written for you.
 filter to wins.
 - Fan talk: "dropped", "put up" or "went for" is points scored. We "dropped" a game is a loss. \
 "The night we won it all" or a clincher is the last game of that playoff run or series.
+- "Lately" or "last 10" in a season whose playoffs are over: "phase":"combined", so it means the \
+latest games.
 - A month or date without a year: use the season that has it, newest first.
 - Give the figures behind a comparison too, not only its difference, and the sample: count().
 - "Who/which/best" means rank with order and limit, not a hand-picked player. For rates, use \
@@ -131,10 +133,13 @@ recorded: use "at_rim or distance <= 8" and say so in want. Assists are \
 recorded only on makes, so an assisted shot has no percentage.
 - Pure opinion, tactics, a rule, what a term means, who someone is, small talk or off-topic: \
 {"none":true}.
-- He wants a judgment that numbers bear on ("is he washed", "am I overrating him", "did travel \
-hurt us")? Plan the few figures that would settle it, in one or two queries, and add \
-"opinion":true. The same if he asks for a fact and a take together. A quiz: plan one good fact \
-to ask about, with "opinion":true.
+- A judgment ("is he washed", "are we legit", "who's the weak link", "what's wrong with us", \
+"should I worry"): {"none":true}. KnicksIQ already holds checked averages for the team and the \
+rotation this season and last, records at home, on the road, in close games and the last 10, wins \
+against losses, with and without the main players, and playoff results.
+- Only when the judgment turns on something those lack (a named split, matchup, stretch or shot \
+type), or he asks for a fact and a take together, plan it with "opinion":true: one or two plain \
+counts, averages or shares. No invented ratings. A quiz: plan one good fact, "opinion":true.
 - "You sure?" about a figure, or "explain that": return the previous plan again."""
 
 _EXAMPLES = """Examples of form, with other subjects:
