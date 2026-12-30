@@ -86,7 +86,7 @@ def _league(row: Any) -> dict[str, Any]:
     return {**values, "date": day, "month": day[:7], "won": margin > 0, "margin": margin}
 
 
-async def _load(db: AsyncSession, release: DatasetRelease) -> SeasonRows:
+async def _load(db: AsyncSession, release: DatasetRelease, league: bool) -> SeasonRows:
     games = (
         await db.scalars(
             select(Game)
@@ -127,9 +127,7 @@ async def _load(db: AsyncSession, release: DatasetRelease) -> SeasonRows:
         "players": (await db.execute(select(Player.id, Player.full_name))).all(),
         "league": [],
     }
-    if db.get_bind().dialect.name == "postgresql" and await db.scalar(
-        select(func.to_regclass("radar.embedding_models"))
-    ):
+    if league:
         found = await db.execute(
             text(_LEAGUE), {"season": release.season, "version": release.version}
         )
@@ -138,20 +136,36 @@ async def _load(db: AsyncSession, release: DatasetRelease) -> SeasonRows:
     return SeasonRows(release.season, tables, teams)
 
 
-_cache: dict[tuple[object, int, str], SeasonRows] = {}
+async def _leagues(db: AsyncSession) -> dict[str, str]:
+    """Which league box scores stand behind each season. They can change under one release."""
+    if db.get_bind().dialect.name != "postgresql" or not await db.scalar(
+        select(func.to_regclass("radar.embedding_models"))
+    ):
+        return {}
+    found = await db.execute(
+        text("SELECT season, max(generation) FROM radar.embedding_models GROUP BY season")
+    )
+    return {season: generation for season, generation in found.all()}
+
+
+_cache: dict[tuple[object, int, str, str], SeasonRows] = {}
 _loading = asyncio.Lock()
 
 
 async def archive(db: AsyncSession, releases: Sequence[DatasetRelease]) -> Archive:
     """The published seasons, newest first in `releases`. Replaced releases are dropped."""
     engine = db.get_bind()
-    keys = {release.season: (engine, release.id, release.version) for release in releases}
+    leagues = await _leagues(db)
+    keys = {
+        release.season: (engine, release.id, release.version, leagues.get(release.season, ""))
+        for release in releases
+    }
     if any(key not in _cache for key in keys.values()):
         async with _loading:
             for release in releases:
                 key = keys[release.season]
                 if key not in _cache:
-                    _cache[key] = await _load(db, release)
+                    _cache[key] = await _load(db, release, bool(key[-1]))
             for old in set(_cache) - set(keys.values()):
                 del _cache[old]
     return Archive({season: _cache[key] for season, key in keys.items()}, releases[0].season)
