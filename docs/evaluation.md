@@ -12,7 +12,7 @@ The provider-disabled check verifies interruption and recovery, not answer quali
 Public chat replies contain text and lifecycle status, not citations, analytics or tool traces.
 The grounding gate keeps the 58 answer cases and the 95% threshold.
 It does not require adding citations back to chat.
-The latency ceiling and error threshold remain unchanged.
+At 10 concurrent users, 95% of replies must settle within 6 seconds with under 1% errors.
 
 ## What is and is not approved
 

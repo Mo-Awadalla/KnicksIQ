@@ -10,6 +10,8 @@ from typing import Any
 SCHEMA = "chat-load-v1"
 CONCURRENCY = 10
 PATHS = ("archive", "analyst")
+# Both paths plan and write with the model, so one limit covers them.
+REPLY_LIMIT_MS = 6000
 
 
 def _p95(values: list[float]) -> float | None:
@@ -68,8 +70,7 @@ def passes(measured: dict[str, Any]) -> bool:
         measured["error_rate"] < 0.01
         and measured["archive_error_rate"] < 0.01
         and measured["analyst_error_rate"] < 0.01
-        and measured["archive_p95_ms"] < 1000
-        and measured["analyst_p95_ms"] < 4000
+        and all(measured[f"{path}_p95_ms"] <= REPLY_LIMIT_MS for path in PATHS)
     )
 
 

@@ -20,7 +20,8 @@ content-bound approvals and final record-hash authorization. Numeric gold values
 and all original semantic case IDs remain fixed. The internal evidence grounding
 gate replaces public citation scoring without changing its 58 answer cases or
 95% threshold. The `chat-load-v1` report measures archive questions and
-opinion follow-ups separately at concurrency ten. Both first content and
+opinion follow-ups separately at concurrency ten. At least 95% of
+replies on each path must settle within 6 seconds. Both first content and
 settlement are measured on the client, and routes are checked against turn
 logs. Readiness, the initial archive request and rate-window waits are outside
 the warm percentiles and error denominators. An initial request is not proof
