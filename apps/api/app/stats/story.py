@@ -1,0 +1,269 @@
+"""The true shape of one game, worked out from its plays, for the writer to tell in words."""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
+from itertools import pairwise
+
+from app.stats.archive import Archive
+from app.stats.expressions import Row
+from app.stats.facts import quarter_name, show
+from app.stats.plan import Plan, Result
+
+REGULATION = 4
+MAX_SWINGS = 7
+FIRST_SWING = 7
+FINISH_SECONDS = 180
+TOP = 4
+
+
+@dataclass(frozen=True)
+class Score:
+    """One change of the scoreboard."""
+
+    quarter: int
+    clock: float
+    us: int
+    them: int
+    ours: bool
+    points: int
+    how: str
+
+    @property
+    def margin(self) -> int:
+        return self.us - self.them
+
+
+def _period(quarter: int) -> str:
+    return f"the {quarter_name(quarter)}" if quarter <= REGULATION else quarter_name(quarter)
+
+
+def _time(at: Score) -> str:
+    return f"{int(at.clock) // 60}:{int(at.clock) % 60:02d} left in {_period(at.quarter)}"
+
+
+def _how(play: Row, points: int) -> str:
+    player = play["player"]
+    if play["points"] != points or not player:
+        # The feed moved the score on another row, so nobody can be credited.
+        return f"{points} points, scorer not logged"
+    if play["kind"] == "free_throw":
+        return f"{player} free throw"
+    if play["at_rim"]:
+        shot = "shot at the rim"
+    else:
+        shot = "three" if play["three"] else "two"
+        shot = f"{int(play['distance'])}-foot {shot}" if play["distance"] else shot
+    return f"{player} {shot}" + (f", {play['assist']} assist" if play["assist"] else "")
+
+
+def _scoring(plays: Sequence[Row]) -> list[Score]:
+    scores: list[Score] = []
+    us = them = 0
+    for play in plays:
+        if play["us"] < us or play["them"] < them or (play["us"], play["them"]) == (us, them):
+            continue
+        ours = play["us"] > us
+        points = play["us"] - us if ours else play["them"] - them
+        us, them = play["us"], play["them"]
+        how = _how(play, points)
+        scores.append(Score(play["quarter"], play["clock"] or 0, us, them, ours, points, how))
+    return scores
+
+
+class _Teller:
+    def __init__(self, game: Row, scores: Sequence[Score]):
+        self.game, self.scores = game, scores
+        self.other = show(game["opponent"])
+
+    def at(self, us: int, them: int) -> str:
+        """The leader's score first and named, so nobody can read it backwards."""
+        if us == them:
+            return f"tied {us}-{them}"
+        return f"Knicks up {us}-{them}" if us > them else f"{self.other} up {them}-{us}"
+
+    def quarters(self) -> Iterator[str]:
+        us = them = 0
+        for quarter in sorted({score.quarter for score in self.scores}):
+            last = [score for score in self.scores if score.quarter == quarter][-1]
+            won = self.at(last.us - us, last.them - them).replace(" up ", " won it ")
+            yield f"{_period(quarter)}: {won}, {self.at(last.us, last.them)} at the end of it"
+            us, them = last.us, last.them
+
+    def swings(self) -> list[str]:
+        """Where the margin turned round, keeping only the biggest turns."""
+        least = FIRST_SWING
+        while len(turns := self._turns(least)) > MAX_SWINGS + 1:
+            least += 1
+        lines = []
+        for start, end in pairwise(turns):
+            ours, theirs = end.us - start.us, end.them - start.them
+            who = f"Knicks outscored them {ours}-{theirs}"
+            if theirs > ours:
+                who = f"{self.other} outscored the Knicks {theirs}-{ours}"
+            begin = "the start" if start.points == 0 else _time(start)
+            lines.append(
+                f"{who} from {begin} ({self.at(start.us, start.them)}) "
+                f"to {_time(end)} ({self.at(end.us, end.them)})"
+            )
+        return lines
+
+    def _turns(self, least: int) -> list[Score]:
+        turns = [Score(1, 720, 0, 0, True, 0, "")]
+        best = turns[0]
+        rising: bool | None = None
+        for score in self.scores:
+            if rising is None:
+                if abs(score.margin) >= least:
+                    rising, best = score.margin > 0, score
+            elif (score.margin >= best.margin) if rising else (score.margin <= best.margin):
+                best = score
+            elif abs(score.margin - best.margin) >= least:
+                turns.append(best)
+                rising, best = not rising, score
+        turns.append(best)
+        if self.scores[-1] != best:
+            turns.append(self.scores[-1])
+        return turns
+
+    def run(self, ours: bool) -> str:
+        """The most points in a row without an answer."""
+        best: list[Score] = []
+        current: list[Score] = []
+        for score in self.scores:
+            current = [*current, score] if score.ours is ours else []
+            if sum(s.points for s in current) > sum(s.points for s in best):
+                best = current
+        first, last = best[0], best[-1]
+        us, them = (
+            (first.us - first.points, first.them) if ours else (first.us, first.them - first.points)
+        )
+        name = "Knicks" if ours else self.other
+        return (
+            f"{name} {sum(s.points for s in best)} straight, from {_time(first)} "
+            f"({self.at(us, them)} before it) to {_time(last)} ({self.at(last.us, last.them)})"
+        )
+
+    def extremes(self) -> list[str]:
+        high = max(self.scores, key=lambda s: s.margin)
+        low = min(self.scores, key=lambda s: s.margin)
+        lines = ["The Knicks never led"] if high.margin <= 0 else []
+        if high.margin > 0:
+            lines.append(f"Biggest Knicks lead: {high.margin}, {_time(high)}")
+        if low.margin >= 0:
+            lines.append("The Knicks never trailed")
+        else:
+            lines.append(f"Biggest Knicks deficit: {-low.margin}, {_time(low)}")
+        return lines
+
+    def last_turn(self) -> str:
+        """The basket after which the winner was never caught."""
+        won = self.scores[-1].margin > 0
+        decided = self.scores[-1]
+        for score in reversed(self.scores):
+            if score.margin == 0 or (score.margin > 0) is not won:
+                break
+            decided = score
+        level = [score for score in self.scores if score.margin == 0]
+        tie = ""
+        if level:
+            tie = f"Last tie: {self.at(level[-1].us, level[-1].them)}, {_time(level[-1])}. "
+        name = "Knicks" if won else self.other
+        return (
+            f"{tie}{name} led for good from {_time(decided)}: {decided.how} "
+            f"({self.at(decided.us, decided.them)})"
+        )
+
+    def plays(self, scores: Sequence[Score]) -> list[str]:
+        return [
+            f"{_time(s)}: {'Knicks' if s.ours else self.other}, {s.how}. {self.at(s.us, s.them)}"
+            for s in scores
+        ]
+
+
+def _scorers(plays: Sequence[Row], quarter: int | None = None) -> str:
+    points: Counter[str] = Counter()
+    for play in plays:
+        if play["team"] == "NYK" and play["player"] and (quarter in {None, play["quarter"]}):
+            points[play["player"]] += play["points"] or 0
+    return ", ".join(f"{name} {total}" for name, total in points.most_common(TOP) if total)
+
+
+def _wanted(part: str, scores: Sequence[Score]) -> tuple[str, list[Score]]:
+    if part == "ot":
+        return "Every score in overtime", [s for s in scores if s.quarter > REGULATION]
+    if part[:1] == "q":
+        quarter = int(part[1])
+        return f"Every score in {_period(quarter)}", [s for s in scores if s.quarter == quarter]
+    # An overtime game had a finish in regulation too.
+    late = [s for s in scores if s.quarter >= REGULATION and s.clock <= FINISH_SECONDS]
+    return "Every score in the last three minutes of the 4th and any overtime", late
+
+
+def _box(archive: Archive, game: Row) -> str:
+    rows = [
+        row
+        for row in archive.rows("player_games", game["season"], game["phase"], "NYK")
+        if row["date"] == game["date"]
+    ]
+    rows = sorted(rows, key=lambda row: -(row["points"] or 0))[:TOP]
+    return ", ".join(
+        f"{r['player']} {r['points']} points, {r['rebounds']} rebounds, {r['assists']} assists"
+        for r in rows
+    )
+
+
+def story(archive: Archive, plan: Plan, result: Result) -> str:
+    """An account of the game the plan's first query found. Empty when none was wanted or found."""
+    if not plan.story:
+        return ""
+    found = result.tables[plan.queries[0].id].rows
+    dates = {str(row["date"]) for row in found if row.get("date")}
+    every = [row for name in sorted(archive.seasons) for row in archive.seasons[name].team_games]
+    game = next((row for row in reversed(every) if row["date"] in dates), None)
+    if game is None:
+        return ""
+    season = game["season"]
+    other = show(game["opponent"])
+    place = "at home" if game["home"] else "away"
+    same = ("season", "phase", "opponent")
+    met = [g for g in every if all(g[name] == game[name] for name in same)]
+    head = f"The game: {show(game['date'])}, {place} against the {other}"
+    if game["phase"] == "playoffs":
+        head += f", playoff round {game['round']}, game {game['series_game']}"
+    elif len(met) > 1:
+        rest = ", ".join(show(g["date"]) for g in met if g is not game)
+        head += f". Meeting {met.index(game) + 1} of {len(met)} that season so far, others {rest}"
+    winner = _Teller(game, ()).at(game["points"], game["opp_points"]).replace(" up ", " won ")
+    lines = [head, f"Final: {winner}", f"Knicks leaders: {_box(archive, game)}"]
+    plays = [
+        play
+        for play in archive.rows("plays", season, game["phase"], "all")
+        if play["date"] == game["date"]
+    ]
+    scores = _scoring(plays)
+    if not scores:
+        lines.append(
+            "This game has no play-by-play or quarter scores, so its runs, leads and turning "
+            "points can't be known. Say that, and don't describe how it unfolded"
+        )
+        return "\n".join(lines)
+    teller = _Teller(game, scores)
+    ties = sum(score.margin == 0 for score in scores)
+    lines += [
+        "By quarter: " + "; ".join(teller.quarters()),
+        "How the margin moved: " + "; then ".join(teller.swings()),
+        ". ".join(teller.extremes()) + f". Lead changes {game['lead_changes']}, ties {ties}",
+        f"Longest runs: {teller.run(True)}; {teller.run(False)}",
+        teller.last_turn(),
+        "Knicks top scorers by quarter: "
+        + "; ".join(
+            f"{_period(q)}: {_scorers(plays, q)}" for q in sorted({s.quarter for s in scores})
+        ),
+    ]
+    title, chosen = _wanted(plan.story, scores)
+    if plan.story != "game" or abs(scores[-1].margin) <= 10 or scores[-1].quarter > REGULATION:
+        lines.append(f"{title}:\n" + "\n".join(teller.plays(chosen)))
+    return "\n".join(lines)

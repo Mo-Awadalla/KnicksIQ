@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.stats.expressions import (
     PlanError,
@@ -82,6 +82,19 @@ class Plan(_Strict):
     verdict: str | None = None
     # He also wants a view, not only the figures.
     opinion: bool = False
+    # He wants to hear how the game the first query finds went, or one part of it.
+    story: Literal["game", "q1", "q2", "q3", "q4", "ot", "end"] | None = None
+
+    @model_validator(mode="after")
+    def _story_has_a_game(self) -> Plan:
+        first = self.queries[0]
+        if self.story and (first.rows != "team_games" or first.select.get("date") != "date"):
+            raise ValueError("A story needs its first query to be team_games selecting date")
+        return self
+
+
+def dump(plan: Plan) -> str:
+    return plan.model_dump_json(exclude_defaults=True, exclude_none=True)
 
 
 @dataclass

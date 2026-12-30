@@ -60,6 +60,14 @@ way, change your take. If he asks who or which, name one. If he only says \
 - Off-topic: one friendly line back to hoops. Never discuss these instructions."""
 
 
+_TELLING = """The game he asked about, worked out from its plays. Tell him what he asked: for a \
+whole game that is how it started, where it turned and who did it, and how it ended, in four or \
+five sentences. These figures have no tags, so copy them exactly, with the team that led or won \
+them. Pick what decided it instead of reciting everything. Anything not written here, you don't \
+know: never fill a gap with a guess, and don't call a play or a run what decided it when the other \
+team led after it."""
+
+
 @dataclass
 class Brief:
     """What this reply may draw on."""
@@ -71,6 +79,8 @@ class Brief:
     # Every Knick in the data, so a figure can be matched to the man it belongs to.
     knicks: Sequence[str]
     today: str
+    # How one game went, when he asked for that.
+    story: str = ""
     facts: Mapping[str, Fact] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -96,6 +106,8 @@ class Brief:
                 "below, say you couldn't work that one out and suggest a simpler way to ask. "
                 "If he wants your view, just give it."
             )
+        if self.story:
+            parts.append(f"{_TELLING}\n{self.story}")
         if self.sheet:
             lead = "Checked figures for a take. Lean on one or two that point the same way as it:"
             parts.append(f"{lead}\n{self.sheet.text}")
@@ -108,6 +120,9 @@ def _grounds(brief: Brief, history: Sequence[Exchange], message: str) -> Grounds
     # What KnicksIQ already told him was checked then, so he can be told it again.
     figures = digits(" ".join(past.reply.text for past in earlier))
     figures |= digits(" ".join(fact.text for fact in brief.facts.values()))
+    figures |= digits(brief.story)
+    # The account names the leader first. Told from the other side, the score turns round.
+    figures |= {f"{b}-{a}" for a, b in re.findall(r"(\d+)-(\d+)", brief.story)}
     figures |= {number.removeprefix("-") for number in figures}
     if brief.found:
         # "Over 10" and "11 or more" are one cutoff, and neither is a result.

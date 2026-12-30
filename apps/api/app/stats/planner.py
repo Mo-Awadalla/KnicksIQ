@@ -11,11 +11,11 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
-from app.services.player_identity import NICKNAMES, mentions
-from app.services.team_aliases import team_ids_in_text
+from app.services.player_identity import NICKNAMES
 from app.stats.archive import Archive
 from app.stats.expressions import PlanError
-from app.stats.plan import Plan, Result, run
+from app.stats.named import absent, overlooked
+from app.stats.plan import Plan, Result, dump, run
 
 ATTEMPTS = 3
 _RETRY = "Return one different, simpler plan."
@@ -43,7 +43,7 @@ blocked, and so on for every opp_ field.
 double_double triple_double plus_minus (his team's margin in his minutes, whole games only), and \
 the box totals of his own team (team_fga, team_rebounds...) and of the team he faced (opp_...).
 - plays: play-by-play in order. team player quarter clock (seconds left in the quarter, so the \
-first play is order ["-clock"]) kind \
+first play is order ["-clock"]; quarter 5 is the first overtime, 6 the second) kind \
 ('shot','free_throw','rebound','turnover','foul','timeout','violation') made three distance \
 at_rim points (scored on it) assist (passer's name, None if unassisted) oreb text us them (score \
 after it) lead_before lead (Knicks margin) clutch (last 5 minutes \
@@ -140,6 +140,16 @@ against losses, with and without the main players, and playoff results.
 - Only when the judgment turns on something those lack (a named split, matchup, stretch or shot \
 type), or he asks for a fact and a take together, plan it with "opinion":true: one or two plain \
 counts, averages or shares. No invented ratings. A quiz: plan one good fact, "opinion":true.
+- How one game went, whole or in part: what happened, a recap, how we won, lost or blew it, when \
+it turned, was it ever close, did we lead late, its runs, ties and who broke them, who took over, \
+a quarter or overtime, the last minutes or seconds. Never query plays for these. Use one \
+team_games query that finds the game and a "story", and code writes the whole account: quarters, \
+swings, runs, ties and who scored when. "story":"game", or "q1" to "q4", "ot" or "end" \
+(last three minutes) for only that part. Give every season in the data unless he says which, and \
+"phase":"combined". The next question about that same game keeps its query and a story too.
+- Find a game only by what he said: opponent, home or not, score, date, how it ended. Never guess \
+its year, date or series_game. A day without a year is has(date,'-11-04'). A clincher or a title \
+game is the latest one, so order by "-date" with limit 1.
 - "You sure?" about a figure, or "explain that": return the previous plan again."""
 
 _EXAMPLES = """Examples of form, with other subjects:
@@ -163,7 +173,13 @@ _EXAMPLES = """Examples of form, with other subjects:
 his.date)","games_with":"count(date in his.date)","wins_without":"count(won and date not in \
 his.date)","games_without":"count(date not in his.date)"}}],"answer":{"with_pct":\
 "100*a.wins_with/a.games_with","without_pct":"100*a.wins_without/a.games_without"},"claim":\
-"the Knicks are worse without him","verdict":"without_pct < with_pct"}"""
+"the Knicks are worse without him","verdict":"without_pct < with_pct"}
+"we were up big on the jazz at home, how was that even close" ->
+{"want":"how the latest home game against Utah went","queries":[{"id":"a","rows":"team_games",\
+"season":{seasons},"phase":"combined","where":["opponent=='UTA'","home"],"select":{"date":"date"},\
+"order":["-date"],"limit":1}],"story":"game"}
+then "who hit the big shots at the end" -> the same query with "story":"end"
+"was that 130-88 game ever close" -> the same, where ["points==130","opp_points==88"]"""
 
 
 def _nicknames(archive: Archive) -> str:
@@ -193,12 +209,13 @@ def instructions(archive: Archive) -> str:
             f"{season}, {label}: {games}. Box scores: every game. Plays and quarters: {plays}. "
             f"league_games: {league}. Knicks: {roster}"
         )
-    earlier = sorted(set(archive.seasons) - {archive.current})
+    seasons = sorted(archive.seasons)
+    earlier = [season for season in seasons if season != archive.current]
     last = earlier[-1] if earlier else archive.current
     return "\n\n".join(
         [
             _LANGUAGE,
-            _EXAMPLES.replace("{last}", last),
+            _EXAMPLES.replace("{last}", last).replace("{seasons}", json.dumps(seasons)),
             "Seasons in the data:\n" + "\n".join(lines),
             f"Nicknames: {_nicknames(archive)}. 'Last season' or 'last year' is {last}.",
         ]
@@ -223,10 +240,6 @@ class Outcome:
     calls: int = 0
 
 
-def dump(plan: Plan) -> str:
-    return plan.model_dump_json(exclude_defaults=True, exclude_none=True)
-
-
 def _read(raw: str) -> dict[str, Any]:
     text = re.sub(r"^\s*```(?:json)?|```\s*$", "", raw.strip())
     start, end = text.find("{"), text.rfind("}")
@@ -247,46 +260,18 @@ def _read(raw: str) -> dict[str, Any]:
     return value
 
 
-def _overlooked(plan: Plan, archive: Archive, message: str) -> list[str]:
-    """Players and teams the fan named that the plan never mentions."""
-    text = dump(plan.model_copy(update={"want": ""}))
-    seasons = archive.seasons.values()
-    knicks = {name for season in seasons for name in season.players("NYK")}
-    pool = sorted({name for season in seasons for name in season.players("all")})
-    used = {name for m in mentions(pool, text) for name in m.choices}
-    # An opponent's surname can be an ordinary word ("battle"), so he needs his full name.
-    said = [
-        m.choices[0]
-        for m in mentions(pool, message)
-        if len(m.choices) == 1 and (m.choices[0] in knicks or " " in message[m.start : m.end])
-    ]
-    # Naming the day of a game already says who it was against.
-    days = set(re.findall(r"\d{4}-\d\d-\d\d", text))
-    dated = {
-        game["opponent"] for season in seasons for game in season.team_games if game["date"] in days
-    }
-    teams = team_ids_in_text(message) - team_ids_in_text(text) - dated - {"NYK"}
-    return [*dict.fromkeys(name for name in said if name not in used), *sorted(teams)]
-
-
-def _absent(plan: Plan, archive: Archive) -> str:
-    """Players the plan asks about who never appeared in that season."""
-    text = dump(plan.model_copy(update={"want": "", "claim": ""}))
-    pool = sorted({n for season in archive.seasons.values() for n in season.players("all")})
-    named = {m.choices[0] for m in mentions(pool, text) if len(m.choices) == 1}
-    asked = {season for query in plan.queries for season in query.season or [archive.current]}
-    return " ".join(
-        f"{name} has not appeared in a {season} game."
-        for season in sorted(asked)
-        for name in sorted(named - set(archive.seasons[season].players("all")))
-    )
-
-
-def _doubt(found: Outcome, archive: Archive, message: str) -> str:
+def _doubt(found: Outcome, archive: Archive, message: str, last: Plan | None) -> str:
     """Reasons a plan that ran may still not be what the fan asked. Worth one second look."""
     assert found.plan and found.result
-    if names := _overlooked(found.plan, archive, message):
+    if names := overlooked(found.plan, archive, message):
         return f"It ran, but the fan named {', '.join(names)} and the plan never uses that."
+    searched = any(query.rows == "plays" for query in found.plan.queries)
+    if last and last.story and searched and not found.plan.story:
+        return (
+            "It ran, but he just asked how a game went. If this is about that game's lead, ties, "
+            "runs or big shots, or who scored when, a play search misreads it: return the game's "
+            'query with a "story".'
+        )
     for query in found.plan.queries:
         if query.where and not found.result.tables[query.id].counted:
             days = [
@@ -319,6 +304,7 @@ async def investigate(
         # What he was told settles who "he" or "those" are.
         said = f"[He was answered: {past.reply[:MAX_REPLY_CHARS]}]\n" if past.reply else ""
     messages.append({"role": "user", "content": said + message})
+    last = history[-1].plan if history else None
     problem = ""
     settled: Outcome | None = None
     for attempt in range(1, ATTEMPTS + 1):
@@ -334,8 +320,8 @@ async def investigate(
                 return Outcome("none", calls=attempt)
             plan = Plan.model_validate(value)
             result = run(plan, archive, partial=attempt == ATTEMPTS)
-            found = Outcome("found", plan, result, _absent(plan, archive), attempt)
-            if settled or not (problem := _doubt(found, archive, message)):
+            found = Outcome("found", plan, result, absent(plan, archive), attempt)
+            if settled or not (problem := _doubt(found, archive, message, last)):
                 return found
             settled = found
             problem += " Fix it, or return the same plan if it is right."

@@ -15,7 +15,8 @@ owns it. The wire contract is in `docs/api.md`.
   write, save. It enforces the call budget and the deadline.
 - `app/stats/` answers questions about the numbers. `planner.py` asks the model for a
   calculation plan, `plan.py` runs it over the rows from `store.py` and `archive.py`, and
-  `facts.py` names each result.
+  `facts.py` names each result. When a fan asks how a game went, `story.py` works out its
+  quarters, swings, runs, ties and late scores from the plays. The `reports` table isn't used.
 - `app/conversation/writer.py` holds the voice, asks the model for the reply and checks
   its figures.
 - `app/conversation/provider.py` speaks incremental OpenAI-compatible SSE.

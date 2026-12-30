@@ -58,7 +58,7 @@ def _ordinal(value: float) -> str:
     return f"{number}{ending or 'th'}"
 
 
-def _quarter(value: float) -> str:
+def quarter_name(value: float) -> str:
     return _ordinal(value) if value <= 4 else f"overtime {int(value) - 4}"
 
 
@@ -78,7 +78,7 @@ PLAIN, AVERAGE, RATIO = Unit(), Unit("", 1), Unit("", 2)
 PERCENT, POINTS = Unit("%", 1), Unit(" percentage points", 1)
 _SPOKEN = {
     "clock": Unit(words=_clock),
-    "quarter": Unit(words=_quarter),
+    "quarter": Unit(words=quarter_name),
     PLACE: Unit(words=_ordinal),
 }
 

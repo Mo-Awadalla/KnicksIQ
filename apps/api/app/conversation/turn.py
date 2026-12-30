@@ -24,10 +24,11 @@ from app.core.db import AsyncSessionLocal
 from app.core.logging import get_logger
 from app.services.analyst_budget import BudgetReservation, BudgetStoreUnavailable
 from app.stats.facts import found
-from app.stats.plan import Plan
-from app.stats.planner import Asked, Outcome, dump, investigate
+from app.stats.plan import Plan, dump
+from app.stats.planner import Asked, Outcome, investigate
 from app.stats.sheet import sheet
 from app.stats.store import archive, published
+from app.stats.story import story
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -182,8 +183,9 @@ class Turn:
             if outcome.kind == "ask":
                 await self._publish(outcome.message)
                 return "complete", ""
-            facts = None
+            facts, account = None, ""
             if outcome.plan and outcome.result:
+                account = story(data, outcome.plan, outcome.result)
                 facts = found(outcome.plan, outcome.result, data.current)
                 self._facts = len(facts.facts)
             opinion = outcome.kind in {"none", "failed", "cannot"} or bool(
@@ -197,6 +199,7 @@ class Turn:
                 sorted(season.players("NYK")),
                 sorted({name for past in data.seasons.values() for name in past.players("NYK")}),
                 season.span(),
+                account,
             )
 
             async def compose(messages: list[dict[str, str]]) -> str:
