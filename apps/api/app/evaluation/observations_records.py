@@ -33,7 +33,6 @@ class EvidenceRecord:
     sequence_id: int | None
     source_evidence_ids: tuple[str, ...]
     row_sha256: str | None
-    payload_sha256: str | None
     calculation_version: str | None
     sample_size: int | None
     denominator: float | None
@@ -42,7 +41,6 @@ class EvidenceRecord:
     made: float | None
     attempted: float | None
     source_row: dict[str, Any] | None = None
-    payload: dict[str, Any] | None = None
     event_window: dict[str, Any] | None = None
     event_rows: tuple[dict[str, Any], ...] = ()
 
@@ -60,9 +58,6 @@ class EvidenceRecord:
         source_row = value.get("source_row")
         if source_row is not None and not isinstance(source_row, dict):
             raise ObservationError("evidence source_row is not an object")
-        payload = value.get("payload")
-        if payload is not None and not isinstance(payload, dict):
-            raise ObservationError("evidence payload is not an object")
         decimals = _optional_number(metadata.get("value_decimals"))
         ingredients = metadata.get("ingredients") or {}
         if not isinstance(ingredients, dict):
@@ -78,9 +73,6 @@ class EvidenceRecord:
             # The candidate emits the digest beside its snapshot, outside the
             # model-facing metadata; older recordings kept it inside metadata.
             row_sha256=_optional_digest(value.get("row_sha256") or metadata.get("row_sha256")),
-            payload_sha256=_optional_digest(
-                value.get("payload_sha256") or metadata.get("payload_sha256")
-            ),
             calculation_version=(
                 str(metadata["calculation_version"])
                 if metadata.get("calculation_version")
@@ -95,7 +87,6 @@ class EvidenceRecord:
             made=_optional_number(ingredients.get("made")),
             attempted=_optional_number(ingredients.get("attempted")),
             source_row=source_row,
-            payload=payload,
             event_window=(
                 metadata.get("event_window")
                 if isinstance(metadata.get("event_window"), dict)
@@ -155,9 +146,6 @@ class RankedEntry:
     sequence_id: str | None
     score: float
     rank: int
-    document_id: str | None = None
-    point_id: str | None = None
-    payload_sha256: str | None = None
 
     @classmethod
     def from_trace(cls, value: dict[str, Any]) -> RankedEntry:
@@ -174,9 +162,6 @@ class RankedEntry:
             sequence_id=sequence_id,
             score=float(value.get("score") or 0.0),
             rank=int(value["rank"]),
-            document_id=value.get("document_id"),
-            point_id=value.get("point_id"),
-            payload_sha256=value.get("payload_sha256"),
         )
 
 

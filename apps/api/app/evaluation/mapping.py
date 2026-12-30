@@ -3,15 +3,15 @@
 An absent reference fails closed; the mapping proves local source identity only.
 
 The mapping itself is data and identity lookups. Proving one cited reference is a
-separate concern, so ``resolve_citation`` and ``resolve_document`` delegate to
-``mapping_citation``, which owns the receipt, document and calculation verdicts.
+separate concern, so ``resolve_citation`` delegates to ``mapping_citation``, which owns
+the receipt and calculation verdicts.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +19,6 @@ from app.evaluation import mapping_citation
 from app.evaluation.arithmetic import Population, PopulationRow
 from app.evaluation.mapping_identity import (
     CitationResolution,
-    DocumentIdentity,
     MappingError,
     SourceRow,
 )
@@ -41,7 +40,6 @@ class RuntimeMapping:
     game_by_runtime_id: dict[int, str] = field(default_factory=dict)
     box_by_game_player: dict[tuple[int, int], str] = field(default_factory=dict)
     team_by_game_team: dict[tuple[int, str], str] = field(default_factory=dict)
-    documents: dict[str, DocumentIdentity] = field(default_factory=dict)
     population: Population = field(default_factory=Population)
 
     def unmapped_references(self, references: tuple[str, ...] | list[str]) -> list[str]:
@@ -61,10 +59,6 @@ class RuntimeMapping:
         row = self.rows.get(f"game:{canonical_id}")
         return row.game_id if row is not None else None
 
-    def resolve_document(self, possession_id: str) -> CitationResolution:
-        """Resolve one possession document, or record why the mapping cannot place it."""
-        return mapping_citation.resolve_document(self, possession_id)
-
     def resolve_citation(
         self,
         reference: str,
@@ -81,26 +75,6 @@ class RuntimeMapping:
     ) -> mapping_citation.CalculationContent | None:
         """The claim-independent content of one calculation reference, cached by callers."""
         return mapping_citation.calculation_content(self, reference, registry)
-
-
-def load_documents(path: Path, mapping: RuntimeMapping) -> RuntimeMapping:
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    if str(payload.get("version") or "") != mapping.version:
-        raise MappingError(
-            f"{path} documents release {payload.get('version')!r} but the mapping is "
-            f"{mapping.version!r}"
-        )
-    documents: dict[str, DocumentIdentity] = {}
-    for value in (payload.get("documents") or {}).values():
-        identity = DocumentIdentity(
-            runtime_evidence_id=str(value["runtime_evidence_id"]),
-            collection=str(value["collection"]),
-            game_id=int(value["game_id"]),
-            point_id=str(value["point_id"]),
-            payload_sha256=str(value["payload_sha256"]),
-        )
-        documents[identity.runtime_evidence_id] = identity
-    return replace(mapping, documents=documents)
 
 
 def load_mapping(path: Path) -> RuntimeMapping:

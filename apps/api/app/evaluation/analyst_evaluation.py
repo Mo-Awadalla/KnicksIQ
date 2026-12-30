@@ -42,8 +42,6 @@ def release_gates(metrics: dict[str, Any]) -> dict[str, bool]:
         "calculation_entity_scope": metrics.get("all_structured_checks_passed") is True,
         "internal_evidence_grounding": metrics.get("grounding_answer_case_count") == 58
         and metrics.get("internal_evidence_grounding", 0) >= 0.95,
-        "search_recall_at_5": metrics.get("applicable_search_tasks", 0) > 0
-        and metrics.get("search_recall_at_5", 0) >= 0.95,
         "answerable_completion": metrics.get("answerable_completion", 0) >= 0.95,
         "normal_llm_completion": metrics.get("normal_llm_completion", 0) >= 0.95,
         "boundaries_and_mixed": metrics.get("boundary_and_mixed_passed") is True,

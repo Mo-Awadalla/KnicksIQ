@@ -207,7 +207,6 @@ def test_readiness_cli_checks_actual_rows_and_api_database(tmp_path: Path) -> No
         "AI_PROVIDER": "none",
         "OPENROUTER_API_KEY": "",
         "AI_API_KEY": "",
-        "RAG_QDRANT_ENABLED": "false",
         "REDIS_URL": "",
         "SENTRY_DSN": "",
         "IP_HASH_SECRET": "readiness-fixture-only-not-production",

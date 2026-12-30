@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 
 from eval_scenario_fixtures import (
@@ -25,7 +24,7 @@ from eval_scenario_records import (
     receipt_record,
     trace,
 )
-from eval_scenario_support import RELEASE, digest, expect, failures, metric
+from eval_scenario_support import RELEASE, expect, failures, metric
 
 
 def scenario_receipt_prefix_is_not_identity(directory: Path) -> list[str]:
@@ -297,49 +296,16 @@ def scenario_missing_trace_and_rank(directory: Path) -> list[str]:
         problems,
     )
     expect("trace_rank_invalid" in failures(report, "answer-002"), "bad ranks fail", problems)
-    expect(
-        metric(report, "narrative_recall_at_5")["status"] == "blocked",
-        "legacy traces cannot supply a separate narrative benchmark",
-        problems,
-    )
     return problems
 
 
-def scenario_possession_document_receipts(directory: Path) -> list[str]:
-    """Narrative possession receipts resolve through the local index identity mapping."""
+def scenario_possession_citation_rejected(directory: Path) -> list[str]:
+    """A cited passage is not a canonical row, so it fails even beside a valid receipt."""
     problems: list[str] = []
     questions_path, expectations_path = write_dataset(directory)
-    expectations = load(expectations_path)
-    for case in expectations["cases"]:
-        if case["id"] == "answer-001":
-            case["proposed_expectation"]["canonical_facts"][0]["metric"] = "narrative"
-    expectations["labels_sha256"] = hashlib.sha256(questions_path.read_bytes()).hexdigest()
-    dump(expectations_path, expectations)
     mapping = dump(directory / "runtime-mapping.json", synthetic_mapping())
-    documents = dump(
-        directory / "runtime-document-mapping.json",
-        {
-            "version": RELEASE,
-            "scope": "synthetic scenario documents",
-            "documents": {
-                "game:103:poss:1": {
-                    "point_id": "00000000-0000-0000-0000-000000000001",
-                    "collection": "knicks_possessions",
-                    "game_id": 103,
-                    "runtime_evidence_id": f"{RELEASE}:game:103:poss:1",
-                    "payload_sha256": digest("scenario-document"),
-                }
-            },
-        },
-    )
     observations = baseline_observations(synthetic_questions())
-    narrative_claim = claim(game=103, value=61, metric="narrative", unit="passage")
-    response = answer_response(
-        game=103,
-        value=61,
-        claims=[narrative_claim],
-        text="Synthetic narrative 61.",
-    )
+    response = answer_response(game=103, value=61)
     response["calculation_audit"]["citations"].append(
         {
             "claim": "Synthetic narrative passage.",
@@ -358,37 +324,13 @@ def scenario_possession_document_receipts(directory: Path) -> list[str]:
         expectations=expectations_path,
         mapping=mapping,
         observations=observations,
-        extra=["--documents", str(documents)],
     )
     expect(result.returncode == 0, f"cli failed: {result.stderr[-800:]}", problems)
     if report is None:
         return problems + ["no report written"]
     expect(
-        "citation_document_not_in_mapping" not in failures(report, "answer-001"),
-        "a recorded document identity resolves",
+        "citation_unmapped_receipt" in failures(report, "answer-001"),
+        "a cited passage fails closed",
         problems,
     )
-    expect(
-        "citation_unrelated_receipt" not in failures(report, "answer-001"),
-        "the document's game is the expected evidence",
-        problems,
-    )
-    response["calculation_audit"]["citations"][-1]["metadata"] = {
-        "possession_id": "game:103:poss:9"
-    }
-    observations[0] = observation("answer-001", response)
-    result, report = run_score(
-        directory,
-        questions=questions_path,
-        expectations=expectations_path,
-        mapping=mapping,
-        observations=observations,
-        extra=["--documents", str(documents)],
-    )
-    if report is not None:
-        expect(
-            "citation_document_not_in_mapping" in failures(report, "answer-001"),
-            "an unrecorded chunk id fails closed",
-            problems,
-        )
     return problems

@@ -14,7 +14,6 @@ from app.models.game import Game
 from app.models.game_event import GameEvent
 from app.models.player import Player
 from app.models.team import Team
-from app.services.rag import upsert_game_documents
 
 SEED_DIR = Path(__file__).parent / "seed"
 
@@ -62,7 +61,7 @@ def _expand_seed_events_to_full_game(game_row: dict, events: list[dict]) -> list
 
     The checked-in seed data intentionally keeps early Q1 play-by-play short.
     For local dev and tests, we need representative full-game cached events so
-    analysis and RAG do not look first-quarter-only.
+    analysis does not look first-quarter-only.
     """
     if not events or {int(e.get("period", 1)) for e in events} - {1}:
         return events
@@ -170,14 +169,10 @@ async def seed_games(db: AsyncSession) -> int:
         game = Game(**game_data)
         db.add(game)
         await db.flush()  # populate game.id for the events
-        events = parse_events(game.id, events_raw)
-        event_rows: list[GameEvent] = []
-        for ev in events:
-            event_row = GameEvent(**ev.model_dump(exclude_none=True, exclude={"id"}))
-            db.add(event_row)
-            event_rows.append(event_row)
-        await db.flush()
-        await upsert_game_documents(db, game, event_rows)
+        db.add_all(
+            GameEvent(**ev.model_dump(exclude_none=True, exclude={"id"}))
+            for ev in parse_events(game.id, events_raw)
+        )
     await db.commit()
     return len(games)
 

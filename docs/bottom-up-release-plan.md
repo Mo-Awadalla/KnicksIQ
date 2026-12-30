@@ -23,7 +23,7 @@ Pin commit, source digest, archive and the existing question/rubric hashes. Keep
 
 ## 1. Publish trustworthy snapshots
 
-One publisher stages and validates completed games, box scores, play coverage and the inactive statistical profiles. Activate them together using the restricted publisher, never the read-only API role. Check the same permissions and transaction in local PostgreSQL that the scheduled worker needs. Keep the prior generation when verification or activation fails. A replay of identical content is safe. Reconcile uncertain outcomes before retrying.
+One publisher stages and validates completed games, box scores, play coverage and league box scores. Activate them together using the restricted publisher, never the read-only API role. Check the same permissions and transaction in local PostgreSQL that the scheduled worker needs. Keep the prior generation when verification or activation fails. A replay of identical content is safe. Reconcile uncertain outcomes before retrying.
 
 Separate process health, ability to serve the active archive and freshness. Compare the observed completed game set with the active snapshot; off-days are not lag. Surface the actual coverage date and distinguish missing games from unavailable plays or an unverified feed. Alert on publication failure or missed observation, even when readiness stays green.
 
@@ -61,7 +61,7 @@ Separate cold start, readiness, exact archive answers and generated discussion. 
 
 ## 7. Qualify one candidate
 
-Use the [release checklist](release-checklist.md) and [evaluation rules](evaluation.md). Bind results to a clean commit, source digest, frozen evaluation archive, configuration and deployed model. Code certification does not freeze nightly live data. Keep all 120 approved and reviewed questions, including the original 50 semantic cases. Require 100% numerical, entity, scope, disposition and abstention accuracy, no unsupported facts, at least 95% paraphrase and grounding, and at least 95% Recall@5 across the separate 20 narrative cases. Verify service-disabled recovery separately.
+Use the [release checklist](release-checklist.md) and [evaluation rules](evaluation.md). Bind results to a clean commit, source digest, frozen evaluation archive, configuration and deployed model. Code certification does not freeze nightly live data. Keep all 120 approved and reviewed questions, including the original 50 semantic cases. Require 100% numerical, entity, scope, disposition and abstention accuracy, no unsupported facts, and at least 95% paraphrase and grounding. Verify service-disabled recovery separately.
 
 Run all 80 fan conversations at least three times. Every run must complete and pass at least 19/20 in each of casual, passionate, statistical and judgment, with zero fabrications. No best-of selection. Require zero serious or critical accessibility findings, candidate CI, real-provider quality and costs, independent spending cap, hosted configuration, alerts, snapshot restoration and coordinated rollback proof. Report missing evidence as blocked, not failed behavior or implicit approval. With owner approval, invite 20–30 fans for an uncoached beta before public promotion.
 

@@ -24,9 +24,7 @@ DENOMINATORS = {
     "disposition_accuracy": QUESTION_COUNT,
     "correct_abstention": 62,
     "legacy_semantic_behavior_accuracy": SEMANTIC_COUNT,
-    "narrative_recall_at_5": 20,
 }
-NARRATIVE_SCHEMA = "narrative-retrieval-report-v1"
 
 
 def scorer_failures(
@@ -111,20 +109,6 @@ def _report_problems(
         if not _gate_passes(report["metrics"].get(name), report["gates"].get(name), name):
             denominator = DENOMINATORS.get(name, ANSWER_CASES)
             problems.append(f"{name} must be >= {threshold} over {denominator} cases")
-    narrative = report["narrative"]
-    if not (
-        narrative["schema"] == NARRATIVE_SCHEMA
-        and narrative["cases_expected"] == narrative["cases_observed"] == 20
-        and all(narrative[key] == [] for key in ("missing", "duplicates", "unknown", "blockers"))
-        and narrative["gate"]["status"] == "pass"
-        and narrative["release_blocked"] is False
-        and len(narrative["cases"]) == 20
-        and len({case["case_id"] for case in narrative["cases"]}) == 20
-        and all(case["case_id"] and case["valid"] is True for case in narrative["cases"])
-        and narrative["metrics"]["narrative_recall_at_5"]
-        == report["metrics"]["narrative_recall_at_5"]
-    ):
-        problems.append("20 complete, distinct, valid narrative retrieval cases required")
     return problems
 
 

@@ -13,7 +13,7 @@ sample, arithmetic, recipe) is re-proved for every claim, so a second claim can 
 inherit the first claim's proof.
 
 Resolution is a function of the mapping, so it stays outside the mapping's data and
-loaders; the mapping exposes it as ``resolve_citation`` and ``resolve_document``.
+loaders; the mapping exposes it as ``resolve_citation``.
 """
 
 from __future__ import annotations
@@ -116,20 +116,6 @@ def resolve_citation(
     if reference.startswith(f"{mapping.version}:event-window:"):
         return _resolve_event_window(mapping, reference, claim or {}, registry or {})
     return _resolve_receipt(mapping, reference)
-
-
-def resolve_document(mapping: RuntimeMapping, possession_id: str) -> CitationResolution:
-    """Resolve one possession document by the release-scoped id it was stored under."""
-    reference = f"{mapping.version}:{possession_id}"
-    document = mapping.documents.get(reference)
-    if document is None:
-        return unresolved(reference, "citation_document_not_in_mapping")
-    canonical_game = mapping.canonical_for_game(document.game_id)
-    if canonical_game is None:
-        return unresolved(reference, "citation_unmapped_game")
-    return CitationResolution(
-        reference, "document", (canonical_game,), (reference,), "document_payload_sha256"
-    )
 
 
 def _resolve_receipt(mapping: RuntimeMapping, reference: str) -> CitationResolution:

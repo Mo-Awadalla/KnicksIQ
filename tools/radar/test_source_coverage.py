@@ -28,7 +28,7 @@ def test_coverage_tracks_only_knicks_finals(tmp_path: Path) -> None:
         )
         for team in teams
     ]
-    report = coverage(tmp_path, "2025-26", rows, [])
+    report = coverage(tmp_path, "2025-26", rows)
     assert report["dates"] == ["2025-10-22", "2025-10-26"]
     assert report["archive"] == {
         "season": "2025-26",
@@ -36,7 +36,7 @@ def test_coverage_tracks_only_knicks_finals(tmp_path: Path) -> None:
         "games": 3,
         "game_ids_sha256": hashlib.sha256(b"0022500003\n0022500024\n0022500025").hexdigest(),
     }
-    assert coverage(tmp_path, "2025-26", rows[:2], [])["archive"] == {
+    assert coverage(tmp_path, "2025-26", rows[:2])["archive"] == {
         "season": "2025-26",
         "through": None,
         "games": 0,

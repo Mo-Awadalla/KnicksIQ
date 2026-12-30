@@ -26,6 +26,7 @@ from app.evaluation.assertions import (
 from app.evaluation.labels import ExpectationCase
 from app.evaluation.mapping import CitationResolution, RuntimeMapping
 from app.evaluation.mapping_citation import CalculationContent
+from app.evaluation.mapping_identity import unresolved
 from app.evaluation.observations import EvidenceRecord, Observation, canonical_digest
 from app.evaluation.reviews import CaseDecision, DecisionRecord
 
@@ -160,20 +161,6 @@ def _content_problem(
     if resolution.kind == "calculation":
         return None
     record = registry.get(reference)
-    if resolution.kind == "document":
-        document = mapping.documents.get(reference)
-        if document is None:
-            return "citation_document_not_in_mapping"
-        if record is None or record.payload_sha256 is None:
-            return "citation_content_unverified"
-        if record.payload_sha256 != document.payload_sha256:
-            return "citation_content_mismatch"
-        if record.payload is None:
-            # A claimed digest is not content: without the payload it stays unverified.
-            return "citation_content_unverified"
-        if canonical_digest(record.payload) != record.payload_sha256:
-            return "citation_content_mismatch"
-        return None
     if reference.startswith(f"{mapping.version}:event-window:"):
         # The event-window resolver verifies the root and every expanded source.
         return None
@@ -250,20 +237,6 @@ def _citation_checks(
             blockers.append(problem)
         return resolution
 
-    seen_documents: set[str] = set()
-    for citation in observation.citations:
-        if not citation.possession_id:
-            continue
-        reference = f"{mapping.version}:{citation.possession_id}"
-        if reference in seen_documents:
-            continue
-        seen_documents.add(reference)
-        resolution = mapping.resolve_document(citation.possession_id)
-        record(resolution)
-        problem = _content_problem(reference, resolution, mapping, registry)
-        if problem:
-            blockers.append(problem)
-
     for claim in observation.claims:
         payload = _claim_payload(claim)
         if not claim.supporting_evidence_ids:
@@ -275,9 +248,15 @@ def _citation_checks(
             covered.update(verify(reference, payload).canonical_ids)
         by_claim[claim.claim_id] = covered
     for citation in observation.citations:
-        if not citation.evidence_id:
-            continue
-        verify(citation.evidence_id, _claim_payload(citation.claim))
+        if citation.possession_id:
+            # The mapping holds rows, not passages, so a cited possession never resolves.
+            record(
+                unresolved(
+                    f"{mapping.version}:{citation.possession_id}", "citation_unmapped_receipt"
+                )
+            )
+        if citation.evidence_id:
+            verify(citation.evidence_id, _claim_payload(citation.claim))
     if not rows:
         failures.append(AssertionFailure("citation_missing_receipt", "no citation references"))
     return failures, rows, list(dict.fromkeys(blockers))

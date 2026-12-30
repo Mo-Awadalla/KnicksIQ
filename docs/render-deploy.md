@@ -21,15 +21,11 @@ Save the command and deploy only after the normal release approval.
 - `knicksiq-web`: static Vite frontend.
 - `knicksiq-redis`: ephemeral Render Free Key Value runtime state.
 - Neon Free Postgres: external authoritative store supplied through `DB_URL`.
-- Qdrant Cloud: external release-versioned vector store supplied through
-  `QDRANT_URL` and `QDRANT_API_KEY`.
 
-Chat answers from Postgres. Qdrant Cloud holds the retrieval indexes and is reported by the
-readiness check, but no reply depends on it. Redis holds conversation
-records (24 hour retention), owner leases, rate limits and the budget ledger;
-without Redis the chat is unavailable. Without OpenRouter replies settle
-interrupted instead of falling back to a mock. The free Key Value instance is
-intentionally non-persistent: losing it loses current conversations and resets
+Chat answers from Postgres. Redis holds conversation records (24 hour
+retention), owner leases, rate limits and the budget ledger; without Redis the
+chat is unavailable. Without OpenRouter replies settle interrupted instead of
+falling back to a mock. The free Key Value instance is intentionally non-persistent: losing it loses current conversations and resets
 rate-limit and budget state. A lost monthly budget ledger restarts at zero under a recorded owner
 decision. The `$2` application cutoff applies while that ledger survives.
 Repeated restarts or LRU evictions can reopen spending within the same month.
@@ -41,11 +37,10 @@ See `docs/production-runbook.md`.
 1. Complete every owner gate in `docs/release-checklist.md`.
 2. Confirm the `knicksiq.win` DNS values, Formspree endpoint, and configured model
    allowlist in the blueprint and public files.
-3. Create a Neon Free project and Qdrant Cloud cluster. In Render, set `DB_URL`
-   to Neon's direct connection string and set `QDRANT_URL`, `QDRANT_API_KEY`,
-   OpenRouter, and Sentry secrets. Never store those values in the blueprint.
-   For an existing Blueprint service, open `knicksiq-api` → **Environment**,
-   enter the values in the existing `QDRANT_URL` and `QDRANT_API_KEY` rows,
+3. Create a Neon Free project. In Render, set `DB_URL` to Neon's direct
+   connection string and set the OpenRouter and Sentry secrets. Never store
+   those values in the blueprint. For an existing Blueprint service, open
+   `knicksiq-api` → **Environment**, enter the values in the existing rows,
    then choose **Save and deploy**. A `sync: false` Blueprint entry is only a
    secret placeholder; syncing the Blueprint does not populate its value.
 4. Free Render services do not support pre-deploy commands. Run migrations
@@ -66,14 +61,10 @@ See `docs/production-runbook.md`.
    creates tables, runs migrations, seeds data, ingests games, or generates
    reports.
 3. Load the validated bundle with `knicksiq-load-release <bundle> --sha256
-   <sha>`. Stage it first; do not activate it until the image and deterministic
-   retrieval checks have passed.
-4. Build Qdrant from the active Neon release using
-   `knicksiq-build-rag-index --season 2025-26 --data-version <version>
-   --reset-qdrant`. Validate counts and Recall@5 before promoting its aliases.
-5. Activate the matching Postgres release and Qdrant aliases.
-6. Manually deploy the immutable API and web artifacts.
-7. Render uses `GET /health/live` for deploy health checks so the first deploy
+   <sha>`. Stage it first; do not activate it until the image checks have passed.
+4. Activate the Postgres release.
+5. Manually deploy the immutable API and web artifacts.
+6. Render uses `GET /health/live` for deploy health checks so the first deploy
    can complete before release data is loaded. That probe is liveness only:
    before go-live, require `GET /health/ready` to return 200 with the expected data
    version, and require the container to report healthy from inside the container
@@ -120,7 +111,7 @@ The workflow currently has no GitHub environment reviewer or separate record-dig
 secret. The release record still requires evidence and content approvals, including
 evaluation labels and launch. Set the Render service IDs and URLs in `services.api`
 and `services.web`. Supply `RENDER_API_KEY` as a GitHub Actions secret available to the
-repository. The release job needs no database or Qdrant credentials.
+repository. The release job needs no database credentials.
 
 Keep code and evidence commits distinct: the workflow checks out the selected tested code
 commit under `tested/` and the workflow's evidence commit under `evidence/`. This avoids
@@ -130,8 +121,8 @@ The gate reads the deployment blueprint from the tested checkout. Changing only
 the evidence checkout's blueprint cannot authorize a different serving mode.
 
 The coordinator sends Render the exact tested `commitId`, records both returned deployment
-IDs and verifies the deployed commits. It never changes the active archive or search aliases;
-the nightly publisher owns season data. Its preflight rejects stale application rollback
+IDs and verifies the deployed commits. It never changes the active archive; the nightly
+publisher owns season data. Its preflight rejects stale application rollback
 targets, automatic deploys and an API that is not ready. Failures trigger restoration of each attempted service and produce
 workflow failure annotations; configure owner notifications for failed workflow runs.
 Never continue after `restoration_failed` without owner incident handling.

@@ -1,13 +1,4 @@
-"""Document ORM model — coarse-grained source material for RAG.
-
-A document is a piece of context the LLM can cite. Examples:
-- a game recap
-- a generated game summary
-- a user-written note
-
-Documents are chunked before being embedded; chunks carry the
-actual vector and source metadata.
-"""
+"""Documents from the retired search. The table stays because deployed databases have it."""
 
 from __future__ import annotations
 

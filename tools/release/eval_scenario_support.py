@@ -1,8 +1,8 @@
 """Shared plumbing for the evaluation regression scenarios.
 
 Repository paths, isolated subprocess environments, digests and the small
-report accessors every scenario uses. Nothing here talks to a provider, Redis,
-Qdrant or PostgreSQL.
+report accessors every scenario uses. Nothing here talks to a provider, Redis
+or PostgreSQL.
 """
 
 from __future__ import annotations

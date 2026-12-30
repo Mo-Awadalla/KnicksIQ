@@ -1,8 +1,8 @@
 """Metric construction and release gates for the evaluation report.
 
 A metric is reported as ``blocked`` whenever its inputs are missing, never as a
-passing value: fixed denominators stay fixed, unresolved semantic targets,
-absent reviewer decisions and a provider stage each block explicitly.
+passing value: fixed denominators stay fixed, and absent reviewer decisions and a
+provider stage each block explicitly.
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ from app.evaluation.scoring_cases import CaseScore
 
 PARAPHRASE_THRESHOLD = 0.95
 GROUNDING_THRESHOLD = 0.95
-SEMANTIC_THRESHOLD = 0.95
 EXACT_THRESHOLD = 1.0
 
 
@@ -25,7 +24,7 @@ class Metric:
     name: str
     status: Literal["measured", "failed", "blocked", "inapplicable"]
     denominator: int
-    numerator: float = 0.0
+    numerator: int = 0
     blockers: list[str] = field(default_factory=list)
     failing_cases: list[str] = field(default_factory=list)
 
@@ -36,13 +35,10 @@ class Metric:
         return self.numerator / self.denominator
 
     def as_dict(self) -> dict[str, Any]:
-        # A semantic hit credits the share of its targets it ranked, so the numerator
-        # may be fractional; a whole count still reports as a count.
-        numerator = int(self.numerator) if float(self.numerator).is_integer() else self.numerator
         return {
             "status": self.status,
             "value": self.value,
-            "numerator": numerator,
+            "numerator": self.numerator,
             "denominator": self.denominator,
             "blockers": list(self.blockers),
             "failing_cases": list(self.failing_cases),
@@ -185,19 +181,14 @@ def answer_metrics(answer_scores: list[CaseScore]) -> list[Metric]:
     ]
 
 
-def semantic_metrics(semantic_cases: list[CaseScore], review_blockers: list[str]) -> list[Metric]:
+def semantic_metric(semantic_cases: list[CaseScore], review_blockers: list[str]) -> Metric:
     """Judge the unchanged original semantic cohort by its expected behavior."""
     behavior = _metric("legacy_semantic_behavior_accuracy", len(semantic_cases), review_blockers)
     behavior.numerator = sum(1 for item in semantic_cases if _behavior_credited(item))
     behavior.failing_cases = [
         item.case.id for item in semantic_cases if not _behavior_credited(item)
     ]
-    missing = ["narrative_benchmark_missing"]
-    return [
-        behavior,
-        _metric("narrative_recall_at_5", 0, missing),
-        _metric("narrative_recall_at_20", 0, missing),
-    ]
+    return behavior
 
 
 def review_metrics(
@@ -269,7 +260,6 @@ GATE_THRESHOLDS = {
     "unsupported_additional_fact_rate": EXACT_THRESHOLD,
     "internal_evidence_grounding": GROUNDING_THRESHOLD,
     "legacy_semantic_behavior_accuracy": EXACT_THRESHOLD,
-    "narrative_recall_at_5": SEMANTIC_THRESHOLD,
     "paraphrase_quality": PARAPHRASE_THRESHOLD,
 }
 
@@ -293,7 +283,6 @@ def _gates(metrics: dict[str, dict[str, Any]], blockers: list[dict[str, str]]) -
             "labels_freeze_unverified",
             "labels_approval_unverified",
         }
-        or item["code"].startswith("narrative_")
     ]
     gates: dict[str, Any] = {}
     for name, threshold in GATE_THRESHOLDS.items():

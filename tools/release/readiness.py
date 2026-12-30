@@ -150,8 +150,7 @@ async def run(args: argparse.Namespace) -> dict:
         "observed_at": datetime.now(UTC).isoformat(),
         "base_url": args.base_url,
         "scope": "Local production-profile HTTP and canonical SQL row verification. "
-        "Optional providers disabled. Not a retrieval evaluation, provider evaluation, "
-        "or deployment approval.",
+        "Optional providers disabled. Not a provider evaluation or deployment approval.",
         "base_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
         "worktree_sha256": worktree_sha256(),
         "verifier_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
@@ -189,8 +188,7 @@ async def run(args: argparse.Namespace) -> dict:
             verify("ready", response.status_code == 200 and ready["data_version"] == version, ready)
             verify(
                 "providers_disabled",
-                ready["optional_dependencies"].get("qdrant") == "disabled"
-                and ready["optional_dependencies"].get("openrouter") in {"disabled", "degraded"},
+                ready["optional_dependencies"].get("openrouter") in {"disabled", "degraded"},
                 ready["optional_dependencies"],
             )
             database = await verify_database(args.dsn, bundle)
@@ -208,7 +206,7 @@ async def run(args: argparse.Namespace) -> dict:
             )
             response = await client.get("/health/live")
             verify("live", response.status_code == 200, response.status_code)
-            for path in ("/docs", "/openapi.json", "/jobs", "/health/rag"):
+            for path in ("/docs", "/openapi.json", "/jobs", "/health"):
                 response = await client.get(path)
                 verify(f"private_route:{path}", response.status_code == 404, response.status_code)
             verify(

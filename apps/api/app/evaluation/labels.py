@@ -347,20 +347,9 @@ def _release_evidence_root(path: Path) -> Path | None:
     return None
 
 
-def evaluation_identity(
-    labels: LabelSet,
-    *,
-    mapping_sha256: str,
-    documents_sha256: str | None,
-    narrative_sha256: str | None = None,
-) -> dict[str, str]:
+def evaluation_identity(labels: LabelSet, *, mapping_sha256: str) -> dict[str, str]:
     """The exact artifact identity a recorded review must name."""
-    return {
-        **labels.identity,
-        "mapping_sha256": mapping_sha256,
-        "documents_sha256": documents_sha256 or "",
-        "narrative_labels_sha256": narrative_sha256 or "",
-    }
+    return {**labels.identity, "mapping_sha256": mapping_sha256}
 
 
 def identity_digest(identity: dict[str, str]) -> str:

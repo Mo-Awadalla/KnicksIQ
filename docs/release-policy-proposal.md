@@ -28,12 +28,11 @@ of a cold service start. A scripted rehearsal cannot satisfy the release gate.
 
 ## Authorization sequence
 
-1. Request staging-write authorization naming the destination, candidate bundle,
-   release version and physical collections. No alias promotion, active release
-   change or serving deployment is included.
+1. Request staging-write authorization naming the destination, candidate bundle and
+   release version. No active release change or serving deployment is included.
 2. After authorized staging creates those resources, verify staged schema,
-   loaded rows, vectors, counts, payloads, filters, release isolation, dependencies,
-   rollback availability and the conversation configuration. Keep evidence local.
+   loaded rows, counts, release isolation, dependencies, rollback availability and
+   the conversation configuration. Keep evidence local.
    Paid evaluation traffic needs its own bounded authorization. No production load
    or failure injection is included.
 3. Complete the release record and hash it. Obtain final promotion authorization

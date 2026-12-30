@@ -1,33 +1,24 @@
-"""Publish the SQL rows and projection pointer together after staging the inactive index."""
+"""Publish completed Knicks games to the chat archive with the league box scores behind them."""
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import os
 from datetime import date
-from itertools import chain
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 import asyncpg
 from app.services.releases import activate_locked_release, lock_release_activation
-from qdrant_client import QdrantClient
 
 from tools.radar.chat_archive import stage_archive
-from tools.radar.index import complete_index, stage_index
 
 _STATS = (
     "season game_id game_date phase entity_type entity_id team_id opponent_team_id minutes "
     "points fga fgm fg3a fg3m fta ftm oreb dreb ast tov stl blk pf"
 ).split()
-_MATCHUPS = (
-    "season game_id team_id person_id matchup_person_id seconds partial_possessions "
-    "points fga fgm fg3a fg3m ast tov"
-).split()
-_TABLES = ("game_stats", "knicks_matchups", "knicks_pbp", "embedding_models")
 
 
 def encode(data: Any) -> str:
@@ -42,29 +33,20 @@ def fingerprint(*groups: list[Any]) -> str:
     return digest.hexdigest()
 
 
-def endpoints(remote: bool) -> tuple[str, QdrantClient]:
-    db = os.environ["RADAR_DATABASE_URL"]
-    url = os.environ["RADAR_QDRANT_URL"]
-    local = {"127.0.0.1", "localhost", "::1"}
+def database_url(remote: bool) -> str:
+    url = os.environ["RADAR_DATABASE_URL"]
+    target = urlsplit(url)
     if remote:
-        if (
-            urlsplit(url).scheme != "https"
-            or not os.getenv("RADAR_QDRANT_API_KEY")
-            or urlsplit(db).scheme not in {"postgresql", "postgres"}
-        ):
-            raise ValueError("Remote publishing requires authenticated TLS endpoints")
-    elif urlsplit(db).hostname not in local or urlsplit(url).hostname not in local:
-        raise ValueError("Offline publishing requires loopback services")
-    return db, QdrantClient(
-        url=url, api_key=os.getenv("RADAR_QDRANT_API_KEY") if remote else None, timeout=30
-    )
+        if target.scheme not in {"postgresql", "postgres"}:
+            raise ValueError("Remote publishing requires a PostgreSQL endpoint")
+    elif target.hostname not in {"127.0.0.1", "localhost", "::1"}:
+        raise ValueError("Offline publishing requires a loopback database")
+    return url
 
 
 async def _archive_version(
     db: asyncpg.Connection, season: str, rows: list[dict[str, Any]]
 ) -> str | None:
-    if not await db.fetchval("SELECT to_regclass('public.dataset_releases') IS NOT NULL"):
-        return None
     archive = await db.fetch(
         """
         SELECT r.version,g.nba_game_id,g.game_date,g.home_team_id,g.away_team_id,
@@ -165,57 +147,36 @@ async def _activate_chat(
 async def publish(
     season: str,
     rows: list[dict[str, Any]],
-    matchups: list[dict[str, Any]],
     events: list[tuple[Any, ...]],
-    models: list[dict[str, Any]],
-    profiles: list[dict[str, Any]],
     metadata: dict[str, Any],
     *,
     remote: bool,
-    chat_source: Path | None = None,
+    source: Path,
 ) -> dict[str, Any]:
-    if {m["side"] for m in models} != {"player", "offense", "defense"} or len(models) != 3:
-        raise ValueError("A complete generation requires all three models")
-    size = models[0]["dimensions"]
-    if any(m["season"] != season or m["dimensions"] != size for m in models):
-        raise ValueError("Season or dimension mismatch")
-    if any(r["season"] != season for r in chain(profiles, matchups)):
-        raise ValueError("Foreign season")
     if any(r["season"] != season for r in rows):
         raise ValueError("Foreign box score season")
     games = {r["game_id"] for r in rows if r["entity_type"] == "team" and r["team_id"] == "NYK"}
-    if (
-        not games
-        or any(r["game_id"] not in games for r in matchups)
-        or any(e[0] != season or e[1] not in games for e in events)
-    ):
+    if not games or any(e[0] != season or e[1] not in games for e in events):
         raise ValueError("Only Knicks game details may be published")
-    generation = fingerprint(rows, matchups, events, models, profiles)
+    generation = fingerprint(rows, events)
     metadata = {
         **metadata,
         "games": len({r["game_id"] for r in rows}),
         "through": max(str(r["game_date"]) for r in rows),
         "knicks_games": len(games),
         "pbp_games": len({e[1] for e in events}),
-        "matchup_games": len({r["game_id"] for r in matchups}),
-        "profiles": len(profiles),
         "rows": len(rows),
-        "dimensions": size,
     }
-    dsn, client = endpoints(remote)
-    db = await asyncpg.connect(dsn, ssl="verify-full" if remote else None)
+    db = await asyncpg.connect(database_url(remote), ssl="verify-full" if remote else None)
     try:
         async with db.transaction():
-            if chat_source:
-                await lock_release_activation(db)
+            await lock_release_activation(db)
             await db.execute("SELECT pg_advisory_xact_lock(19779, 1427)")
             # A provisioned archive needs only the nightly role, including in local rehearsals.
-            if not chat_source or (
-                not remote and not await db.fetchval("SELECT to_regclass('radar.embedding_models')")
-            ):
+            if not remote and not await db.fetchval("SELECT to_regclass('radar.embedding_models')"):
                 await db.execute(Path(__file__).with_name("schema.sql").read_text())
             previous = await db.fetchrow(
-                "SELECT generation,collection,metadata FROM radar.embedding_models "
+                "SELECT generation,metadata FROM radar.embedding_models "
                 "WHERE season=$1 AND side='player'",
                 season,
             )
@@ -224,23 +185,17 @@ async def publish(
                 and await db.fetchval("SELECT pg_database_size(current_database())") > 850_000_000
             ):
                 raise ValueError("Insufficient SQL storage headroom for staging a season")
-            published = False
-            if chat_source:
-                version = await stage_archive(
-                    db, season, rows, events, chat_source, generation, metadata
-                )
-                published = await _activate_chat(db, season, version, rows)
-                missing = await db.fetch(
-                    """SELECT g.nba_game_id FROM games g
-                       JOIN dataset_releases d ON d.id=g.release_id
-                       WHERE d.version=$1 AND g.data_status='summary_only'
-                       ORDER BY g.game_date""",
-                    version,
-                )
-                metadata["summary_only"] = [r["nba_game_id"] for r in missing]
-                metadata["verified_play_games"] = len(games) - len(missing)
-            else:
-                version = await _archive_version(db, season, rows)
+            version = await stage_archive(db, season, rows, events, source, generation, metadata)
+            published = await _activate_chat(db, season, version, rows)
+            missing = await db.fetch(
+                """SELECT g.nba_game_id FROM games g
+                   JOIN dataset_releases d ON d.id=g.release_id
+                   WHERE d.version=$1 AND g.data_status='summary_only'
+                   ORDER BY g.game_date""",
+                version,
+            )
+            metadata["summary_only"] = [r["nba_game_id"] for r in missing]
+            metadata["verified_play_games"] = len(games) - len(missing)
             report = {
                 **metadata,
                 "season": season,
@@ -251,23 +206,18 @@ async def publish(
                 old = json.loads(previous["metadata"])
                 if any(
                     metadata[key] < old[key]
-                    for key in ("through", "games", "pbp_games", "matchup_games", "kaggle_version")
+                    for key in ("through", "games", "pbp_games", "kaggle_version")
                 ):
                     raise ValueError("Refusing to replace a newer or more complete snapshot")
-                if previous["generation"] == generation and await asyncio.to_thread(
-                    complete_index, client, previous["collection"], generation, len(profiles)
-                ):
+                if previous["generation"] == generation:
                     await db.execute(
                         "UPDATE radar.embedding_models SET archive_version=$2 "
                         "WHERE season=$1 AND archive_version IS DISTINCT FROM $2",
                         season,
                         version,
                     )
-                    return {**report, "collection": previous["collection"], "changed": published}
-            slot = "b" if previous and previous["collection"].endswith("_a") else "a"
-            collection = f"nba_stat_profiles_{season[:4]}_{size}_{slot}"
-            await asyncio.to_thread(stage_index, client, collection, generation, profiles, size)
-            for table in _TABLES:
+                    return {**report, "changed": published}
+            for table in ("game_stats", "embedding_models"):
                 await db.execute(f"DELETE FROM radar.{table} WHERE season=$1", season)
             await db.copy_records_to_table(
                 "game_stats",
@@ -278,33 +228,22 @@ async def publish(
                     for r in rows
                 ),
             )
-            await db.copy_records_to_table(
-                "knicks_matchups",
-                schema_name="radar",
-                columns=_MATCHUPS,
-                records=(tuple(r[k] for k in _MATCHUPS) for r in matchups),
-            )
-            await db.copy_records_to_table("knicks_pbp", schema_name="radar", records=events)
-            await db.executemany(
-                "INSERT INTO radar.embedding_models VALUES($1,$2,$3,$4,$5,$6,$7)",
-                [
-                    (
-                        season,
-                        m["side"],
-                        generation,
-                        collection,
-                        version,
-                        encode(m),
-                        encode(metadata),
-                    )
-                    for m in models
-                ],
+            # Chat trusts league box scores only while this row names the active archive.
+            # The side, collection and model columns belong to retired profiles; the
+            # deployed table still requires them.
+            await db.execute(
+                """INSERT INTO radar.embedding_models
+                     (season,side,generation,collection,archive_version,model,metadata)
+                   VALUES ($1,'player',$2,'',$3,'{}',$4)""",
+                season,
+                generation,
+                version,
+                encode(metadata),
             )
             used = await db.fetchval("""SELECT sum(pg_total_relation_size(oid)) FROM pg_class
                 WHERE relnamespace='radar'::regnamespace AND relkind='r'""")
             if used > 400_000_000:
                 raise ValueError("Radar SQL storage budget exceeded")
-            return {**report, "collection": collection, "changed": True, "sql_bytes": int(used)}
+            return {**report, "changed": True, "sql_bytes": int(used)}
     finally:
         await db.close()
-        client.close()

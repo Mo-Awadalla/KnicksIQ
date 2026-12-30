@@ -14,6 +14,5 @@
 **/test-results
 **/playwright-report
 graphify-out
-rag-artifacts
 release-artifacts
 docs

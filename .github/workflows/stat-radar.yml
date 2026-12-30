@@ -1,4 +1,4 @@
-name: Refresh Knicks chat and NBA statistical profiles
+name: Publish completed Knicks games to chat
 on:
   schedule:
     - cron: '45 12 * * *'
@@ -15,7 +15,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      OPENBLAS_NUM_THREADS: '1'
       RADAR_BUILD: release-artifacts/radar-build-${{ github.run_id }}-${{ github.run_attempt }}
       PGSSLROOTCERT: /etc/ssl/certs/ca-certificates.crt
     steps:
@@ -30,20 +29,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: uv sync --frozen --package knicksiq-worker --extra radar --no-dev
+      - run: uv sync --frozen --package knicksiq-worker --no-dev
       - uses: actions/cache@v4
         with:
           path: release-artifacts/radar-source/espn-*.json
           key: radar-games-${{ github.run_id }}
           restore-keys: radar-games-
-      - name: Verify profiles and publish completed games atomically
+      - name: Publish completed games atomically
         env:
           RADAR_GITHUB_TOKEN: ${{ github.token }}
           RADAR_DATABASE_URL: ${{ secrets.RADAR_DATABASE_URL }}
-          RADAR_QDRANT_URL: ${{ secrets.RADAR_QDRANT_URL }}
-          RADAR_QDRANT_API_KEY: ${{ secrets.RADAR_QDRANT_API_KEY }}
         run: >-
-          .venv/bin/python -m tools.radar.refresh --nightly --fetch --publish --publish-chat --remote
+          .venv/bin/python -m tools.radar.refresh --nightly --fetch --publish --remote
           --source release-artifacts/radar-source --out "$RADAR_BUILD"
       - name: Verify hosted archive
         run: .venv/bin/python -m tools.radar.freshness archive "$RADAR_BUILD"
@@ -52,7 +49,6 @@ jobs:
         with:
           name: radar-verification-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ${{ env.RADAR_BUILD }}/*/diagnostics.json
             ${{ env.RADAR_BUILD }}/*/coverage.json
             ${{ env.RADAR_BUILD }}/*/report.json
           if-no-files-found: error

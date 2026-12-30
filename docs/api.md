@@ -14,9 +14,6 @@ body cap, per-client rate limits and the security headers, and allows the
   release smoke also requires `data_version`, `chat.store` equal to `ok` and
   `chat.provider` equal to `configured`. This verifies a session read and the
   provider configuration, not a paid model response.
-  Qdrant reports `checking` while its first probe is pending, `ok` or `degraded`
-  after a probe completes, and `disabled` when off. A pending refresh keeps the
-  last completed result.
 - `POST /chat/turns`, `GET /chat/current`, `POST /chat/cancel`: the conversation.
 
 Nothing else is routed in production. The former archive, game, player, team,
@@ -142,8 +139,8 @@ listing or delete endpoint. New chat abandons the capability.
 
 ## Development-only routes
 
-The development router adds `GET /health` and `GET /health/rag`. Run ingestion
-offline with `uv run --package knicksiq-worker knicksiq-cache-season`.
+The development router adds `GET /health`. Run ingestion offline with
+`uv run --package knicksiq-worker knicksiq-cache-season`.
 Postgame reports are generated offline with
 `python -m app.services.report_generator GAME_ID`. Production data is published
 through validated release bundles or the nightly Radar refresh.

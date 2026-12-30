@@ -1,10 +1,8 @@
-"""Normalize pinned NBA box scores and matchup records without network access."""
+"""Normalize pinned NBA box scores without network access."""
 
 import csv
-import io
 import math
 import re
-import tarfile
 from collections import defaultdict
 from datetime import date
 from pathlib import Path
@@ -13,7 +11,7 @@ from basketball_core.archive_coverage import archive_coverage
 
 from tools.radar.source_downloads import fetch
 
-__all__ = ["fetch", "load_season", "load_matchups", "coverage"]
+__all__ = ["fetch", "load_season", "coverage"]
 
 TEAMS = dict(
     zip(
@@ -289,97 +287,13 @@ def load_season(directory: Path, season: str) -> list[dict]:
     )
 
 
-def load_matchups(directory: Path, season: str, rows: list[dict]) -> list[dict]:
-    """Keep source person direction unchanged; do not infer offensive/defensive roles."""
-    year = _year(season)
-    games = {r["game_id"] for r in rows if r["team_id"] == "NYK"}
-    if not games:
-        return []
-    match_fields = {
-        "points": "player_points",
-        "fga": "matchup_field_goals_attempted",
-        "fgm": "matchup_field_goals_made",
-        "fg3a": "matchup_three_pointers_attempted",
-        "fg3m": "matchup_three_pointers_made",
-        "ast": "matchup_assists",
-        "tov": "matchup_turnovers",
-    }
-    required = {
-        "game_id",
-        "team_id",
-        "person_id",
-        "matchups_person_id",
-        "matchup_minutes_sort",
-        "partial_possessions",
-        *match_fields.values(),
-    }
-    result = []
-    seen = set()
-    regular_path = directory / f"matchups_{year}.tar.xz"
-    playoff_path = directory / f"matchups_po_{year}.tar.xz"
-    if not regular_path.exists() and not playoff_path.exists():
-        return []
-    has_playoffs = any(r.get("phase") == "playoffs" and r["game_id"] in games for r in rows)
-    for suffix in ("", "_po"):
-        path = directory / f"matchups{suffix}_{year}.tar.xz"
-        if suffix == "_po" and not has_playoffs and not path.exists():
-            continue
-        with tarfile.open(path, "r:xz") as archive:
-            members = [m for m in archive.getmembers() if m.isfile() and m.name.endswith(".csv")]
-            if len(members) != 1:
-                raise ValueError(f"{path.name} must contain exactly one CSV")
-            binary = archive.extractfile(members[0])
-            if binary is None:
-                raise ValueError("Missing matchup data")
-            with io.TextIOWrapper(binary, encoding="utf-8-sig", newline="") as stream:
-                for raw in _reader(stream, required, path.name):
-                    game_id = _game_id(raw["game_id"])
-                    if game_id not in games:
-                        continue
-                    person, matchup = raw["person_id"], raw["matchups_person_id"]
-                    if not all(p.isdecimal() and int(p) > 0 for p in (person, matchup)):
-                        raise ValueError(f"Invalid matchup person ids in {game_id}")
-                    key = (game_id, person, matchup)
-                    if key in seen:
-                        raise ValueError(f"Duplicate matchup {key}")
-                    seen.add(key)
-                    row: dict = dict(
-                        season=season,
-                        game_id=game_id,
-                        team_id=_team(raw["team_id"]),
-                        person_id=person,
-                        matchup_person_id=matchup,
-                        seconds=_number(raw["matchup_minutes_sort"], "matchup_minutes_sort"),
-                        partial_possessions=_number(
-                            raw["partial_possessions"], "partial_possessions"
-                        ),
-                    )
-                    row.update(
-                        (key, _number(raw[field], field, True))
-                        for key, field in match_fields.items()
-                    )
-                    if (
-                        row["fgm"] > row["fga"]
-                        or row["fg3m"] > row["fg3a"]
-                        or row["fg3m"] > row["fgm"]
-                    ):
-                        raise ValueError(f"Invalid matchup shots in {game_id}")
-                    result.append(row)
-    if games and not result:
-        raise ValueError(f"No NYK matchup coverage for {season}")
-    return sorted(
-        result, key=lambda r: (r["game_id"], r["team_id"], r["person_id"], r["matchup_person_id"])
-    )
-
-
-def coverage(directory: Path, season: str, rows: list[dict], matchups: list[dict]) -> dict:
-    """Expose unavailable tracking and source zero-minute stints without imputing data."""
+def coverage(directory: Path, season: str, rows: list[dict]) -> dict:
+    """Expose missing and zero-minute source stints without imputing data."""
     _year(season)
     team_rows = [r for r in rows if r["entity_type"] == "team"]
     games = {r["game_id"] for r in team_rows}
     nyk_dates = {r["game_id"]: r["game_date"] for r in team_rows if r["team_id"] == "NYK"}
     nyk_games = nyk_dates.keys()
-    matchup_games = {r["game_id"] for r in matchups}
     sums = defaultdict(int)
     for row in rows:
         if row["entity_type"] == "player":
@@ -408,11 +322,8 @@ def coverage(directory: Path, season: str, rows: list[dict], matchups: list[dict
         teams=len({r["entity_id"] for r in team_rows}),
         regular_games=len({r["game_id"] for r in team_rows if r["phase"] == "regular"}),
         playoff_games=len({r["game_id"] for r in team_rows if r["phase"] == "playoffs"}),
-        matchup_rows=len(matchups),
         nyk_games=len(nyk_games),
         archive=archive_coverage(season, max(nyk_dates.values(), default=None), nyk_games),
-        matchup_games=len(matchup_games),
-        missing_matchup_games=sorted(nyk_games - matchup_games),
         dates=[min(r["game_date"] for r in rows), max(r["game_date"] for r in rows)]
         if rows
         else [],

@@ -15,7 +15,6 @@ go.sum linguist-generated=true
 generated/** linguist-generated=true
 **/generated/** linguist-generated=true
 graphify-out/** linguist-generated=true
-rag-artifacts/** linguist-generated=true
 release-artifacts/** linguist-generated=true
 *.tsbuildinfo linguist-generated=true
 *.map linguist-generated=true

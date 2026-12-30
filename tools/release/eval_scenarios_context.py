@@ -13,7 +13,7 @@ things can go wrong silently, and each one is driven here through the real CLI:
 Every dataset keeps the production denominators (58 answer, 53 clarify, 9
 refuse, 50 semantic) and content-bound freeze, approval and review artifacts, so
 a scenario cannot pass by disabling a gate. Nothing here contacts a provider,
-Redis, Qdrant or PostgreSQL, and nothing approves a label.
+Redis or PostgreSQL, and nothing approves a label.
 """
 
 from __future__ import annotations

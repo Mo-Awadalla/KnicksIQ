@@ -14,7 +14,6 @@ Game records, reports, receipts and source panels are not public browsing surfac
 - `apps/api`: conversation, season calculations, recovery and health.
 - Neon Free Postgres: authoritative factual data and active release metadata.
 - Render Free Key Value: ephemeral conversation state, shared rate limits and AI spending reservations. A lost monthly ledger restarts at zero under a recorded owner decision. The `$2` application cutoff applies while that ledger survives. Repeated losses can reopen spending, so a verified provider-side limit must bound total monthly charges.
-- Qdrant Cloud holds search indexes for the offline retrieval benchmark and statistical profiles. Chat does not read it.
 - OpenRouter: the model that plans calculations and writes replies. Missing credentials produce honest unavailability, not a mock or stat-only answer.
 - Sentry: optional scrubbed monitoring. The browser does not enable session replay or performance tracing.
 
@@ -71,7 +70,7 @@ This uses worktree contents and attributes, reports each file above the same
 Start the read stack:
 
 ```bash
-docker compose up -d postgres redis qdrant api web
+docker compose up -d postgres redis api web
 ```
 
 Useful URLs:
@@ -80,7 +79,6 @@ Useful URLs:
 - API liveness: `http://localhost:8000/health/live`
 - API readiness: `http://localhost:8000/health/ready`
 - API docs in development only: `http://localhost:8000/docs`
-- Qdrant: `http://localhost:6333`
 
 Readiness intentionally returns 503 until a validated release is active. API startup never creates
 tables, runs migrations, seeds data, ingests games, or generates reports.
@@ -210,7 +208,7 @@ uv run --package knicksiq-api python tools/release/readiness.py \
   --output release-artifacts/readiness.json
 ```
 
-Use empty provider keys, disabled Qdrant, and a dedicated Redis database.
+Use empty provider keys and a dedicated Redis database.
 Set `LOCAL_API_DB_URL` to the explicit loopback PostgreSQL `DB_URL` supplied when
 launching the API. Set `LOCAL_API_PID` to the worker PID, not a launcher or proxy.
 The verifier requires a direct loopback listener and checks that worker's database
@@ -224,12 +222,5 @@ check report text, provider answers, session behavior, or deployment readiness.
 Use `--local-https-proxy` only with this direct local origin to supply the HTTPS
 header. It does not support inspecting an API behind a separate proxy process.
 
-Local embedding dependencies are an explicit offline extra:
-
-```bash
-uv sync --package knicksiq-api --extra local-rag
-```
-
-The production API does not include PyTorch or local model weights. See
-`docs/production-runbook.md`, `docs/release-checklist.md`, and `docs/evaluation.md` for operational,
-quality, recovery, and owner sign-off gates.
+See `docs/production-runbook.md`, `docs/release-checklist.md`, and `docs/evaluation.md` for
+operational, quality, recovery, and owner sign-off gates.

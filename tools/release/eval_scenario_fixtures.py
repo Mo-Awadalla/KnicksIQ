@@ -326,7 +326,6 @@ def evidence_identity(
     questions_path: Path,
     expectations_path: Path,
     mapping_path: Path,
-    documents_path: Path | None = None,
 ) -> str:
     """The review identity digest, computed from the artifacts on disk."""
     expectations = load(expectations_path)
@@ -336,10 +335,6 @@ def evidence_identity(
         "labels_sha256": expectations["labels_sha256"],
         "protocol": PROTOCOL,
         "mapping_sha256": hashlib.sha256(mapping_path.read_bytes()).hexdigest(),
-        "documents_sha256": (
-            hashlib.sha256(documents_path.read_bytes()).hexdigest() if documents_path else ""
-        ),
-        "narrative_labels_sha256": "",
     }
     return _sha(identity)
 
@@ -350,7 +345,6 @@ def review_payload(
     questions_path: Path,
     expectations_path: Path,
     mapping_path: Path,
-    documents_path: Path | None = None,
     reviewer: str = "scenario-fixture",
 ) -> dict[str, Any]:
     """A complete 120-case review bound to the exact artifacts and responses."""
@@ -384,7 +378,7 @@ def review_payload(
     return {
         "schema": "evaluation-review-decisions-v2",
         "evaluation_identity_sha256": evidence_identity(
-            questions_path, expectations_path, mapping_path, documents_path
+            questions_path, expectations_path, mapping_path
         ),
         "dataset_sha256": hashlib.sha256(questions_path.read_bytes()).hexdigest(),
         "reviewer": reviewer,

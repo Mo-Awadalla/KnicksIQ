@@ -50,7 +50,6 @@ for _entry in (str(API_ROOT), str(TOOLS)):
     if _entry not in sys.path:
         sys.path.insert(0, _entry)
 
-from app.evaluation import narrative_cli  # noqa: E402
 from app.evaluation.attempt_ledger import Attestation, LedgerError  # noqa: E402
 from app.evaluation.provider_approval import ApprovalError  # noqa: E402
 from eval_approval import (  # noqa: E402
@@ -87,7 +86,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--limit", type=int)
     parser.add_argument("--mapping", type=Path, default=MAPPING)
     parser.add_argument("--expectations", type=Path, default=EXPECTATIONS)
-    parser.add_argument("--documents", type=Path)
     parser.add_argument("--startup-seconds", type=float, default=90)
     parser.add_argument("--timeout", type=float, default=45)
     parser.add_argument(
@@ -108,7 +106,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="environment variable holding the operator's provider key",
     )
     parser.add_argument("--redis-url", default=DEFAULT_REDIS_URL)
-    narrative_cli.add_arguments(parser)
     return parser
 
 
@@ -267,16 +264,6 @@ def main(argv: list[str] | None = None) -> int:
                     "--output",
                     str(report_path),
                 ]
-                if args.documents is not None:
-                    score_arguments.extend(
-                        ["--documents", str(args.documents.expanduser().resolve())]
-                    )
-                for field in narrative_cli.FIELDS:
-                    value = getattr(args, field)
-                    if value is not None:
-                        score_arguments.extend(
-                            ["--" + field.replace("_", "-"), str(value.expanduser().resolve())]
-                        )
                 if service is not None:
                     score_arguments.extend(
                         [
@@ -345,15 +332,7 @@ def main(argv: list[str] | None = None) -> int:
         "profile": args.profile,
         "base_url": base_url,
         "database": redact_url(db_url),
-        "environment": {
-            key: candidate_env[key]
-            for key in (
-                "RAG_QDRANT_ENABLED",
-                "RAG_QDRANT_CLOUD_INFERENCE",
-                "AI_PROVIDER",
-            )
-            if key in candidate_env
-        },
+        "environment": {"AI_PROVIDER": candidate_env.get("AI_PROVIDER")},
         "provider_guard": guard_block,
         "readiness": readiness,
         "artifacts": relative_artifacts(output),

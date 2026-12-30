@@ -1,4 +1,4 @@
-# Answer and retrieval evaluation
+# Answer evaluation
 
 The immutable primary set contains 120 questions.
 Typed expectations describe proposed facts, entities, citations, clarification and refusal.
@@ -7,10 +7,7 @@ Release approval requires reviews bound to the exact recorded responses.
 Release gates require 100% disposition, numeric, entity, scope and abstention correctness.
 They also require no unsupported facts and at least 95% paraphrase and internal evidence grounding.
 All 50 original semantic case IDs remain in the primary set and receive behavior scoring.
-SQL answers and clarification responses do not receive invented document-retrieval credit.
-A separate 20-case narrative benchmark requires at least 95% document Recall@5.
 The provider-disabled check verifies interruption and recovery, not answer quality.
-The narrative benchmark separately uses real SQL, Qdrant and local embeddings.
 
 Public chat replies contain text and lifecycle status, not citations, analytics or tool traces.
 The grounding gate keeps the 58 answer cases and the 95% threshold.
@@ -27,8 +24,8 @@ The recorded label digest matches the 120-row local artifact
 `docs/release-evidence/evaluation-label-review-20260907/labels.jsonl`. Digest verification requires
 the artifact's content, not a trusted string.
 
-The operator approved route-aware scoring and a separate real retrieval benchmark.
-That policy does not approve or freeze either label proposal.
+The operator approved route-aware scoring.
+That policy does not approve or freeze the label proposal.
 The original 120 questions and 50 semantic case IDs remain unchanged.
 No case leaves its denominator because the application clarifies, refuses or fails.
 The evaluator never manufactures gold approval or successful provider measurements.
@@ -68,46 +65,11 @@ Missing or stale manifests block with `labels_not_frozen`, `labels_freeze_unveri
 `labels_approval_unverified`. Changing covered content invalidates the freeze and bound reviews.
 The evaluator never creates approval. The current proposals carry none.
 
-## Ranked traces come from the retrieval boundary
-
-`app/services/archive_retrieval.py` emits a `RetrievalTrace` at the fusion boundary: the lexical
-ranking, the dense ranking, the fused candidate ordering before the caller's final limit, and the
-selection the caller actually emitted (whatever its length). Each record carries the request id
-and release it belongs to; a trace without both is rejected. The separate
-narrative collector calls this retrieval service directly.
-They never appear in public chat replies.
-
-Each stage has its own Recall@5 and Recall@20 diagnostic in the separate narrative report.
-The mandatory `narrative_recall_at_5` gate uses the first five entries actually emitted.
-The scorer preserves ordering and never repairs ranks or re-queries to improve a score.
-Missing cases, duplicate cases, malformed ranks and incomplete collection seals block release.
-
-Narrative relevance uses exact document identities.
-Collection, game, point ID and payload hash must match the frozen corpus mapping.
-A different possession from the same game receives no relevance credit.
-Opaque sequence IDs remain strings and never stand in for canonical game IDs.
-The legacy game-collapsing retrieval mapper is removed.
-
-The source-first narrative proposal contains 20 explicit questions and 21 relevant documents.
-Its targets were recorded before any ranked query.
-The retrieval code parses an explicit quarter and clock from the question itself.
-Lexical and dense search apply the same event constraint before ranking.
-Neither search receives gold document IDs.
-
-The profile binds the actual index embedding revision, query embedding revision,
-retrieval settings and implementation hash.
-Collection rejects a changed implementation or different embedding weights.
-`python -m app.evaluation.cli narrative` collects with `--collect` or scores sealed observations.
-It takes the primary questions, expectations, SQL mapping, document mapping,
-`--narrative-labels`, `--narrative-profile` and `--narrative-observations`.
-An optional `--narrative-approval` must match the benchmark identity.
-This measurement covers archive retrieval only. Chat does not use it to answer.
-
 ## Recorded reviewer decisions
 
 Natural-language assertion judgment requires recorded reviewer decisions.
 `evaluation-review-decisions-v2` binds `evaluation_identity_sha256` to the question,
-expectation, label, protocol, mapping, document-mapping and narrative-label digests.
+expectation, label, protocol and mapping digests.
 Every case includes the delivered disposition, assertion spans, verdicts, evidence and
 canonical fact indices where the assertion makes an answer claim.
 
@@ -140,7 +102,6 @@ Every original case is scored, and every metric states its own denominator and s
 | `refusal_accuracy` | 9 |
 | `canonical_numeric_correctness`, `canonical_entity_correctness`, `scope_window_denominator_correctness`, `unsupported_additional_fact_rate`, `internal_evidence_grounding`, `paraphrase_quality`, `answer_quality` | 58 answer cases |
 | `legacy_semantic_behavior_accuracy` | 50 original semantic cases |
-| `narrative_recall_at_5`, `narrative_recall_at_20` | 20 independently labelled narrative cases |
 
 A response missing from the submission is `cases_missing` and its case fails: denominators stay
 fixed and the case is never dropped. Duplicate observations and responses for unknown cases are
@@ -153,7 +114,6 @@ their numeric, scope or entity gate, and an observation whose digest, request id
 case binding does not verify (`verified: false`) contributes no passing measurement at all.
 
 Gates stay blocked while labels lack approval or a verified freeze.
-Missing narrative observations or narrative approval also block release.
 Missing subjects, citation content, assertion evidence and reviewer decisions block their metrics.
 Missing or duplicate cases and model stages under a provider-free profile block release.
 An unavailable mandatory measurement adds `gate_blocked:<metric>`.
@@ -183,11 +143,10 @@ The runner owns its API socket, rejects remote databases and redirects, and uses
 environment without inherited `.env` settings or proxies. It stops the child process group
 and writes a durable summary, including startup and cleanup failures.
 For the outage check, use a disposable loopback Redis. The runner disables the
-provider and Qdrant. It sends all 120 original questions, each in a fresh chat,
-and checks that each reply settles unavailable without text. It reads the
-interrupted snapshot, then replays the same request and checks that no turn is duplicated.
+provider. It sends all 120 original questions, each in a fresh chat, and checks
+that each reply settles unavailable without text. It reads the interrupted snapshot,
+then replays the same request and checks that no turn is duplicated.
 Attach the hashed report as `evaluation_services_disabled` in the release record.
-Use `--documents` only for index identities verified against the same restore.
 
 Collection preserves each immutable question and sends earlier user context as actual chat commands.
 Recorded commands, revisions, request IDs and response digests must verify.
@@ -205,10 +164,9 @@ signed response proofs. Gold-label approval remains a separate requirement.
 
 ## Report shape
 
-`evaluation-report-v3` contains dataset digests and counts, mapping identity and profile evidence.
+`evaluation-report-v4` contains dataset digests and counts, mapping identity and profile evidence.
 The profile separates unavailable public provider counts from privately attested attempts, reservations and settlements.
 `semantic` records the route-aware policy and the original 50 case IDs.
-`narrative` contains the separate document benchmark report and its bound identity.
 The report also includes dispositions, metrics, gates, blockers and every original case.
 Each case records checks, failures, citation results, review state, integrity and latency.
 `release_blocked` remains true when a required measurement is unavailable.
@@ -243,10 +201,10 @@ uv run --frozen --all-packages python -m tools.release.fan_variance \
 
 Each case records stable failure codes with the affected fact, reference or token.
 The report distinguishes wrong values, units, subjects and populations from missing evidence,
-invalid request identity, unsupported assertions and invalid retrieval traces. Read each case's
+invalid request identity, unsupported assertions and invalid recorded traces. Read each case's
 `failures` and `blockers` before interpreting aggregate metrics.
 
-Missing label approval, freeze, narrative evidence or answer reviews block release.
+Missing label approval, freeze or answer reviews block release.
 Record the grounding result and `grounding_answer_case_count` in the real-provider evaluation.
 A failed mandatory measurement adds `gate_failed:<metric>`.
 

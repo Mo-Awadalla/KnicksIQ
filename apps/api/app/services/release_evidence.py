@@ -5,7 +5,7 @@ season data on its own, so a record never selects, approves or restores a live a
 `evaluation_archive` names only the frozen archive the answers were scored against.
 
 Run: python -m app.services.release_evidence PATH [--render]
-This command never deploys, approves evidence, or promotes retrieval aliases.
+This command never deploys or approves evidence.
 """
 
 from __future__ import annotations

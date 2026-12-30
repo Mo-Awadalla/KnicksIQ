@@ -116,7 +116,6 @@ DENOMINATORS = {
     "disposition_accuracy": 120,
     "correct_abstention": 62,
     "legacy_semantic_behavior_accuracy": 50,
-    "narrative_recall_at_5": 20,
 }
 
 
@@ -136,7 +135,7 @@ def _report(rows, digest):
     ids = [row["id"] for row in rows]
     metrics = {name: _metric(DENOMINATORS.get(name, 58)) for name in GATE_THRESHOLDS}
     return {
-        "schema": "evaluation-report-v3",
+        "schema": "evaluation-report-v4",
         "dataset": {
             "questions_sha256": digest,
             "case_count": 120,
@@ -160,19 +159,6 @@ def _report(rows, digest):
             "failures": [],
         },
         "semantic": {"cases": 50, "case_ids": ids[:50]},
-        "narrative": {
-            "schema": "narrative-retrieval-report-v1",
-            "cases_expected": 20,
-            "cases_observed": 20,
-            "missing": [],
-            "duplicates": [],
-            "unknown": [],
-            "metrics": {"narrative_recall_at_5": metrics["narrative_recall_at_5"]},
-            "gate": {"status": "pass", "blocked_by": []},
-            "blockers": [],
-            "release_blocked": False,
-            "cases": [{"case_id": f"n{i}", "valid": True} for i in range(20)],
-        },
         "metrics": metrics,
         "gates": {
             name: {"threshold": threshold, "status": "pass", "value": 1.0, "blocked_by": []}
@@ -254,7 +240,7 @@ def _missing_case(report):
 @pytest.mark.parametrize(
     "mutate",
     [
-        _set(("schema",), "evaluation-report-v2"),
+        _set(("schema",), "evaluation-report-v3"),
         _set(("release_blocked",), True),
         _set(("blockers",), [{"code": "labels_not_frozen", "detail": "no freeze manifest"}]),
         _drop_gate,
@@ -272,11 +258,8 @@ def _missing_case(report):
         _set(("profile", "candidate", "dirty"), True),
         _set(("profile", "candidate", "source_sha256"), "9" * 64),
         _set(("profile", "proofs_missing"), 1),
-        _set(("narrative", "cases_observed"), 19),
-        _set(("narrative", "cases"), [{"case_id": "same", "valid": True}] * 20),
         _set(("metrics", "paraphrase_quality", "blockers"), ["missing review"]),
         _set(("gates", "disposition_accuracy", "value"), 0.0),
-        _set(("narrative", "gate", "status"), "blocked"),
         _set(("semantic", "cases"), 49),
     ],
 )

@@ -18,7 +18,6 @@ from app.core.config import get_settings
 from app.core.db import get_db
 from app.models.dataset_release import DatasetRelease
 from app.models.game import Game
-from app.services.qdrant_client import qdrant_health_status
 
 router = APIRouter(tags=["health"])
 
@@ -96,7 +95,6 @@ async def ready(db: Annotated[AsyncSession, Depends(get_db)]):
             failures.append("openrouter_model_allowlist")
 
     optional = {
-        "qdrant": await asyncio.to_thread(qdrant_health_status),
         "redis": "configured" if settings.redis_url else "disabled",
         "openrouter": (
             "disabled"
@@ -118,14 +116,3 @@ async def ready(db: Annotated[AsyncSession, Depends(get_db)]):
         "optional_dependencies": optional,
     }
     return JSONResponse(status_code=200 if not failures else 503, content=body)
-
-
-@router.get("/health/rag")
-async def rag_health() -> dict[str, object]:
-    settings = get_settings()
-    status = await asyncio.to_thread(qdrant_health_status)
-    return {
-        "status": status,
-        "qdrant_enabled": settings.rag_qdrant_enabled,
-        "qdrant_healthy": status == "ok",
-    }

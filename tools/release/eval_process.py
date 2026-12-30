@@ -137,8 +137,6 @@ def clean_env(
         "DB_URL": db_url,
         "DB_ECHO": "false",
         "REDIS_URL": "",
-        "RAG_QDRANT_ENABLED": "false",
-        "RAG_QDRANT_CLOUD_INFERENCE": "false",
         "AI_PROVIDER": "mock",
         "AI_API_KEY": "",
         "OPENROUTER_API_KEY": "",
@@ -150,7 +148,7 @@ def clean_env(
     if service is not None:
         binding = service.binding
         # The real provider path: explicit origin, explicit model, the operator's key, and
-        # loopback Redis for the existing monthly budget. Cloud inference bills separately.
+        # loopback Redis for the existing monthly budget.
         env.update(
             {
                 "REDIS_URL": service.redis_url,

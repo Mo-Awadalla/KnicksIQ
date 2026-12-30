@@ -163,8 +163,6 @@ def _child_environment(db_path: Path) -> dict[str, str]:
         "PUBLIC_WEB_ORIGIN": "https://www.knicksiq.win",
         "TRUSTED_HOSTS": '["127.0.0.1","localhost"]',
         "AI_PROVIDER": "mock",
-        "RAG_QDRANT_ENABLED": "false",
-        "RAG_HYBRID_ENABLED": "false",
         "PUBLIC_CHAT_RATE_LIMIT_PER_MINUTE": "2",
         "PUBLIC_CHAT_RATE_LIMIT_PER_DAY": "100",
     }

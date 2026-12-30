@@ -23,8 +23,8 @@ def _manifest(
     season: str, boxes: list[GameBox], events: list[tuple], generation: str, metadata: dict
 ) -> dict:
     digest = hashlib.sha256()
-    # Only materialized content determines identity. League data or model changes can
-    # change the Radar generation without changing the public Knicks archive.
+    # Only materialized content determines identity. League data can change the Radar
+    # generation without changing the public Knicks archive.
     for group in (("knicks-archive-v1", season), boxes, events):
         for value in group:
             digest.update(_json(value).encode() + b"\n")

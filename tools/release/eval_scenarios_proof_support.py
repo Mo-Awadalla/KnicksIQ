@@ -4,7 +4,7 @@ One loopback stand-in for a bound candidate that preflights and signs exactly as
 the real proof surface does, one ASGI driver for the real wrapper, and one
 proven fixture: an approval, one admitted upstream attempt on a loopback fake
 wire, a signed collection and a sealed ledger. Nothing here talks to a provider,
-PostgreSQL, Redis or Qdrant.
+PostgreSQL or Redis.
 """
 
 from __future__ import annotations

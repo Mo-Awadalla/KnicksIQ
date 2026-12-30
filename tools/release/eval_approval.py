@@ -12,12 +12,10 @@ anything by itself and never invents a cap.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
 
-from app.evaluation import narrative_cli
 from app.evaluation.attempt_ledger import (
     Attestation,
     LedgerError,
@@ -31,7 +29,7 @@ from app.evaluation.labels import (
     identity_digest,
     load_labels,
 )
-from app.evaluation.mapping import load_documents, load_mapping
+from app.evaluation.mapping import load_mapping
 from app.evaluation.provider_approval import (
     DEFAULT_LEDGER_ROOT,
     ApprovalError,
@@ -66,21 +64,10 @@ APPROVAL_INTENT_FIELDS = (
 def evaluation_identity_of(
     args: argparse.Namespace, *, questions: Path, expectations: Path
 ) -> tuple[str, LabelSet]:
-    """The exact identity an approval must bind: labels, mapping and documents."""
+    """The exact identity an approval must bind: labels and mapping."""
     labels = load_labels(questions, expectations)
     mapping = load_mapping(Path(args.mapping).expanduser().resolve())
-    documents_sha256: str | None = None
-    if args.documents is not None:
-        documents = Path(args.documents).expanduser().resolve()
-        load_documents(documents, mapping)
-        documents_sha256 = hashlib.sha256(documents.read_bytes()).hexdigest()
-    identity = evaluation_identity(
-        labels,
-        mapping_sha256=mapping.file_sha256,
-        documents_sha256=documents_sha256,
-        narrative_sha256=narrative_cli.labels_digest(args),
-    )
-    narrative_cli.load(args, primary_identity_sha256=identity_digest(identity))
+    identity = evaluation_identity(labels, mapping_sha256=mapping.file_sha256)
     return identity_digest(identity), labels
 
 

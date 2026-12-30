@@ -1,4 +1,4 @@
-"""A document fragment with optional stored embedding and metadata."""
+"""Document fragments from the retired search, kept with the documents table."""
 
 from __future__ import annotations
 
