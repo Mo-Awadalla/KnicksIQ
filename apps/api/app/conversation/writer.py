@@ -63,9 +63,10 @@ way, change your take. If he asks who or which, name one. If he only says \
 _TELLING = """The game he asked about, worked out from its plays. Tell him what he asked: for a \
 whole game that is how it started, where it turned and who did it, and how it ended, in four or \
 five sentences. These figures have no tags, so copy them exactly, with the team that led or won \
-them. Pick what decided it instead of reciting everything. Anything not written here, you don't \
-know: never fill a gap with a guess, and don't call a play or a run what decided it when the other \
-team led after it."""
+them. Pick what decided it instead of reciting everything, in the order it happened, and keep \
+each stretch with its own start and end. Anything not written here, you don't know: never fill \
+a gap with a guess, and don't call a play or a run what decided it when the other team led \
+after it."""
 
 
 @dataclass
@@ -172,7 +173,12 @@ async def write(
             {"role": "user", "content": f"Rewrite that reply for the fan. Problem: {problems}."},
         ]
     wants_view = brief.outcome.plan and brief.outcome.plan.opinion and best
-    if brief.found and not wants_view and not any(f.text in best for f in brief.found.facts):
+    if (
+        brief.found
+        and not brief.story
+        and not wants_view
+        and not any(f.text in best for f in brief.found.facts)
+    ):
         # The opinion can go. The figures he asked for can't.
         best = f"{brief.found.plain} {best}".strip()
     return best or "I don't have checked numbers for that one, so I won't guess.", corrected

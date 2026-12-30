@@ -17,6 +17,10 @@ MAX_SWINGS = 7
 FIRST_SWING = 7
 FINISH_SECONDS = 180
 TOP = 4
+RUN = 8
+# A game within one shot in its last minute is also told by the chances that missed.
+ONE_SHOT = 3
+LAST_CHANCES_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -128,22 +132,34 @@ class _Teller:
             turns.append(self.scores[-1])
         return turns
 
-    def run(self, ours: bool) -> str:
-        """The most points in a row without an answer."""
-        best: list[Score] = []
-        current: list[Score] = []
+    def runs(self) -> str:
+        """Every stretch of unanswered points worth mentioning, in order."""
+        streaks: list[list[Score]] = []
         for score in self.scores:
-            current = [*current, score] if score.ours is ours else []
-            if sum(s.points for s in current) > sum(s.points for s in best):
-                best = current
-        first, last = best[0], best[-1]
-        us, them = (
-            (first.us - first.points, first.them) if ours else (first.us, first.them - first.points)
+            if streaks and streaks[-1][-1].ours is score.ours:
+                streaks[-1].append(score)
+            else:
+                streaks.append([score])
+        sized = [(sum(s.points for s in streak), streak) for streak in streaks]
+        # Each team's longest always counts, however short.
+        longest = {
+            ours: max(n for n, run in sized if run[0].ours is ours) for ours in (True, False)
+        }
+        return "; ".join(
+            self._run(points, streak)
+            for points, streak in sized
+            if points >= min(RUN, longest[streak[0].ours])
         )
-        name = "Knicks" if ours else self.other
+
+    def _run(self, points: int, streak: Sequence[Score]) -> str:
+        first, last = streak[0], streak[-1]
+        us = first.us - (first.points if first.ours else 0)
+        them = first.them - (0 if first.ours else first.points)
+        name = "Knicks" if first.ours else self.other
         return (
-            f"{name} {sum(s.points for s in best)} straight, from {_time(first)} "
-            f"({self.at(us, them)} before it) to {_time(last)} ({self.at(last.us, last.them)})"
+            f"{name} {points} straight ({points}-0), from {_time(first)} "
+            f"({self.at(us, them)} before it) "
+            f"to {_time(last)} ({self.at(last.us, last.them)})"
         )
 
     def extremes(self) -> list[str]:
@@ -151,11 +167,15 @@ class _Teller:
         low = min(self.scores, key=lambda s: s.margin)
         lines = ["The Knicks never led"] if high.margin <= 0 else []
         if high.margin > 0:
-            lines.append(f"Biggest Knicks lead: {high.margin}, {_time(high)}")
+            lines.append(
+                f"Biggest Knicks lead: {high.margin} ({high.us}-{high.them}), {_time(high)}"
+            )
         if low.margin >= 0:
             lines.append("The Knicks never trailed")
         else:
-            lines.append(f"Biggest Knicks deficit: {-low.margin}, {_time(low)}")
+            lines.append(
+                f"Biggest Knicks deficit: {-low.margin} ({low.us}-{low.them}), {_time(low)}"
+            )
         return lines
 
     def last_turn(self) -> str:
@@ -202,13 +222,29 @@ def _wanted(part: str, scores: Sequence[Score]) -> tuple[str, list[Score]]:
     return "Every score in the last three minutes of the 4th and any overtime", late
 
 
-def _box(archive: Archive, game: Row) -> str:
+def _chances(plays: Sequence[Row]) -> list[str]:
+    last = plays[-1]["quarter"]
+    chances = []
+    margin = 0
+    for play in plays:
+        if play["us"] or play["them"]:
+            margin = play["us"] - play["them"]
+        if play["quarter"] != last or (play["clock"] or 0) > LAST_CHANCES_SECONDS:
+            continue
+        missed = play["kind"] in {"shot", "free_throw"} and not play["made"]
+        if abs(margin) <= ONE_SHOT and (missed or play["kind"] == "turnover"):
+            minutes, seconds = divmod(int(play["clock"] or 0), 60)
+            chances.append(f"{minutes}:{seconds:02d} left, {show(play['team'])}: {play['text']}")
+    return chances
+
+
+def _box(archive: Archive, game: Row, side: str, top: int) -> str:
     rows = [
         row
-        for row in archive.rows("player_games", game["season"], game["phase"], "NYK")
+        for row in archive.rows("player_games", game["season"], game["phase"], side)
         if row["date"] == game["date"]
     ]
-    rows = sorted(rows, key=lambda row: -(row["points"] or 0))[:TOP]
+    rows = sorted(rows, key=lambda row: -(row["points"] or 0))[:top]
     return ", ".join(
         f"{r['player']} {r['points']} points, {r['rebounds']} rebounds, {r['assists']} assists"
         for r in rows
@@ -237,7 +273,8 @@ def story(archive: Archive, plan: Plan, result: Result) -> str:
         rest = ", ".join(show(g["date"]) for g in met if g is not game)
         head += f". Meeting {met.index(game) + 1} of {len(met)} that season so far, others {rest}"
     winner = _Teller(game, ()).at(game["points"], game["opp_points"]).replace(" up ", " won ")
-    lines = [head, f"Final: {winner}", f"Knicks leaders: {_box(archive, game)}"]
+    lines = [head, f"Final: {winner}", f"Knicks leaders: {_box(archive, game, 'NYK', TOP)}"]
+    lines.append(f"{other} leaders: {_box(archive, game, 'opponents', 2)}")
     plays = [
         play
         for play in archive.rows("plays", season, game["phase"], "all")
@@ -253,10 +290,10 @@ def story(archive: Archive, plan: Plan, result: Result) -> str:
     teller = _Teller(game, scores)
     ties = sum(score.margin == 0 for score in scores)
     lines += [
-        "By quarter: " + "; ".join(teller.quarters()),
+        "Points by quarter: " + "; ".join(teller.quarters()),
         "How the margin moved: " + "; then ".join(teller.swings()),
         ". ".join(teller.extremes()) + f". Lead changes {game['lead_changes']}, ties {ties}",
-        f"Longest runs: {teller.run(True)}; {teller.run(False)}",
+        f"All runs of {RUN} or more unanswered points, and each team's longest: {teller.runs()}",
         teller.last_turn(),
         "Knicks top scorers by quarter: "
         + "; ".join(
@@ -266,4 +303,8 @@ def story(archive: Archive, plan: Plan, result: Result) -> str:
     title, chosen = _wanted(plan.story, scores)
     if plan.story != "game" or abs(scores[-1].margin) <= 10 or scores[-1].quarter > REGULATION:
         lines.append(f"{title}:\n" + "\n".join(teller.plays(chosen)))
+    if chances := _chances(plays):
+        lines.append(
+            "Misses and turnovers in the last minute, within one shot: " + "; ".join(chances)
+        )
     return "\n".join(lines)

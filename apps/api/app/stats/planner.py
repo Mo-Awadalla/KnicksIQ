@@ -18,6 +18,8 @@ from app.stats.named import absent, overlooked
 from app.stats.plan import Plan, Result, dump, run
 
 ATTEMPTS = 3
+# Columns that sum up how a game went in one number.
+_FLOW = re.compile(r"\b(?:opp_)?run\b|\blargest_|\blead_(?:changes|q\d|half)\b")
 _RETRY = "Return one different, simpler plan."
 MAX_REPLY_CHARS = 400
 Ask = Callable[[list[dict[str, str]]], Awaitable[str]]
@@ -265,12 +267,17 @@ def _doubt(found: Outcome, archive: Archive, message: str, last: Plan | None) ->
     assert found.plan and found.result
     if names := overlooked(found.plan, archive, message):
         return f"It ran, but the fan named {', '.join(names)} and the plan never uses that."
-    searched = any(query.rows == "plays" for query in found.plan.queries)
-    if last and last.story and searched and not found.plan.story:
+    if not found.plan.story and (
+        (last and last.story and any(query.rows == "plays" for query in found.plan.queries))
+        or (
+            _FLOW.search(dump(found.plan))
+            and found.result.tables[found.plan.queries[0].id].games == 1
+        )
+    ):
         return (
-            "It ran, but he just asked how a game went. If this is about that game's lead, ties, "
-            "runs or big shots, or who scored when, a play search misreads it: return the game's "
-            'query with a "story".'
+            "It ran, but it covers one game. If he asks about that game's lead, ties, runs or big "
+            "shots, or who scored when, those columns and play searches leave out when and how: "
+            'return the query that finds the game with a "story".'
         )
     for query in found.plan.queries:
         if query.where and not found.result.tables[query.id].counted:

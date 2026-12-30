@@ -115,8 +115,8 @@ async def test_a_game_story_comes_from_its_plays_and_a_false_score_is_sent_back(
     for line in (
         "Final: Knicks won 15-12",
         "Celtics up 9-0 at the end of it",
-        "Biggest Knicks deficit: 9, 1:00 left in the 1st",
-        "Knicks 9 straight, from 6:00 left in the 2nd",
+        "Biggest Knicks deficit: 9 (0-9), 1:00 left in the 1st",
+        "Knicks 9 straight (9-0), from 6:00 left in the 2nd",
         "Last tie: tied 12-12, 0:40 left in the 4th",
         "Knicks led for good from 0:10 left in the 4th: Jalen Brunson 25-foot three",
         "the 4th: Jalen Brunson 9",
@@ -172,4 +172,4 @@ async def test_a_game_without_plays_is_not_given_a_story(runtime):
     assert reply.startswith("The Knicks won 113-100")
     account = (await state(runtime))["requests"][0]["messages"][0]["content"]
     assert "This game has no play-by-play" in account
-    assert "Longest runs" not in account
+    assert "unanswered points" not in account
