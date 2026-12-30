@@ -66,6 +66,20 @@ def _doubt(found: Outcome, archive: Archive, message: str) -> str:
     assert found.plan and found.result
     if names := overlooked(found.plan, archive, message):
         return f"It ran, but the fan named {', '.join(names)} and the plan never uses that."
+    tables = found.result.tables
+    searched = [tables[query.id] for query in found.plan.queries if query.rows == "plays"]
+    if (
+        searched
+        and not found.plan.exact
+        and all(table.day or not table.counted for table in searched)
+    ):
+        return (
+            "It ran, but it searches one game's plays by hand, which miscounts who scored when. "
+            'Return the query that finds the game with "story" and an "exact" part for each thing '
+            "he asked (run, ties, leads, closest, biggest, free_throws, scorers, shots), and no "
+            "plays query for those. Keep this plan only for what exact can't count: "
+            "rebounds, turnovers, fouls, dunks, or whose miss or pass led to a basket."
+        )
     for query in found.plan.queries:
         if query.where and not found.result.tables[query.id].counted:
             days = [

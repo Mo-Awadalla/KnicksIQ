@@ -127,7 +127,7 @@ async def test_a_game_story_comes_from_its_plays_and_a_false_score_is_sent_back(
         assert line in account
 
 
-async def test_a_play_search_over_one_game_still_gets_the_whole_account(runtime):
+async def test_a_hand_made_play_search_is_sent_back_for_an_exact_count(runtime):
     await comeback(runtime.url)
     search = {
         "want": "who tied it",
@@ -148,6 +148,7 @@ async def test_a_play_search_over_one_game_still_gets_the_whole_account(runtime)
             plan_call(told("opponent=='BOS'")),
             text_call("The Knicks won it 15-12."),
             plan_call(search),
+            plan_call(told("opponent=='BOS'") | {"exact": [{"about": "ties"}]}),
             text_call("Brunson, with 0:10 left."),
         ],
     )
@@ -157,10 +158,11 @@ async def test_a_play_search_over_one_game_still_gets_the_whole_account(runtime)
         reply, _ = await exchange(client, headers, "Who broke the last tie?", revision)
     assert reply == "Brunson, with 0:10 left."
     seen = await state(runtime)
-    assert len(seen["plan_requests"]) == 2
+    assert len(seen["plan_requests"]) == 3
+    assert '"exact"' in seen["plan_requests"][2]["messages"][-1]["content"]
     account = seen["requests"][1]["messages"][0]["content"]
+    assert "Jalen Brunson broke the last tie with a 25-foot three with 0:10 left" in account
     assert "Last tie: tied 12-12" in account
-    assert "Knicks led for good from 0:10 left in the 4th: Jalen Brunson" in account
 
 
 async def test_a_game_without_plays_is_not_given_a_story(runtime):
