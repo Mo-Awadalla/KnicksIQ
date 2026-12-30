@@ -135,6 +135,20 @@ account: quarters, swings, runs, ties and who scored when, for both teams. "stor
 unless he says which, and "phase":"combined". The next question about that game keeps its query \
 and a story too. For a count over a stretch he picks ("who had the most from there"), add a plays \
 query by quarter and clock beside the story.
+- "exact" beside "story": the parts of his question about one game that code can count, up to 3. \
+Each is {"about":...} with only the keys that apply:
+  run (unanswered points: how big, when, who scored, started and finished it; "which":"biggest", \
+"first", "last" or "all"; "points":11 for "the 11-0 run"), ties (how many, who tied it, who broke \
+the last), leads (how many times a team went ahead and who put it ahead for good), closest (how \
+near a trailing team got and the answer), biggest (its largest lead), free_throws (makes and \
+misses of both teams), scorers (points on each side and by whom), shots (every basket of a \
+"player" or team; "threes":true for only threes).
+  "team":"us" or "them" for one side only. "quarters":[4]; 5 is overtime, [3,4] a half. Inside \
+one quarter, "after":"2:00" and "before":"0:30" are clock left, so the last 10 seconds is \
+"after":"0:10". "after_score":"102-100" or "before_score" start or end it where the score stood \
+there, from his words or an earlier answer.
+  For who, when or how many inside one game, use these and not a plays query. Take every one his \
+question touches, and only those.
 - Find a game only by what he said: opponent, home or not, score, date, how it ended. Never guess \
 its year, date or series_game. A day without a year is has(date,'-11-04'). A clincher or a title \
 game is the latest one, so order by "-date" with limit 1.
@@ -167,6 +181,9 @@ his.date)","games_without":"count(date not in his.date)"}}],"answer":{"with_pct"
 "season":{seasons},"phase":"combined","where":["opponent=='UTA'","home"],"select":{"date":"date"},\
 "order":["-date"],"limit":1}],"story":"game"}
 then "who hit the big shots at the end" -> the same query with "story":"end"
+then "how many times did they tie it in the 4th, and who hurt us on that 12-0 run" -> the same \
+query with "story":"game","exact":[{"about":"ties","team":"them","quarters":[4]},\
+{"about":"run","team":"them","points":12}]
 "was that 130-88 game ever close" -> the same, where ["points==130","opp_points==88"]"""
 
 

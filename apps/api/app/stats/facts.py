@@ -59,7 +59,9 @@ def _ordinal(value: float) -> str:
 
 
 def quarter_name(value: float) -> str:
-    return _ordinal(value) if value <= 4 else f"overtime {int(value) - 4}"
+    if value <= 4:
+        return _ordinal(value)
+    return "overtime" if value == 5 else f"overtime {int(value) - 4}"
 
 
 def _clock(seconds: float) -> str:

@@ -73,6 +73,25 @@ class Query(_Strict):
     lists = field_validator("season", "where", "group", "having", "order", mode="before")(_many)
 
 
+class Exact(_Strict):
+    """One thing about a game's course that code can answer outright, over all or part of it."""
+
+    about: Literal["run", "ties", "leads", "closest", "biggest", "free_throws", "scorers", "shots"]
+    team: Literal["us", "them"] | None = None
+    player: str | None = None
+    # Fifth is the first overtime.
+    quarters: tuple[int, ...] = ()
+    # Clock left in the quarter, "2:30", or a score the game reached, "97-83".
+    after: str | None = Field(default=None, pattern=r"^\d{1,2}:\d\d$")
+    before: str | None = Field(default=None, pattern=r"^\d{1,2}:\d\d$")
+    after_score: str | None = Field(default=None, pattern=r"^\d{1,3}-\d{1,3}$")
+    before_score: str | None = Field(default=None, pattern=r"^\d{1,3}-\d{1,3}$")
+    which: Literal["biggest", "first", "last", "all"] = "biggest"
+    # "The 11-0 run" is 11.
+    points: int | None = Field(default=None, ge=1)
+    threes: bool = False
+
+
 class Plan(_Strict):
     want: str = Field(default="", max_length=400)
     # The statement the verdict tests, in words, so true and false cannot swap places.
@@ -84,10 +103,14 @@ class Plan(_Strict):
     opinion: bool = False
     # He wants to hear how the game the first query finds went, or one part of it.
     story: Literal["game", "q1", "q2", "q3", "q4", "ot", "end"] | None = None
+    # The parts of his question about that game that code can answer outright.
+    exact: tuple[Exact, ...] = Field(default=(), max_length=3)
 
     @model_validator(mode="after")
     def _story_has_a_game(self) -> Plan:
         first = self.queries[0]
+        if self.exact and not self.story:
+            raise ValueError("exact needs a story")
         if self.story and (first.rows != "team_games" or first.select.get("date") != "date"):
             raise ValueError("A story needs its first query to be team_games selecting date")
         return self

@@ -2,6 +2,7 @@
 
 from datetime import date
 
+from app.conversation.writer import ATTEMPTS
 from app.models.game import Game
 from app.models.game_event import GameEvent
 from app.models.player import Player
@@ -176,3 +177,85 @@ async def test_a_game_without_plays_is_not_given_a_story(runtime):
     account = (await state(runtime))["requests"][0]["messages"][0]["content"]
     assert "This game has no play-by-play" in account
     assert "unanswered points" not in account
+
+
+async def test_code_counts_what_he_asked_and_the_writer_gets_it_first(runtime):
+    await comeback(runtime.url)
+    asked = [
+        (
+            "Who scored on our big run?",
+            {"about": "run", "team": "us"},
+            "The Knicks scored 9 straight from 6:00 left in the 2nd to 5:00 left in the 4th, going "
+            "from 9-0 Celtics to 9-9. Jalen Brunson scored all 9. He started it with a 25-foot "
+            "three and finished it with a 25-foot three.",
+        ),
+        (
+            "How many times was it tied in the 4th?",
+            {"about": "ties", "quarters": [4]},
+            "It was tied twice in the 4th: 9-9 with 5:00 left (Jalen Brunson three) and "
+            "12-12 with 0:40 left (Jalen Brunson three). Jalen Brunson broke the last tie "
+            "with a 25-foot three with 0:10 left, 15-12 Knicks, and it was never tied again.",
+        ),
+        (
+            "Who scored after it was 9 all?",
+            {"about": "scorers", "after_score": "9-9"},
+            "From 9-9 with 5:00 left in the 4th to the end, the Knicks outscored the Celtics 6-3. "
+            "For the Knicks: Jalen Brunson 6. For the Celtics: 3 points not credited to a player.",
+        ),
+        (
+            "Did we miss any foul shots late?",
+            {"about": "free_throws", "quarters": [4], "after": "1:00"},
+            "In the last minute of the 4th, neither team shot a free throw.",
+        ),
+    ]
+    await plan(
+        runtime,
+        [
+            call
+            for _, exact, _ in asked
+            for call in (
+                plan_call(told("opponent=='BOS'") | {"exact": [exact]}),
+                text_call("The Knicks won 15-12."),
+            )
+        ],
+    )
+    async with client_for(runtime) as client:
+        headers, revision = token(), 0
+        for question, _, _ in asked:
+            _, revision = await exchange(client, headers, question, revision)
+    briefs = [sent["messages"][0]["content"] for sent in (await state(runtime))["requests"]]
+    for brief, (_, _, answer) in zip(briefs, asked, strict=True):
+        assert answer in brief
+        assert "Final: Knicks won 15-12" in brief
+
+
+async def test_the_counted_answer_goes_out_when_no_draft_holds_up(runtime):
+    await comeback(runtime.url)
+    ties = {"about": "ties", "quarters": [4], "team": "them"}
+    await plan(
+        runtime,
+        [
+            plan_call(told("opponent=='BOS'") | {"exact": [ties]}),
+            *[text_call("Boston tied it 41 times.") for _ in range(ATTEMPTS)],
+        ],
+    )
+    async with client_for(runtime) as client:
+        reply, _ = await exchange(client, token(), "How often did Boston tie it in the 4th?")
+    assert reply == "The Celtics never tied it in the 4th."
+
+
+async def test_a_score_the_game_never_reached_leaves_only_the_story(runtime):
+    await comeback(runtime.url)
+    never = {"about": "scorers", "after_score": "40-38"}
+    await plan(
+        runtime,
+        [
+            plan_call(told("opponent=='BOS'") | {"exact": [never]}),
+            text_call("It was never 40-38. The Knicks won 15-12."),
+        ],
+    )
+    async with client_for(runtime) as client:
+        reply, _ = await exchange(client, token(), "Who scored after it was 40-38 vs Boston?")
+    assert reply.endswith("The Knicks won 15-12.")
+    brief = (await state(runtime))["requests"][0]["messages"][0]["content"]
+    assert "Exact answers" not in brief and "Final: Knicks won 15-12" in brief

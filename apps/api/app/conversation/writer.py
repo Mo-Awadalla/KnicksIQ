@@ -63,11 +63,17 @@ way, change your take. If he asks who or which, name one. If he only says \
 _TELLING = """The game he asked about, worked out from its plays. Tell him what he asked: for a \
 whole game that is how it started, where it turned and who did it, and how it ended, in four or \
 five sentences. These figures have no tags, so copy them exactly, with the team that led or won \
-them. Where another figure disagrees with this account, the account is right. \
-Pick what decided it instead of reciting everything, in the order it happened, and keep \
-each stretch with its own start and end. Anything not written here, you don't know: never fill \
-a gap with a guess, and don't call a play or a run what decided it when the other team led \
+them. Where another figure disagrees with this account, the account is right. Pick what decided \
+it instead of reciting everything, in the order it happened, and keep each stretch with its own \
+start and end. Anything not written here, you don't know: never fill a gap with a guess. For a \
+smaller moment than these lines cover, say you won't swear to the detail and give the wider \
+story. Never say who started, finished or led a run, or count ties, possessions or misses, unless \
+a line says exactly that. Don't call a play or a run what decided it when the other team led \
 after it."""
+
+
+_EXACT = """Exact answers to the parts of his question that can be counted. They are right. \
+Work the ones he asked about into your reply with the same names and numbers."""
 
 
 @dataclass
@@ -83,6 +89,8 @@ class Brief:
     today: str
     # How one game went, when he asked for that.
     story: str = ""
+    # What code counted in that game for this very question.
+    exact: str = ""
     facts: Mapping[str, Fact] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -108,6 +116,8 @@ class Brief:
                 "below, say you couldn't work that one out and suggest a simpler way to ask. "
                 "If he wants your view, just give it."
             )
+        if self.exact:
+            parts.append(f"{_EXACT}\n{self.exact}")
         if self.story:
             parts.append(f"{_TELLING}\n{self.story}")
         if self.sheet:
@@ -122,9 +132,9 @@ def _grounds(brief: Brief, history: Sequence[Exchange], message: str) -> Grounds
     # What KnicksIQ already told him was checked then, so he can be told it again.
     figures = digits(" ".join(past.reply.text for past in earlier))
     figures |= digits(" ".join(fact.text for fact in brief.facts.values()))
-    figures |= digits(brief.story)
+    figures |= digits(f"{brief.story} {brief.exact}")
     # The account names the leader first. Told from the other side, the score turns round.
-    figures |= {f"{b}-{a}" for a, b in re.findall(r"(\d+)-(\d+)", brief.story)}
+    figures |= {f"{b}-{a}" for a, b in re.findall(r"(\d+)-(\d+)", brief.story + brief.exact)}
     figures |= {number.removeprefix("-") for number in figures}
     if brief.found:
         # "Over 10" and "11 or more" are one cutoff, and neither is a result.
@@ -173,6 +183,8 @@ async def write(
             {"role": "assistant", "content": draft or "..."},
             {"role": "user", "content": f"Rewrite that reply for the fan. Problem: {problems}."},
         ]
+    if brief.exact:
+        return brief.exact, corrected
     wants_view = brief.outcome.plan and brief.outcome.plan.opinion and best
     if (
         brief.found

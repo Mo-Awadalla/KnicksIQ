@@ -23,6 +23,8 @@ from app.core.config import Settings
 from app.core.db import AsyncSessionLocal
 from app.core.logging import get_logger
 from app.services.analyst_budget import BudgetReservation, BudgetStoreUnavailable
+from app.stats.course import course
+from app.stats.exact import exact
 from app.stats.facts import found
 from app.stats.plan import Plan, dump
 from app.stats.planner import Asked, Outcome, investigate
@@ -183,9 +185,11 @@ class Turn:
             if outcome.kind == "ask":
                 await self._publish(outcome.message)
                 return "complete", ""
-            facts, account = None, ""
+            facts, account, counted = None, "", ""
             if outcome.plan and outcome.result:
-                account = story(data, outcome.plan, outcome.result)
+                if game := course(data, outcome.plan, outcome.result):
+                    account = story(data, game)
+                    counted = exact(game, outcome.plan.exact)
                 facts = found(outcome.plan, outcome.result, data.current)
                 self._facts = len(facts.facts)
             opinion = outcome.kind in {"none", "failed", "cannot"} or bool(
@@ -200,6 +204,7 @@ class Turn:
                 sorted({name for past in data.seasons.values() for name in past.players("NYK")}),
                 season.span(),
                 account,
+                counted,
             )
 
             async def compose(messages: list[dict[str, str]]) -> str:
