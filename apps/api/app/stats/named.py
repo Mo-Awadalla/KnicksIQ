@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from app.services.player_identity import mentions
+from app.services.player_identity import NICKNAMES, mentions
 from app.services.team_aliases import team_ids_in_text
 from app.stats.archive import Archive
 from app.stats.plan import Plan, dump
@@ -17,11 +17,18 @@ def overlooked(plan: Plan, archive: Archive, message: str) -> list[str]:
     knicks = {name for season in seasons for name in season.players("NYK")}
     pool = sorted({name for season in seasons for name in season.players("all")})
     used = {name for m in mentions(pool, text) for name in m.choices}
-    # An opponent's surname can be an ordinary word ("battle"), so he needs his full name.
+    # An opponent's surname can be an ordinary word ("battle"), so he needs a full name or nickname.
+    # A story already covers everyone who scored in the game.
     said = [
         m.choices[0]
         for m in mentions(pool, message)
-        if len(m.choices) == 1 and (m.choices[0] in knicks or " " in message[m.start : m.end])
+        if not plan.story
+        and len(m.choices) == 1
+        and (
+            m.choices[0] in knicks
+            or " " in (words := message[m.start : m.end])
+            or words.lower() in NICKNAMES
+        )
     ]
     # Naming the day of a game already says who it was against.
     days = set(re.findall(r"\d{4}-\d\d-\d\d", text))

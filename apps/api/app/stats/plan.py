@@ -104,6 +104,8 @@ class Table:
     # Archive rows and games that survived the filters, before any limit.
     counted: int = 0
     games: int = 0
+    # The day it all came from, when that is a single game.
+    day: str | None = None
     # Output rows before any limit, so a short list is never mistaken for all there is.
     ranked: int = 0
     notes: list[str] = field(default_factory=list)
@@ -303,8 +305,9 @@ def _execute(query: Query, tables: Mapping[str, Table], archive: Archive) -> Tab
     ranked = len(out)
     out, limited = _limited(out, query)
     out = [{name: row[name] for name in shown} for row in out]
-    games = len({row["date"] for row in kept if "date" in row})
-    return Table(shown, out, len(kept), games, ranked, notes + limited)
+    days = {row["date"] for row in kept if "date" in row}
+    day = days.pop() if (games := len(days)) == 1 else None
+    return Table(shown, out, len(kept), games, day, ranked, notes + limited)
 
 
 _RATE = re.compile(r"(?:opp_)?(?:ts|efg)\(\)")

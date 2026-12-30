@@ -2,25 +2,28 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 
 from app.stats.archive import Archive
 from app.stats.expressions import Row
 from app.stats.facts import quarter_name, show
-from app.stats.plan import Plan, Result
+from app.stats.plan import Plan, Result, dump
 
 REGULATION = 4
+# Columns that sum up how a game went in one number.
+_FLOW = re.compile(r"\b(?:opp_)?run\b|\blargest_|\blead_(?:changes|q\d|half)\b")
 MAX_SWINGS = 7
 FIRST_SWING = 7
 FINISH_SECONDS = 180
 TOP = 4
 RUN = 8
-# A game within one shot in its last minute is also told by the chances that missed.
-ONE_SHOT = 3
-LAST_CHANCES_SECONDS = 60
+# A game within two shots in its last minute is also told by what missed.
+TWO_SHOTS = 6
+LAST_MINUTE = 60
 
 
 @dataclass(frozen=True)
@@ -34,6 +37,8 @@ class Score:
     ours: bool
     points: int
     how: str
+    # Nobody, when the feed moved the score on another row.
+    scorer: str = ""
 
     @property
     def margin(self) -> int:
@@ -73,8 +78,19 @@ def _scoring(plays: Sequence[Row]) -> list[Score]:
         points = play["us"] - us if ours else play["them"] - them
         us, them = play["us"], play["them"]
         how = _how(play, points)
-        scores.append(Score(play["quarter"], play["clock"] or 0, us, them, ours, points, how))
+        scorer = play["player"] if play["points"] == points and play["player"] else ""
+        clock = play["clock"] or 0
+        scores.append(Score(play["quarter"], clock, us, them, ours, points, how, scorer))
     return scores
+
+
+def _credit(scores: Iterable[Score], ours: bool, top: int = TOP) -> str:
+    """Who scored a team's points over these scores."""
+    points: Counter[str] = Counter()
+    for score in scores:
+        if score.ours is ours and score.scorer:
+            points[score.scorer] += score.points
+    return ", ".join(f"{name} {total}" for name, total in points.most_common(top))
 
 
 class _Teller:
@@ -110,9 +126,33 @@ class _Teller:
             begin = "the start" if start.points == 0 else _time(start)
             lines.append(
                 f"{who} from {begin} ({self.at(start.us, start.them)}) "
-                f"to {_time(end)} ({self.at(end.us, end.them)})"
+                f"to {_time(end)} ({self.at(end.us, end.them)}), "
+                f"scored by {_credit(self._between(start, end), ours >= theirs, 3)}"
             )
         return lines
+
+    def _between(self, start: Score, end: Score) -> list[Score]:
+        """Everything scored after one point of the game, up to another."""
+        after = start.us + start.them
+        return [s for s in self.scores if after < s.us + s.them <= end.us + end.them]
+
+    def scorers(self) -> Iterator[str]:
+        for quarter in sorted({score.quarter for score in self.scores}):
+            scores = [score for score in self.scores if score.quarter == quarter]
+            yield (
+                f"{_period(quarter)}: Knicks {_credit(scores, True) or 'nobody'}; "
+                f"{self.other} {_credit(scores, False) or 'nobody'}"
+            )
+
+    def exchanges(self) -> str:
+        """Each tie and change of lead from the 4th on."""
+        lines, leader = [], 0
+        for score in self.scores:
+            now = (score.margin > 0) - (score.margin < 0)
+            if score.quarter >= REGULATION and now != leader:
+                lines.append(f"{_time(score)} {self.at(score.us, score.them)}, {score.how}")
+            leader = now
+        return "; ".join(lines) or "none, the same team led throughout"
 
     def _turns(self, least: int) -> list[Score]:
         turns = [Score(1, 720, 0, 0, True, 0, "")]
@@ -159,7 +199,8 @@ class _Teller:
         return (
             f"{name} {points} straight ({points}-0), from {_time(first)} "
             f"({self.at(us, them)} before it) "
-            f"to {_time(last)} ({self.at(last.us, last.them)})"
+            f"to {_time(last)} ({self.at(last.us, last.them)}), "
+            f"scored by {_credit(streak, first.ours)}"
         )
 
     def extremes(self) -> list[str]:
@@ -203,14 +244,6 @@ class _Teller:
         ]
 
 
-def _scorers(plays: Sequence[Row], quarter: int | None = None) -> str:
-    points: Counter[str] = Counter()
-    for play in plays:
-        if play["team"] == "NYK" and play["player"] and (quarter in {None, play["quarter"]}):
-            points[play["player"]] += play["points"] or 0
-    return ", ".join(f"{name} {total}" for name, total in points.most_common(TOP) if total)
-
-
 def _wanted(part: str, scores: Sequence[Score]) -> tuple[str, list[Score]]:
     if part == "ot":
         return "Every score in overtime", [s for s in scores if s.quarter > REGULATION]
@@ -222,20 +255,21 @@ def _wanted(part: str, scores: Sequence[Score]) -> tuple[str, list[Score]]:
     return "Every score in the last three minutes of the 4th and any overtime", late
 
 
-def _chances(plays: Sequence[Row]) -> list[str]:
+def _last_minute(plays: Sequence[Row], other: str) -> list[str]:
+    """Every shot, free throw and turnover of a close last minute, makes and misses."""
     last = plays[-1]["quarter"]
-    chances = []
-    margin = 0
+    lines = []
+    us = them = 0
     for play in plays:
-        if play["us"] or play["them"]:
-            margin = play["us"] - play["them"]
-        if play["quarter"] != last or (play["clock"] or 0) > LAST_CHANCES_SECONDS:
+        us, them = max(us, play["us"] or 0), max(them, play["them"] or 0)
+        if play["quarter"] != last or (play["clock"] or 0) > LAST_MINUTE:
             continue
-        missed = play["kind"] in {"shot", "free_throw"} and not play["made"]
-        if abs(margin) <= ONE_SHOT and (missed or play["kind"] == "turnover"):
+        if play["kind"] in {"shot", "free_throw", "turnover"}:
             minutes, seconds = divmod(int(play["clock"] or 0), 60)
-            chances.append(f"{minutes}:{seconds:02d} left, {show(play['team'])}: {play['text']}")
-    return chances
+            team = "Knicks" if play["team"] == "NYK" else other
+            lines.append((abs(us - them), f"{minutes}:{seconds:02d} {team}, {play['text']}"))
+    close = lines and min(margin for margin, _ in lines) <= TWO_SHOTS
+    return [line for _, line in lines] if close else []
 
 
 def _box(archive: Archive, game: Row, side: str, top: int) -> str:
@@ -251,12 +285,25 @@ def _box(archive: Archive, game: Row, side: str, top: int) -> str:
     )
 
 
+def _asked(plan: Plan, result: Result) -> tuple[str, set[str]]:
+    """Which part of which game to tell. A plan over one game's plays gets that game's account too,
+    so a play search that misses something can't mislead."""
+    if plan.story:
+        rows = result.tables[plan.queries[0].id].rows
+        return plan.story, {str(row["date"]) for row in rows if row.get("date")}
+    text = dump(plan.model_copy(update={"want": "", "claim": ""}))
+    days = {table.day for table in result.tables.values() if table.games}
+    flowing = '"rows":"plays"' in text or _FLOW.search(text)
+    if not flowing or len(days) != 1 or None in days:
+        return "", set()
+    quarters = set(re.findall(r"quarter==([1-4])", text.replace(" ", "")))
+    part = f"q{quarters.pop()}" if len(quarters) == 1 else "game"
+    return part, {day for day in days if day}
+
+
 def story(archive: Archive, plan: Plan, result: Result) -> str:
-    """An account of the game the plan's first query found. Empty when none was wanted or found."""
-    if not plan.story:
-        return ""
-    found = result.tables[plan.queries[0].id].rows
-    dates = {str(row["date"]) for row in found if row.get("date")}
+    """An account of the one game a plan is about. Empty when it isn't about one game's course."""
+    part, dates = _asked(plan, result)
     every = [row for name in sorted(archive.seasons) for row in archive.seasons[name].team_games]
     game = next((row for row in reversed(every) if row["date"] in dates), None)
     if game is None:
@@ -295,16 +342,12 @@ def story(archive: Archive, plan: Plan, result: Result) -> str:
         ". ".join(teller.extremes()) + f". Lead changes {game['lead_changes']}, ties {ties}",
         f"All runs of {RUN} or more unanswered points, and each team's longest: {teller.runs()}",
         teller.last_turn(),
-        "Knicks top scorers by quarter: "
-        + "; ".join(
-            f"{_period(q)}: {_scorers(plays, q)}" for q in sorted({s.quarter for s in scores})
-        ),
+        f"Ties and lead changes from the 4th on: {teller.exchanges()}",
+        "Top scorers by quarter: " + ". ".join(teller.scorers()),
     ]
-    title, chosen = _wanted(plan.story, scores)
-    if plan.story != "game" or abs(scores[-1].margin) <= 10 or scores[-1].quarter > REGULATION:
+    title, chosen = _wanted(part, scores)
+    if part != "game" or abs(scores[-1].margin) <= 10 or scores[-1].quarter > REGULATION:
         lines.append(f"{title}:\n" + "\n".join(teller.plays(chosen)))
-    if chances := _chances(plays):
-        lines.append(
-            "Misses and turnovers in the last minute, within one shot: " + "; ".join(chances)
-        )
+    if finish := _last_minute(plays, other):
+        lines.append("Every shot, free throw and turnover of the last minute: " + "; ".join(finish))
     return "\n".join(lines)

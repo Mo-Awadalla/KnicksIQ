@@ -25,6 +25,8 @@ NICKNAMES = {
     "deuce": "Miles McBride",
     "jb": "Jalen Brunson",
     "og": "OG Anunoby",
+    "ad": "Anthony Davis",
+    "kd": "Kevin Durant",
 }
 _KNOWN_NAMES = NICKNAMES | {normalize_text(name): name for name in NICKNAMES.values()}
 _SUFFIX = re.compile(r" (?:Jr\.?|Sr\.?|II|III|IV|V)$", re.I)

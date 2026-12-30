@@ -119,22 +119,24 @@ async def test_a_game_story_comes_from_its_plays_and_a_false_score_is_sent_back(
         "Knicks 9 straight (9-0), from 6:00 left in the 2nd",
         "Last tie: tied 12-12, 0:40 left in the 4th",
         "Knicks led for good from 0:10 left in the 4th: Jalen Brunson 25-foot three",
-        "the 4th: Jalen Brunson 9",
+        "the 4th: Knicks Jalen Brunson 9",
+        "0:40 left in the 4th tied 12-12",
+        "0:10 Knicks, 25' 3PT Jump Shot",
     ):
         assert line in account
 
 
-async def test_a_follow_up_that_searches_plays_is_asked_to_use_the_story(runtime):
+async def test_a_play_search_over_one_game_still_gets_the_whole_account(runtime):
     await comeback(runtime.url)
     search = {
-        "want": "who broke the last tie",
+        "want": "who tied it",
         "queries": [
             {
                 "id": "b",
                 "rows": "plays",
-                "where": ["lead_before==0"],
+                "where": ["date=='2026-03-02'", "lead==0"],
                 "select": {"player": "player", "clock": "clock"},
-                "order": ["clock"],
+                "order": ["-clock"],
                 "limit": 1,
             }
         ],
@@ -145,7 +147,6 @@ async def test_a_follow_up_that_searches_plays_is_asked_to_use_the_story(runtime
             plan_call(told("opponent=='BOS'")),
             text_call("The Knicks won it 15-12."),
             plan_call(search),
-            plan_call(told("opponent=='BOS'", part="end")),
             text_call("Brunson, with 0:10 left."),
         ],
     )
@@ -155,8 +156,10 @@ async def test_a_follow_up_that_searches_plays_is_asked_to_use_the_story(runtime
         reply, _ = await exchange(client, headers, "Who broke the last tie?", revision)
     assert reply == "Brunson, with 0:10 left."
     seen = await state(runtime)
-    assert '"story"' in seen["plan_requests"][2]["messages"][-1]["content"]
-    assert "Last tie: tied 12-12" in seen["requests"][1]["messages"][0]["content"]
+    assert len(seen["plan_requests"]) == 2
+    account = seen["requests"][1]["messages"][0]["content"]
+    assert "Last tie: tied 12-12" in account
+    assert "Knicks led for good from 0:10 left in the 4th: Jalen Brunson" in account
 
 
 async def test_a_game_without_plays_is_not_given_a_story(runtime):

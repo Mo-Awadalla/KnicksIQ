@@ -63,7 +63,8 @@ way, change your take. If he asks who or which, name one. If he only says \
 _TELLING = """The game he asked about, worked out from its plays. Tell him what he asked: for a \
 whole game that is how it started, where it turned and who did it, and how it ended, in four or \
 five sentences. These figures have no tags, so copy them exactly, with the team that led or won \
-them. Pick what decided it instead of reciting everything, in the order it happened, and keep \
+them. Where another figure disagrees with this account, the account is right. \
+Pick what decided it instead of reciting everything, in the order it happened, and keep \
 each stretch with its own start and end. Anything not written here, you don't know: never fill \
 a gap with a guess, and don't call a play or a run what decided it when the other team led \
 after it."""
