@@ -208,8 +208,8 @@ def main():
                 "numeric rounding cannot be inferred from a dry-run answer."
             ),
             (
-                "Do not treat clarified questions as removed semantic tests or claim Recall@5"
-                " from a smaller replacement set."
+                "Do not treat clarified questions as removed semantic tests or score "
+                "a smaller replacement set."
             ),
             (
                 "Original question, category, answerable and route fields are preserved. "

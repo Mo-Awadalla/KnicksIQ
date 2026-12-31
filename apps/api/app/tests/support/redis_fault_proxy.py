@@ -91,7 +91,13 @@ class RedisFaultProxy:
                 session = any(
                     value in self.session_keys for value in command[1:] if isinstance(value, bytes)
                 )
-                mutation = session and name in (b"EVAL", b"EVALSHA")
+                # Script, two keys, then attempt, owner, revision and the final status.
+                terminal = (
+                    session
+                    and name in (b"EVAL", b"EVALSHA")
+                    and len(command) > 9
+                    and command[8] in (b"complete", b"interrupted")
+                )
                 if session and self.block_reads and self.fired.is_set():
                     self.reads_held.set()
                     await self.released.wait()
@@ -107,7 +113,7 @@ class RedisFaultProxy:
                 upstream_writer.write(raw)
                 await upstream_writer.drain()
                 _, response = await read_resp(upstream_reader)
-                if mutation and self.armed and not response.startswith(b"-"):
+                if terminal and self.armed and not response.startswith(b"-"):
                     self.armed = False
                     self.fired.set()
                     return

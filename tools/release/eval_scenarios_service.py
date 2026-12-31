@@ -1,7 +1,7 @@
 """Service-profile scenarios: guard proof, run stamps, attestation and driver inputs.
 
 Every scenario drives the real evaluation CLI or the real release driver against
-a loopback fake candidate and a throwaway ledger. No provider, Redis, Qdrant or
+a loopback fake candidate and a throwaway ledger. No provider, Redis or
 PostgreSQL is contacted, and nothing here measures answer quality. The shared
 fixtures live in ``eval_scenarios_service_support``.
 
@@ -518,7 +518,5 @@ def scenario_runner_service_refuses_without_inputs(directory: Path) -> list[str]
 def real_identity() -> tuple[str, str, int]:
     labels = load_labels(REAL_QUESTIONS, REAL_EXPECTATIONS)
     mapping = load_mapping(REAL_MAPPING)
-    identity = evaluation_identity(
-        labels, mapping_sha256=mapping.file_sha256, documents_sha256=None
-    )
+    identity = evaluation_identity(labels, mapping_sha256=mapping.file_sha256)
     return identity_digest(identity), labels.labels_sha256, labels.case_count

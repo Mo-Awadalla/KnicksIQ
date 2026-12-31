@@ -1,172 +1,150 @@
-"""Language-boundary regressions through streaming HTTP and persisted replies."""
+"""What the writer may say without a checked figure, through streaming HTTP and saved replies."""
 
-from __future__ import annotations
-
-import httpx
 import pytest
+from app.conversation.writer import ATTEMPTS
 from app.tests.support.chat_client import (
-    current,
-    message,
+    client_for,
+    exchange,
     packet,
     plan,
-    public_only,
+    plan_call,
     runtime,
-    settled,
     state,
     text_call,
     token,
-    turn,
 )
 
 __all__ = ["runtime"]
 
 REPLACEMENT = "I cannot verify that claim."
+QUESTION = "What exactly is a fast break?"
 
 
-@pytest.mark.parametrize(
-    "prose",
-    [
+async def reply_to(runtime, draft, question=QUESTION, calculation=None):
+    """The fan's reply when the model writes this draft, then a safe rewrite."""
+    planned = [plan_call(calculation)] if calculation else []
+    fragments = {
+        "steps": [
+            *({"data": packet(draft[i : i + 3])} for i in range(0, len(draft), 3)),
+            {"data": packet(finish="stop")},
+            {"data": "[DONE]"},
+        ]
+    }
+    await plan(runtime, [*planned, fragments, text_call(REPLACEMENT)])
+    async with client_for(runtime) as client:
+        reply, _ = await exchange(client, token(), question)
+    return reply, (await state(runtime))["requests"]
+
+
+async def test_basketball_talk_is_published_word_for_word(runtime):
+    for prose in (
         "Let 'em cook. The bench is fun. Hart is a menace.",
-        "‘Melo was a bucket.",
-        "'Melo was a bucket.",
-        "I love this team 'cause they defend.",
-        "Let ’em cook ’til the crowd gets loud.",
-        "Those '90s Knicks were nasty.",
-        "Those 1990s Knicks were nasty.",
+        "\u2018Melo was a bucket.",
         "The 2025-2026 Knicks were fun.",
-        "For 2025/26, I like the Knicks' chances.",
+        "For 2025-26, I like the Knicks' chances.",
         "What if Brunson scored fifty?",
-        "What happens if Brunson scores fifty?",
-        "If Brunson scored forty, I'd love our chances.",
-        "I'd take two wings over one center for this hypothetical roster.",
-        "I'd take the three, especially if Hart is wide open.",
         "He's a top-five point guard, easy.",
-        "It leaves the weak side open for Anunoby to drive or hit a three.",
-        "That creates space for Hart or Shamet to hit a three, or for Towns to roll.",
-        "If the big drops, Brunson could pull up and shoot a three.",
-        "If OG leaves the corner to roam, the Knicks give up the catch-and-shoot three "
-        "from that spot.",
-        "Towns can step out and shoot the three.",
-        "His ability to shoot the three creates room.",
-        "They leave the catch and shoot three open.",
-        "Run a two-for-one at the end of the quarter.",
-        "I would show a 2-3 zone.",
-        "Switch to a 1-3-1 zone for a different look.",
-        "A three-two zone could take away the wings.",
+        "If OG roams, the Knicks give up the catch-and-shoot three from that spot.",
+        "Give me two-way wings, 1-on-1 creation, and 3-and-D support.",
+        "Run a 2-for-1 at the end of the 4th.",
         "Compare points allowed per 100 possessions.",
-        "That's a fifty-fifty call.",
-        "I have twenty concerns about this roster.",
-        "A thousand thoughts, but defense comes first.",
-        'So I\'m the wrong guy for a "what went down tonight" update.',
+        "I have two concerns: spacing and defense.",
+        'So if your bar is "top-five guy who does everything," yeah, he is not that.',
         'I cannot answer a "who won tonight" question without live news.',
-        'Your "what changed" request needs current reporting.',
-    ],
-)
-async def test_language_prose_streams_unchanged(runtime, prose):
-    await plan(runtime, [text_call(prose)])
-    headers = token()
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
-    ) as client:
-        updates = await turn(client, headers, message("What exactly is a fast break?"))
-        persisted = await current(client, headers)
-    public_only(updates)
-    assert "".join(data["text"] for kind, data in updates if kind == "delta") == prose
-    assert settled(updates) == persisted
-    assert persisted["exchanges"][0]["reply"]["text"] == prose
-    assert persisted["exchanges"][0]["reply"]["status"] == "complete"
-    assert len((await state(runtime))["requests"]) == 1
+        "No, the Knicks are well above .500 this year. That is a winning record.",
+    ):
+        reply, requests = await reply_to(runtime, prose)
+        assert reply == prose
+        assert len(requests) == 1, prose
 
 
-@pytest.mark.parametrize(
-    "unsupported",
-    [
-        "Brunson went for forty on Boston.",
-        "Brunson had forty against Boston.",
-        "Brunson had forty last night.",
-        "The Knicks beat Boston by twelve.",
-        "He was putting up thirty a night.",
-        "Brunson was averaging thirty a game.",
-        "Brunson hung forty on Boston.",
-        "Brunson torched Boston for forty.",
-        "Brunson drops forty on Boston.",
-        "They went fifty and thirty.",
-        "Ewing made eleven All-Star teams.",
-        "Brunson hit seven triples.",
-        "Shamet hit a three.",
-        "Shamet hit a catch-and-shoot three.",
-        "Brunson hit the three last night.",
-        "I'd take the three assists he had last night.",
-        "I'd take the three, but Hart hit five threes last night.",
-        "He can shoot three shots.",
-        "They left the catch-and-shoot three open, and Hart made five threes.",
-        "Hart was able to hit a three against Boston.",
-        "He created space for Anunoby to hit a three last night.",
-        "That creates space for Hart to hit three shots.",
-        "He can shoot a three, and Brunson hit four triples.",
-        "Unless I'm misremembering Brunson scored forty on Boston.",
-        "If you recall Brunson scored forty on Boston that night.",
-        "If he's healthy — and Brunson scored forty last time — we win.",
-        "If he's healthy (Brunson scored forty last time) we win.",
-        "I'd take Brunson's forty against Boston over anything.",
-        "Imagine forgetting Brunson's forty-point night against Boston.",
-        "He shot a hundred percent from the line.",
-        "He scored fifty-fifty points.",
-        "He scored two-for-one points.",
-        "The Knicks lost 2-3.",
-        "They played a 2-3 zone and gave up 108 points.",
-        "They allowed 103 points per 100 possessions.",
-        "That game had 100 possessions.",
-        "Hart had seven rebounds per 100 possessions.",
-        "The Knicks scored 90 in the '90s.",
-        "The 2025-2026 Knicks scored forty.",
-        "Brunson scored forty in 2026.",
-        "Brunson said 'em cook.'",
-        "Brunson said 'no.'",
-        "Brunson said ‘Melo was a bucket.’",
-        "Brunson said 'trade me",
-        'Brunson said "what went down tonight".',
-        '"what went down tonight".',
-        'Brunson said the "what went down tonight" update was accurate.',
-        'Your "Brunson scored forty" update is accurate.',
-        'The "2026 championship" update is accurate.',
-    ],
-)
-async def test_asserted_stats_years_and_quotes_stay_withheld(runtime, unsupported):
-    await plan(runtime, [text_call(unsupported), text_call(REPLACEMENT)])
-    headers = token()
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
-    ) as client:
-        updates = await turn(client, headers, message("What exactly is a fast break?"))
-        persisted = await current(client, headers)
-    public_only(updates)
-    assert "".join(data["text"] for kind, data in updates if kind == "delta") == REPLACEMENT
-    assert settled(updates) == persisted
-    assert persisted["exchanges"][0]["reply"]["text"] == REPLACEMENT
-    assert persisted["exchanges"][0]["reply"]["status"] == "complete"
-    assert len((await state(runtime))["requests"]) == 2
+async def test_an_unchecked_claim_is_never_shown_and_the_rewrite_names_the_problem(runtime):
+    for unsupported, problem in (
+        ("Brunson scored 999 points.", "999"),
+        ("If he's healthy \u2014 and Brunson scored 40 last time \u2014 we win.", "40"),
+        ("They played a 2-man game and gave up 108 points.", "108"),
+        ("The final score in 2026-27 was 112-98.", "112-98"),
+        ("They shot 48.0% from the field.", "48.0"),
+        ("The Knicks allow 0.500 points per game.", "0.500"),
+        ("Brunson told reporters, \u201cWe are winning the whole thing this year.\u201d", "quoted"),
+        ('Thibs said, "We need way more effort from everybody tonight."', "quoted"),
+        ("<\uff5cDSML\uff5c calls>\nI need the game date.", "what the fan should read"),
+        ("<tool_call>\nprivate arguments\n</tool_call>", "what the fan should read"),
+        ('{"queries": []}', "what the fan should read"),
+    ):
+        reply, requests = await reply_to(runtime, unsupported)
+        assert reply == REPLACEMENT, unsupported
+        assert len(requests) == 2
+        draft, correction = requests[1]["messages"][-2:]
+        assert (draft["role"], draft["content"]) == ("assistant", unsupported)
+        assert problem in correction["content"], correction
 
 
-async def test_fragmented_elisions_release_individual_sentences(runtime):
-    prose = "Let 'em cook. The bench is fun. Hart is a menace."
+async def test_only_the_bad_sentence_is_lost_when_every_draft_fails(runtime):
     await plan(
         runtime,
         [
-            {
-                "steps": [
-                    *({"data": packet(char)} for char in prose),
-                    {"data": packet(finish="stop")},
-                    {"data": "[DONE]"},
-                ]
-            }
+            text_call("I love the spacing. Brunson dropped 40."),
+            *[text_call("Towns grabbed 31 rebounds.")] * (ATTEMPTS - 1),
         ],
     )
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
-    ) as client:
-        updates = await turn(client, token(), message("What exactly is a fast break?"))
-    deltas = [data["text"] for kind, data in updates if kind == "delta"]
-    assert deltas == ["Let 'em cook.", " The bench is fun.", " Hart is a menace."]
-    assert settled(updates)["exchanges"][0]["reply"]["status"] == "complete"
-    assert len((await state(runtime))["requests"]) == 1
+    async with client_for(runtime) as client:
+        reply, _ = await exchange(client, token(), QUESTION)
+    assert reply == "I love the spacing."
+    assert len((await state(runtime))["requests"]) == ATTEMPTS
+
+
+def case_of(draft, reason, **case):
+    return pytest.param(draft, case, id=reason.replace(" ", "-"))
+
+
+BRUNSON = {
+    "queries": [
+        {
+            "id": "a",
+            "rows": "player_games",
+            "where": ["player=='Brunson'", "date=='2026-01-01'"],
+            "select": {"points": "sum(points)"},
+        }
+    ]
+}
+
+
+@pytest.mark.parametrize(
+    ("draft", "case"),
+    [
+        case_of("Brunson dropped forty on Boston.", "spelled-out figure"),
+        case_of("They shoot .480 from the field.", "percentage without a leading zero"),
+        case_of('Brunson said "trade me".', "quote under twelve letters"),
+        case_of("Brunson said 'I demand a trade immediately'.", "quote in single marks"),
+        case_of(
+            "Yes, Brunson scored 999 points.",
+            "false figure repeated from the fan",
+            question="Brunson scored 999 points. Is that right?",
+        ),
+        case_of(
+            "Towns scored 20 points.",
+            "checked figure given to another player",
+            question="How many did Brunson score on January 1?",
+            calculation=BRUNSON,
+        ),
+    ],
+)
+async def test_unchecked_claims_never_get_through(runtime, draft, case):
+    reply, _ = await reply_to(runtime, draft, **case)
+    assert draft not in reply
+
+
+@pytest.mark.parametrize(
+    ("draft", "case"),
+    [
+        case_of("I would show a 2-3 zone.", "zone name taken for a score"),
+        case_of("Those '90s Knicks were nasty.", "decade taken for a figure"),
+        case_of(
+            "Compare 2026\u201327 with last year.", "season with an en dash taken for a figure"
+        ),
+    ],
+)
+async def test_basketball_talk_is_kept(runtime, draft, case):
+    reply, _ = await reply_to(runtime, draft, **case)
+    assert reply == draft

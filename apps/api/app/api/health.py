@@ -6,9 +6,10 @@ import asyncio
 import secrets
 from typing import Annotated
 
+from basketball_core.archive_coverage import archive_coverage
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
-from sqlalchemy import select, text
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.conversation.provider import provider_config
@@ -16,7 +17,7 @@ from app.conversation.store import StoreUnavailable, conversation_store
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.models.dataset_release import DatasetRelease
-from app.services.qdrant_client import qdrant_health_status
+from app.models.game import Game
 
 router = APIRouter(tags=["health"])
 
@@ -41,23 +42,48 @@ async def _store_status() -> str:
     return "ok"
 
 
+# Keep the version and coverage on one database snapshot, without fetching the manifest.
+_ACTIVE_ARCHIVE = (
+    select(
+        DatasetRelease.version,
+        DatasetRelease.season,
+        func.max(Game.game_date).label("through"),
+        func.aggregate_strings(Game.nba_game_id, ",").label("game_ids"),
+        func.count()
+        .filter(Game.data_status.in_(("events_ready", "analysis_ready")))
+        .label("play_by_play_games"),
+    )
+    .outerjoin(
+        Game,
+        and_(
+            Game.release_id == DatasetRelease.id,
+            Game.season == DatasetRelease.season,
+            Game.status == "final",
+            or_(Game.home_team_id == "NYK", Game.away_team_id == "NYK"),
+        ),
+    )
+    .where(DatasetRelease.status == "active", DatasetRelease.validation_passed.is_(True))
+    .group_by(DatasetRelease.version, DatasetRelease.season)
+)
+
+
 @router.get("/health/ready")
 async def ready(db: Annotated[AsyncSession, Depends(get_db)]):
     settings = get_settings()
     failures: list[str] = []
-    release = None
+    archive = None
     try:
-        await db.execute(text("SELECT 1"))
-        release = (
-            await db.execute(
-                select(DatasetRelease).where(
-                    DatasetRelease.status == "active",
-                    DatasetRelease.validation_passed.is_(True),
-                )
-            )
-        ).scalar_one_or_none()
+        release = (await db.execute(_ACTIVE_ARCHIVE)).one_or_none()
     except Exception:  # noqa: BLE001
+        release = None
         failures.append("postgres")
+    if release is not None:
+        archive = archive_coverage(
+            release.season,
+            release.through.isoformat() if release.through else None,
+            release.game_ids.split(",") if release.game_ids else (),
+        )
+        archive["play_by_play_games"] = release.play_by_play_games
     if settings.require_active_release and not settings.test_mode and release is None:
         failures.append("active_release")
     if settings.is_production:
@@ -69,7 +95,6 @@ async def ready(db: Annotated[AsyncSession, Depends(get_db)]):
             failures.append("openrouter_model_allowlist")
 
     optional = {
-        "qdrant": await asyncio.to_thread(qdrant_health_status),
         "redis": "configured" if settings.redis_url else "disabled",
         "openrouter": (
             "disabled"
@@ -82,6 +107,7 @@ async def ready(db: Annotated[AsyncSession, Depends(get_db)]):
     body = {
         "status": "ready" if not failures else "not_ready",
         "data_version": release.version if release else None,
+        "archive": archive,
         "required_failures": failures,
         "chat": {
             "store": await _store_status() if settings.redis_url else "disabled",
@@ -90,14 +116,3 @@ async def ready(db: Annotated[AsyncSession, Depends(get_db)]):
         "optional_dependencies": optional,
     }
     return JSONResponse(status_code=200 if not failures else 503, content=body)
-
-
-@router.get("/health/rag")
-async def rag_health() -> dict[str, object]:
-    settings = get_settings()
-    status = await asyncio.to_thread(qdrant_health_status)
-    return {
-        "status": status,
-        "qdrant_enabled": settings.rag_qdrant_enabled,
-        "qdrant_healthy": status == "ok",
-    }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 EVENTS = {"accepted", "checking", "delta", "settled", "recovery", "evaluation_proof"}
@@ -190,7 +191,11 @@ def response_from_events(
 
 
 async def stream_turn(
-    client: Any, command: dict[str, Any], token: str
+    client: Any,
+    command: dict[str, Any],
+    token: str,
+    *,
+    on_event: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> tuple[dict[str, Any], list[tuple[str, dict[str, Any]]]]:
     events = []
     async with client.stream(
@@ -208,6 +213,8 @@ async def stream_turn(
                 event = frame("\n".join(lines))
                 if event:
                     events.append(event)
+                    if on_event:
+                        on_event(*event)
                 lines = []
         if lines:
             raise ValueError("unterminated chat frame")

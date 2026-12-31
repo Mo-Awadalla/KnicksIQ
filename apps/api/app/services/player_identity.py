@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
 from functools import lru_cache
 from typing import NamedTuple
 
-from app.services.query_operations import normalize_text
+_WORD_BOUNDARIES = str.maketrans(dict.fromkeys("\u2018\u2019\u02bc\u2010\u2011\u2013\u2014", " "))
+
+
+def normalize_text(value: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", value.translate(_WORD_BOUNDARIES))
+    ascii_value = decomposed.encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", " ", ascii_value.lower()).strip()
+
 
 NICKNAMES = {
     "kat": "Karl-Anthony Towns",
@@ -17,6 +25,8 @@ NICKNAMES = {
     "deuce": "Miles McBride",
     "jb": "Jalen Brunson",
     "og": "OG Anunoby",
+    "ad": "Anthony Davis",
+    "kd": "Kevin Durant",
 }
 _KNOWN_NAMES = NICKNAMES | {normalize_text(name): name for name in NICKNAMES.values()}
 _SUFFIX = re.compile(r" (?:Jr\.?|Sr\.?|II|III|IV|V)$", re.I)
@@ -98,38 +108,3 @@ def mentions(names: Iterable[str], text: str) -> Iterator[Mention]:
                 break
         else:
             start += 1
-
-
-def named_players(names: Iterable[str], text: str) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(m.choices[0] for m in mentions(names, text) if len(m.choices) == 1))
-
-
-class PlayerSelection(NamedTuple):
-    ids: list[int]
-    ambiguous: list[str]
-    missing: str | None = None
-
-
-def player_ids(
-    players: Iterable[tuple[int, str]], text: str, *, knicks: set[int] | None = None
-) -> PlayerSelection:
-    roster = dict(players)
-    ids = {name: key for key, name in roster.items()}
-    resolved: set[int] = set()
-    ambiguous: set[str] = set()
-    for match in mentions(roster.values(), text):
-        if not match.choices:
-            return PlayerSelection([], [], known_target(text[match.start : match.end]))
-        if len(match.choices) == 1:
-            resolved.add(ids[match.choices[0]])
-            continue
-        # Only a shared surname can default to the release's sole Knick.
-        # A shared first name or initial still needs clarification.
-        said = normalize_text(text[match.start : match.end])
-        if knicks and all(normalize_text(_surname(n)) == said for n in match.choices):
-            home = [key for key in knicks if roster[key] in match.choices]
-            if len(home) == 1:
-                resolved.add(home[0])
-                continue
-        ambiguous.update(match.choices)
-    return PlayerSelection(sorted(resolved), sorted(ambiguous))

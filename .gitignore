@@ -54,8 +54,7 @@ Thumbs.db
 *.log
 logs/
 
-# Generated release and retrieval artifacts
-rag-artifacts/
+# Generated release artifacts
 release-artifacts/
 
 # Graphify generated output

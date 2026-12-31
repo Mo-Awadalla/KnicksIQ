@@ -105,6 +105,30 @@ async function boundedJSON(response: Response): Promise<unknown> {
     await reader.cancel().catch(() => {})
   }
 }
+
+const coverage = z.object({
+  games: z.number().int().positive(),
+  through: z.iso.date(),
+  play_by_play_games: z.number().int().nonnegative(),
+})
+
+export type ArchiveCoverage = z.infer<typeof coverage>
+
+export async function archiveCoverage(signal: AbortSignal) {
+  const response = await fetch(`${base}/health/ready`, {
+    credentials: 'omit',
+    cache: 'no-store',
+    signal,
+  })
+  if (!response.ok) return null
+  const result = z
+    .object({ status: z.literal('ready'), archive: coverage })
+    .safeParse(await boundedJSON(response))
+  if (!result.success) return null
+  const { archive } = result.data
+  return archive.play_by_play_games <= archive.games ? archive : null
+}
+
 export async function current(
   token: string,
   signal?: AbortSignal

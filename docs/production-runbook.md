@@ -10,8 +10,8 @@ loaded. `GET /health/ready` checks Postgres, a validated active release and prod
 configuration. It returns 503 while a required data check fails. A 200 alone is not
 enough for promotion: require `chat.store` to be `ok` and `chat.provider` to be
 `configured`. These check a real session read and model configuration without
-calling the provider. Qdrant can degrade independently. The approved conversation
-checks still establish actual answer quality.
+calling the provider. The approved conversation checks still establish actual
+answer quality.
 
 ```bash
 curl -sS -H 'X-Forwarded-Proto: https' "$API/health/live"
@@ -100,7 +100,7 @@ database grants, hosted health and directory membership remain separate producti
 
 1. Stop promotion if readiness, the chat shell, the retired routes or the approved chat checks fail.
 2. Keep the previous Render image active. Migrations are expand-only, so the previous image remains compatible.
-3. A code release never changes data. For a bad data publish, disable `RADAR_NIGHTLY_ENABLED`, then restore the matching SQL and profile snapshot together. For a bad 2025-26 text index, switch the Qdrant aliases back to the prior versioned collections.
+3. A code release never changes data. For a bad data publish, disable `RADAR_NIGHTLY_ENABLED`, then restore the matching archive and `radar` tables from the same backup.
 4. After a data restore, verify the restored data version and totals against the approved bundle. With provider approval, ask for a specific play and the score of the same game. Refresh and confirm both replies remain visible.
 
 ## Database restore and rebuild
@@ -108,34 +108,86 @@ database grants, hosted health and directory membership remain separate producti
 1. Preserve the failed database and record the active release version and bundle SHA-256.
 2. Create or reset the Neon database, run `alembic upgrade head`, then run `knicksiq-load-release <bundle> --sha256 <sha> --activate`.
 3. The loader is transactional and idempotent. It must complete without NBA.com access.
-4. Rebuild Qdrant from Postgres with `knicksiq-build-rag-index --season 2025-26 --data-version <version> --reset-qdrant`. Confirm Recall@5 before the alias switch.
-5. Target core archive RPO is zero from the immutable bundle and RTO is under four hours.
+4. Target core archive RPO is zero from the immutable bundle and RTO is under four hours.
 
 ## Dependency outage
 
-- If Qdrant fails, check retrieval separately. A box score does not prove that a play or report was retrieved. Restore the index and verify the corpus and Recall@5 before promotion.
 - If Redis fails, recover conversation storage before retrying any uncertain request. A lost ledger restarts at zero. Verify the independent provider cap.
 - If the provider fails or the budget runs out, expect an interrupted reply. Preserve any delivered text. Never treat an HTTP 200 stream as proof of a complete answer.
 
-### Optional statistical profiles
+### Nightly publishing
 
-Leave `ANALYST_RADAR_ENABLED` off until the profiles match the active release. The offline worker uses the `radar` extra. The API reads the profiles and verifies its numbers against the archived box scores. If the profiles are unavailable, discovery can still use the existing catalog.
+The nightly job publishes completed Knicks games to chat. It also stores the league's box scores in Postgres. Chat reads those only while they match the active release. Without them, questions that compare the Knicks with the league cannot be answered.
 
 The `stat-radar.yml` workflow runs daily at 12:45 UTC when `RADAR_NIGHTLY_ENABLED=true`.
 Restrict the `radar-production` environment to the `main` branch. Supply
-`RADAR_DATABASE_URL` for the separate database publisher, `RADAR_QDRANT_URL` and
-`RADAR_QDRANT_API_KEY` there. Keep these out of the web build and the chat API.
-The worker needs the existing archive tables and radar schema.
+`RADAR_DATABASE_URL` for the separate database publisher there. Keep it out of the
+web build and the chat API. The worker needs the existing archive tables and radar
+schema.
 
-The job verifies the inactive profile index before committing the new active season,
-box scores, eligible plays and model pointers together. It retains the previous season.
+The job commits the new active season, box scores, eligible plays and league box
+scores in one transaction, so a failure leaves the previous archive active. It
+retains the previous season. A rerun with the same games changes nothing.
 An unavailable or inconsistent play feed leaves the game with a box score only.
-The job does not generate scouting reports or change the previous season's search aliases.
-Check `coverage.json`, `report.json`, `/health/ready` and a current vs previous comparison.
-Disable the variable to pause publication. To recover a previous release, restore its
-matching SQL and profile snapshot together before restarting the schedule.
+The job does not generate scouting reports.
+Deploy the API change first (no migration). Confirm that
+`https://api.knicksiq.win/health/ready` includes `archive` for the active release
+before rolling out the workflows. Missing or null coverage is unverified, not a
+pass. Readiness checks availability; they never contact GitHub or decide freshness.
 
-For a local check, set `DB_URL`, `QDRANT_URL` and `REDIS_URL` to disposable loopback services. Restore the approved archive and its profiles first. Run `uv run --frozen --package knicksiq-worker --extra radar python -m tools.radar.verify`. Verify the direct opponent sample before interpreting the separate group of similar defenses.
+After publication, **Verify hosted archive** compares the current attempt's
+`coverage.json` → `archive` (Knicks season, through date, count and game ID digest)
+to that endpoint. `report.json` must match the hosted version and play count.
+An unchanged date is fine on an off-day. Fewer verified plays than games means
+some games have box scores only. This proves agreement with the observed feed,
+not that the upstream feed itself is current.
+
+Subscribe to Actions failures for both workflows. At 17:15 UTC **Check nightly
+archive observation** requires today's latest scheduled `main` run to have
+completed successfully, including the hosted proof. Manual publications don't
+count. A paused publisher (`RADAR_NIGHTLY_ENABLED` off) still alerts. If GitHub
+stops both schedules, neither can alert; check run history independently.
+
+On failure, inspect the publish log and that attempt's `radar-verification-<run>-<attempt>`
+artifact. Reconcile the active version before retrying any write. To recheck without
+publishing, extract just that artifact and run
+`python -m tools.radar.freshness archive <extracted-root>` (contains one season
+directory). This compares that snapshot to the live API now, not the schedule.
+Check a current vs previous comparison. To recover a previous release, restore its
+archive and `radar` tables from the same backup before restarting the schedule.
+
+To rehearse a publish, restore the approved archive to a disposable loopback database
+and set `RADAR_DATABASE_URL` to it. Take `kaggle_version` and `nba_data_revision` from the
+`report.json` saved with those sources, then run
+`uv run --frozen --package knicksiq-worker python -m tools.radar.refresh --season <season> --version <kaggle_version> --revision <nba_data_revision> --publish --source <saved-sources> --out <directory>`
+twice. The second report must say `"changed":false`. So may the first, when the restored
+archive already holds that snapshot.
+
+### After this deploys: retire Qdrant
+
+Chat and the nightly job no longer use Qdrant. The API ignores its old settings, so
+nothing has to be deleted at deploy time. Rolling back to an older release needs
+everything below. Delete it only once no rollback target needs it, in this order:
+
+1. Confirm one scheduled nightly run published and passed **Verify hosted archive**.
+2. In GitHub's `radar-production` environment, delete the `RADAR_QDRANT_URL` and
+   `RADAR_QDRANT_API_KEY` secrets.
+3. In Render's `knicksiq-api` environment, delete `QDRANT_URL`, `QDRANT_API_KEY`,
+   `RAG_QDRANT_ENABLED`, `RAG_QDRANT_CLOUD_INFERENCE`, `RAG_HYBRID_ENABLED` and any
+   other `QDRANT_*` or `RAG_*` variable. Removing them from the blueprint does not
+   delete them.
+4. Delete the Qdrant Cloud cluster and its API keys.
+
+Leave the `radar` tables in place. Chat still reads `radar.game_stats` and
+`radar.embedding_models`.
+
+If you roll the nightly job back to an older commit, first give the new row the one
+field the older publisher needs, as a database operator:
+
+`UPDATE radar.embedding_models SET metadata = metadata || '{"matchup_games": 0}' WHERE season = '<season>' AND NOT metadata ? 'matchup_games';`
+
+Never delete the row instead. It is what stops a publisher from replacing a newer
+snapshot with an older one.
 
 ### Analyst reports “Model or budget unavailable”
 
@@ -168,18 +220,16 @@ Correlate the public `request_id` with scrubbed API logs. Do not request or copy
 
 ## Conversation provider outage or spend stop
 
-After checking the model configuration, chat can publish a complete checked
-answer or ask for a missing detail without calling the provider. Clearing
-`AI_API_KEY` interrupts new replies. Reaching the Redis cutoff stops turns
-that need a provider call. History stays readable in both cases.
+Every new reply needs the provider. Clearing `AI_API_KEY` or reaching the Redis
+cutoff interrupts new replies. History stays readable in both cases.
 Do not raise `OPENROUTER_MONTHLY_CUTOFF_USD`
 or change `AI_CHAT_MODEL` and `OPENROUTER_ALLOWED_MODELS` without owner approval.
 Investigate with the per-attempt `conversation.turn` log fields (outcome, reason,
-calls, tool rounds, gate violations, continuations); they contain no user text.
+route, calls, corrections); they contain no user text.
 
 ## Secret rotation
 
-Rotate one secret at a time: database, Redis, Qdrant, OpenRouter, Sentry, Formspree, then the IP-HMAC secret. The HMAC secret intentionally invalidates rate-limit keys. Redeploy the same immutable image, run smoke checks, and revoke the old secret.
+Rotate one secret at a time: database, Redis, OpenRouter, Sentry, Formspree, then the IP-HMAC secret. The HMAC secret intentionally invalidates rate-limit keys. Redeploy the same immutable image, run smoke checks, and revoke the old secret.
 
 ## Backups and monitoring
 
@@ -192,9 +242,7 @@ and breadcrumbs.
 
 ## Verification and promotion
 
-Use the [release checklist](release-checklist.md) to verify the tested commit. Measure
-narrative retrieval with its own source labels and ranked results. Do not use a chat
-transcript as proof of document recall.
+Use the [release checklist](release-checklist.md) to verify the tested commit.
 
 The streaming capability probe and repeated conversation check both use the configured
 provider. Get approval for the provider and budget before running either. Use a private
@@ -209,10 +257,9 @@ uv run --package knicksiq-api python -m app.evaluation.analyst_evaluation \
 The harness stops if provider capability fails. Automated protocol tests use
 scripted models and actual local Redis; they do not measure provider answer
 quality or count toward LLM release success. Human review, held-out reviewer
-calibration, search Recall@5 on labelled top-five-satisfiable tasks, answerable
-completion, naturalness and latency classifications must be supplied separately.
-Missing measurements fail the gate helper. Existing release approvals remain
-required; this implementation does not automatically promote or deploy.
+calibration, answerable completion, naturalness and latency classifications must be
+supplied separately. Missing measurements fail the gate helper. Existing release
+approvals remain required; this implementation does not automatically promote or deploy.
 
 Check `AI_CHAT_MODEL` against `OPENROUTER_ALLOWED_MODELS` in the blueprint and on the
 running service. The app uses streamed replies. A capability probe cannot approve the

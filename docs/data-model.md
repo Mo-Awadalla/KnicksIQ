@@ -143,12 +143,22 @@ Index: `(game_id, period)` for run queries.
 | sources_json           | text         | JSON array of source records   |
 | tool_trace_json        | text         | JSON array of tool-call records |
 
-### `documents` and `chunks` (RAG)
+### `documents` and `chunks` (unused)
 
-`documents` represents a piece of source material (game recap, PBP
-summary, etc.) and `chunks` are smaller pieces suitable for embedding
-and retrieval. Phase 5 stores the chunk text and a JSON-serialized
-embedding (placeholder); a future phase swaps in pgvector.
+These held passages for the retired document search. Nothing reads or writes
+them. The tables stay so an older release still finds them after a rollback.
+
+### `radar.game_stats` and `radar.embedding_models`
+
+The nightly job writes every NBA team and player box score for the season to
+`radar.game_stats`, and one `side='player'` row per season to
+`radar.embedding_models`. That row records the fingerprint and coverage of the
+published snapshot. Chat uses the league box scores only while the row's
+`archive_version` matches the published release. Its `collection` and `model`
+columns belong to the retired player profiles and stay empty.
+
+`radar.knicks_matchups` and `radar.knicks_pbp` also exist in older databases.
+Nothing reads or writes them.
 
 ## Relationships
 
@@ -159,8 +169,6 @@ teams ──┬── players
                     ├── scoring_runs
                     ├── bad_stretches
                     └── reports
-                          │
-                          └── sources → { chunks → documents }
 
 jobs (no FK; references games/game_id by id stored in payload_json)
 ```

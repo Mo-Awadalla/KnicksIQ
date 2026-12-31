@@ -56,51 +56,12 @@ class Settings(BaseSettings):
     ai_reasoning_effort: Literal["none", "minimal", "low", "medium", "high"] | None = None
 
     openrouter_api_key: str | None = None
-    qdrant_url: str | None = None
-    qdrant_api_key: str | None = None
-    qdrant_host: str = "localhost"
-    qdrant_port: int = 6333
-    qdrant_timeout_seconds: int = Field(default=5, ge=1)
-    rag_qdrant_enabled: bool = False
-    analyst_radar_enabled: bool = False
-    rag_qdrant_cloud_inference: bool = False
-    rag_hybrid_enabled: bool = False
-    rag_qdrant_vector_size: int = 384
-    rag_qdrant_games_collection: str = "knicks_games"
-    rag_qdrant_possessions_collection: str = "knicks_possessions"
-    rag_qdrant_roster_collection: str = "knicks_roster"
-    rag_qdrant_box_scores_collection: str = "knicks_box_scores"
-    rag_qdrant_reports_collection: str = "knicks_reports"
-    rag_embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
-    rag_embedding_device: str | None = None
-    rag_embedding_batch_size: int = 64
-    rag_embedding_max_seq_length: int = 128
-    rag_fused_candidate_limit: int = Field(default=20, ge=1, le=100)
-    rag_rrf_k: int = Field(default=60, ge=1, le=1000)
-    rag_lexical_weight: float = Field(default=1.25, ge=0)
-    rag_dense_weight: float = Field(default=1.0, ge=0)
-    rag_exact_match_boost: float = Field(default=0.25, ge=0)
-    rag_multi_game_max_evidence_per_game: int = Field(default=2, ge=1, le=10)
-    rag_collection_weights: dict[str, float] = Field(
-        default_factory=lambda: {
-            "games": 1.0,
-            "box_scores": 1.15,
-            "reports": 1.1,
-            "possessions": 1.1,
-        }
-    )
-    rag_contextual_event_windows_enabled: bool = False
-    rag_generation_max_output_tokens: int = Field(default=500, ge=64, le=4000)
     analyst_deadline_seconds: float = Field(default=30, gt=0, le=30)
     analyst_max_model_calls: int = Field(default=6, ge=2, le=6)
-    analyst_max_tool_rounds: int = Field(default=2, ge=1, le=2)
-    analyst_evidence_tokens: int = Field(default=6000, ge=100, le=6000)
-    analyst_input_tokens: int = Field(default=8000, ge=1000, le=8000)
     analyst_call_reservation_usd: float = Field(default=0.01, gt=0)
 
     public_chat_rate_limit_per_minute: int = 10
     public_chat_rate_limit_per_day: int = 100
-    dataset_season: str = "2025-26"
     require_active_release: bool = True
     sentry_dsn: str | None = None
     openrouter_monthly_cutoff_usd: float = 8.0

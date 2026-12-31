@@ -170,7 +170,6 @@ def get_llm_adapter() -> LLMAdapter:
         api_key=settings.ai_api_key,
         model=settings.ai_chat_model,
         timeout_seconds=settings.ai_request_timeout_seconds,
-        max_tokens=getattr(settings, "rag_generation_max_output_tokens", 500),
         reasoning_effort=settings.ai_reasoning_effort,
     )
 

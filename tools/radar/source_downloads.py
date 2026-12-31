@@ -35,14 +35,13 @@ def _validate(path: Path, name: str) -> None:
         with tarfile.open(path, "r:xz") as archive:
             members = [m for m in archive.getmembers() if m.isfile() and m.name.endswith(".csv")]
             if len(members) != 1:
-                raise ValueError(f"Expected one matchup CSV in {name}")
+                raise ValueError(f"Expected one play-by-play CSV in {name}")
             binary = archive.extractfile(members[0])
             if binary is None:
-                raise ValueError("Missing matchup CSV")
+                raise ValueError("Missing play-by-play CSV")
             with io.TextIOWrapper(binary, encoding="utf-8-sig") as stream:
                 reader = csv.reader(stream)
-                game_key = "gameId" if name.startswith("cdnnba_") else "game_id"
-                if game_key not in next(reader, []) or not next(reader, []):
+                if "gameId" not in next(reader, []) or not next(reader, []):
                     raise ValueError(f"Invalid/empty downloaded game archive {name}")
 
 
@@ -101,7 +100,7 @@ def _fetch_one(directory: Path, name: str, url: str) -> None:
 
 
 def fetch(directory: Path, seasons: list[str], version: int, revision: str) -> None:
-    """Fetch each shared box CSV once and each requested season's matchup archives."""
+    """Fetch each shared box CSV once and each requested season's play-by-play archives."""
     if not isinstance(version, int) or isinstance(version, bool) or version <= 0:
         raise ValueError("Kaggle dataset version must be a positive integer")
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
@@ -119,14 +118,6 @@ def fetch(directory: Path, seasons: list[str], version: int, revision: str) -> N
         (name, f"{KAGGLE}/{name}?datasetVersionNumber={version}")
         for name in ("Games.csv", "PlayerStatistics.csv", "TeamStatistics.csv")
     ]
-    jobs.extend(
-        (
-            f"matchups{suffix}_{year}.tar.xz",
-            f"{GITHUB}/{revision}/datasets/matchups{suffix}_{year}.tar.xz",
-        )
-        for year in sorted(years)
-        for suffix in ("", "_po")
-    )
     jobs.extend(
         (
             f"cdnnba{suffix}_{year}.tar.xz",

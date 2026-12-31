@@ -233,6 +233,9 @@ async def test_nightly_cutover_and_manual_rollback(tmp_path: Path) -> None:
 
 
 async def _exercise_nightly(db, old, new):
+    import asyncpg
+    from app.services.releases import lock_release_activation
+
     from tools.radar.publish import _activate_chat
 
     rows = [
@@ -271,10 +274,30 @@ async def _exercise_nightly(db, old, new):
             await _activate_chat(db, "2025-26", new.version, rows[:-1])
     assert await db.fetchval(active) == old.version
     async with db.transaction():
+        # Use the nightly writer's column grants rather than the migration owner's.
+        role = f"nightly_{uuid.uuid4().hex}"
+        tables = "dataset_releases, games, players, player_game_stats"
+        await db.execute(f"CREATE ROLE {role} NOLOGIN")
+        await db.execute(f"GRANT SELECT ON {tables} TO {role}")
+        await db.execute(f"GRANT UPDATE (status) ON dataset_releases TO {role}")
+        await lock_release_activation(db)
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            async with db.transaction():
+                await db.execute(f"SET LOCAL ROLE {role}")
+                await _activate_chat(db, "2025-26", new.version, rows)
+        assert await db.fetchval(active) == old.version
+        await db.execute(
+            f"GRANT UPDATE (activated_at, validation_json, validation_passed) "
+            f"ON dataset_releases TO {role}"
+        )
+        await db.execute(f"SET LOCAL ROLE {role}")
         assert await _activate_chat(db, "2025-26", new.version, rows)
         assert not await _activate_chat(db, "2025-26", new.version, rows)
         with pytest.raises(ValueError, match="retired"):
             await _activate_chat(db, "2025-26", old.version, rows)
+        await db.execute("RESET ROLE")
+        await db.execute(f"REVOKE ALL ON {tables} FROM {role}")
+        await db.execute(f"DROP ROLE {role}")
     assert await db.fetchval(active) == new.version
 
 

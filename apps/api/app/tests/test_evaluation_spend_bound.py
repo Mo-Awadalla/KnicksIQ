@@ -181,8 +181,7 @@ def test_unknown_settlement_never_creates_spendable_credit(tmp_path):
     assert _admit(ledger) == 1
 
 
-def _stream_request(*, tools=False):
-    from app.conversation.persona import LOOKUP_TOOL
+def _stream_request(temperature: float = 0.7):
     from app.conversation.provider import ProviderConfig, request_body
 
     return request_body(
@@ -193,7 +192,7 @@ def _stream_request(*, tools=False):
             {"role": "assistant", "content": "Defense matters."},
             {"role": "user", "content": "What about the record?"},
         ],
-        [json.loads(json.dumps(LOOKUP_TOOL))] if tools else None,
+        temperature,
     )
 
 
@@ -202,7 +201,7 @@ def test_guarded_loopback_uses_the_same_usage_request_as_openrouter():
 
     bound = _bound()
     config = ProviderConfig("http://127.0.0.1:8192/v1", "local", "local-fake", None, 600)
-    body = request_body(config, _request()["messages"], None)
+    body = request_body(config, _request()["messages"])
     bound.prepare(body)
     assert bound.validate_request(json.dumps(body).encode(), model=config.model) == 600
 
@@ -223,27 +222,16 @@ def test_non_byok_null_upstream_breakdown_keeps_the_full_token_charge(tmp_path):
     assert ledger.snapshot().upper_cost_nano_usd == 74_000
 
 
-@pytest.mark.parametrize("tools", [False, True])
-def test_product_stream_and_lookup_continuation_are_approved(tools):
+@pytest.mark.parametrize("temperature", [0.0, 0.7])
+def test_product_stream_and_its_repair_are_approved(temperature):
     bound = _bound()
-    body = _stream_request(tools=tools)
+    body = _stream_request(temperature)
     bound.prepare(body)
     assert bound.validate_request(json.dumps(body).encode(), model=PROVIDER_MODEL) == 600
     body["messages"].extend(
         [
-            {
-                "role": "assistant",
-                "content": None,
-                "tool_calls": [
-                    {
-                        "id": "call_1",
-                        "type": "function",
-                        "function": {"name": "lookup", "arguments": '{"question":"Record?"}'},
-                    }
-                ],
-            },
-            {"role": "tool", "tool_call_id": "call_1", "content": '{"status":"ok"}'},
-            {"role": "system", "content": "Use checked facts."},
+            {"role": "assistant", "content": ""},
+            {"role": "user", "content": "That was empty. Return one JSON object."},
         ]
     )
     assert bound.validate_request(json.dumps(body).encode(), model=PROVIDER_MODEL) == 600
@@ -253,16 +241,16 @@ def test_product_stream_and_lookup_continuation_are_approved(tools):
     "mutation",
     [
         lambda b: b.update(stream=False),
-        lambda b: b.update(temperature=0),
+        lambda b: b.update(temperature=0.3),
         lambda b: b.update(stream_options={"include_usage": False}),
         lambda b: b.update(usage={"include": False}),
         lambda b: b.update(response_format={"type": "json_object"}),
         lambda b: b.update(plugins=[{"id": "web"}]),
-        lambda b: b.update(tool_choice="required"),
-        lambda b: b.update(parallel_tool_calls=False),
-        lambda b: b["tools"][0]["function"].update(name="web_search"),
-        lambda b: b["tools"][0]["function"]["parameters"].update(additionalProperties=True),
-        lambda b: b["tools"].append({"type": "web_search"}),
+        lambda b: b.update(tools=[{"type": "web_search"}]),
+        lambda b: b.update(tool_choice="auto"),
+        lambda b: b["messages"].append({"role": "tool", "tool_call_id": "a", "content": "{}"}),
+        lambda b: b["messages"][2].update(tool_calls=[]),
+        lambda b: b["messages"][1].update(content=""),
         lambda b: b["messages"][1].update(
             content=[{"type": "image_url", "image_url": {"url": "https://example.com"}}]
         ),
@@ -271,7 +259,6 @@ def test_product_stream_and_lookup_continuation_are_approved(tools):
         lambda b: b["provider"].update(allow_fallbacks=True),
         lambda b: b["provider"].update(allow_fallbacks=0),
         lambda b: b.update(provider=[]),
-        lambda b: b["tools"][0]["function"]["parameters"].update(additionalProperties=0),
         lambda b: b["messages"][1].update(role=[]),
         lambda b: b["provider"]["max_price"].update(request=0.01),
         lambda b: b["reasoning"].update(effort="low"),
@@ -279,41 +266,7 @@ def test_product_stream_and_lookup_continuation_are_approved(tools):
 )
 def test_mutated_product_stream_is_refused(mutation):
     bound = _bound()
-    body = _stream_request(tools=True)
-    bound.prepare(body)
-    mutation(body)
-    with pytest.raises(SpendError):
-        bound.validate_request(json.dumps(body).encode(), model=PROVIDER_MODEL)
-
-
-@pytest.mark.parametrize(
-    "mutation",
-    [
-        lambda b: b["messages"][-2]["tool_calls"][0]["function"].update(name="web_search"),
-        lambda b: b["messages"][-1].update(tool_call_id="unknown"),
-        lambda b: b["messages"][-2]["tool_calls"][0].update(url="https://example.com"),
-        lambda b: b["messages"].pop(),
-    ],
-)
-def test_lookup_continuation_mutations_are_refused(mutation):
-    bound = _bound()
     body = _stream_request()
-    body["messages"].extend(
-        [
-            {
-                "role": "assistant",
-                "content": None,
-                "tool_calls": [
-                    {
-                        "id": "call_1",
-                        "type": "function",
-                        "function": {"name": "lookup", "arguments": '{"question":"Record?"}'},
-                    }
-                ],
-            },
-            {"role": "tool", "tool_call_id": "call_1", "content": '{"status":"ok"}'},
-        ]
-    )
     bound.prepare(body)
     mutation(body)
     with pytest.raises(SpendError):

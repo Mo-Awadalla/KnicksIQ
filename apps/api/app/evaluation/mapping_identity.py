@@ -1,9 +1,9 @@
 """The identity vocabulary a release mapping is made of.
 
-A mapping is a set of canonical rows, the documents that hang off them and the verdict
-one citation resolves to. These types are the mapping's public nouns: they are pure
-data with no knowledge of how a mapping is loaded or how a citation is proved, so the
-loader, the citation engine and their callers can all name the same things.
+A mapping is a set of canonical rows and the verdict one citation resolves to. These
+types are the mapping's public nouns: they are pure data with no knowledge of how a
+mapping is loaded or how a citation is proved, so the loader, the citation engine and
+their callers can all name the same things.
 """
 
 from __future__ import annotations
@@ -34,20 +34,11 @@ class SourceRow:
 
 
 @dataclass(frozen=True)
-class DocumentIdentity:
-    runtime_evidence_id: str
-    collection: str
-    game_id: int
-    point_id: str
-    payload_sha256: str
-
-
-@dataclass(frozen=True)
 class CitationResolution:
     """What one citation reference resolves to, or why it does not."""
 
     reference: str
-    kind: Literal["receipt", "calculation", "document", "unresolved"]
+    kind: Literal["receipt", "calculation", "unresolved"]
     canonical_ids: tuple[str, ...] = ()
     sources: tuple[str, ...] = ()
     recipe: str | None = None

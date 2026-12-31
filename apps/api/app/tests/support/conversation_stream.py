@@ -1,10 +1,10 @@
 """Loopback-only upstream for real-HTTP conversation proofs.
 
-A plan is an ordered list of calls. Each call has SSE packets or named gates.
-Failures covered by the caller include unexpected extra calls, an unreleased
-completion gate, split UTF-8 and frames, malformed packets, missing usage,
-truncation, and cancellation while the provider is still writing. This fixture
-never supplies a production fallback or evidence of real-model quality.
+A turn first asks for a calculation plan, then for the reply, so a script has two queues.
+A call marked `"stage": "planner"` answers the next plan request; every other call answers the
+next writer request. A plan request with nothing scripted is told no calculation is needed.
+Either stage can gate, fragment, corrupt or truncate its stream, or fail with a status.
+This fixture never supplies a production fallback or evidence of real-model quality.
 """
 
 from __future__ import annotations
@@ -16,12 +16,28 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+PLANNER = "You turn a Knicks fan's message into a calculation plan"
+STAGES = ("planner", "writer")
+NO_PLAN: dict[str, Any] = {
+    "steps": [
+        {"data": {"choices": [{"index": 0, "delta": {"content": '{"none":true}'}}]}},
+        {"data": {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}},
+        {"data": {"choices": [], "usage": {"cost": 0}}},
+        {"data": "[DONE]"},
+    ]
+}
+
+
+def stage_of(request: dict[str, Any]) -> str:
+    messages = request.get("messages") or [{}]
+    return "planner" if str(messages[0].get("content")).startswith(PLANNER) else "writer"
+
 
 class StreamingUpstream:
     def __init__(self) -> None:
         self.lock = threading.Lock()
-        self.calls: list[dict[str, Any]] = []
-        self.requests: list[dict[str, Any]] = []
+        self.calls: dict[str, list[dict[str, Any]]] = {stage: [] for stage in STAGES}
+        self.requests: dict[str, list[dict[str, Any]]] = {stage: [] for stage in STAGES}
         self.gates: dict[str, threading.Event] = {}
         self.active = 0
 
@@ -29,8 +45,10 @@ class StreamingUpstream:
         with self.lock:
             if self.active:
                 raise ValueError("Release active calls before replacing the plan")
-            self.calls = calls
-            self.requests = []
+            self.calls = {stage: [] for stage in STAGES}
+            for call in calls:
+                self.calls[call.get("stage", "writer")].append(call)
+            self.requests = {stage: [] for stage in STAGES}
             self.gates = {
                 step["gate"]: threading.Event()
                 for call in calls
@@ -40,17 +58,23 @@ class StreamingUpstream:
 
     def claim(self, request: dict[str, Any]) -> dict[str, Any] | None:
         with self.lock:
-            index = len(self.requests)
-            self.requests.append(request)
-            if index >= len(self.calls):
+            stage = stage_of(request)
+            index = len(self.requests[stage])
+            self.requests[stage].append(request)
+            if index < len(self.calls[stage]):
+                call = self.calls[stage][index]
+            elif stage == "planner":
+                call = NO_PLAN
+            else:
                 return None
             self.active += 1
-            return self.calls[index]
+            return call
 
     def snapshot(self) -> dict[str, Any]:
         with self.lock:
             return {
-                "requests": list(self.requests),
+                "requests": list(self.requests["writer"]),
+                "plan_requests": list(self.requests["planner"]),
                 "active": self.active,
                 "gates": {name: gate.is_set() for name, gate in self.gates.items()},
             }
@@ -131,27 +155,7 @@ class StreamingUpstream:
                             if not upstream.gates[step["gate"]].wait(timeout=45):
                                 return
                             continue
-                        if "lookup_refs" in step:
-                            facts = []
-                            for message in body.get("messages", []):
-                                if message.get("role") != "tool":
-                                    continue
-                                try:
-                                    result = json.loads(message.get("content", ""))
-                                except (ValueError, TypeError):
-                                    continue
-                                if result.get("status") == "found":
-                                    facts.extend(result.get("facts", []))
-                            if not facts:
-                                raise ValueError("No found lookup facts in upstream request")
-                            refs = " ".join(f"[[{fact['ref']}]]" for fact in facts)
-                            data = {
-                                "choices": [
-                                    {"index": 0, "delta": {"content": refs}, "finish_reason": None}
-                                ]
-                            }
-                            payload = f"data: {json.dumps(data)}\n\n".encode()
-                        elif "raw" in step:
+                        if "raw" in step:
                             payload = step["raw"].encode()
                         else:
                             data = step["data"]

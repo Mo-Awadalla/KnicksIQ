@@ -1,7 +1,7 @@
 """Candidate-proof protocol scenarios: what the signature binds and when it is refused.
 
 Both scenarios run the real proof code: the real Ed25519 signer, the real ASGI
-proof surface, the real collector. No provider, PostgreSQL, Redis or Qdrant is
+proof surface, the real collector. No provider, PostgreSQL or Redis is
 contacted; the run's upstream is a loopback fake, so its scope is ``local_fake``.
 
 Run: uv run --package knicksiq-api python tools/release/eval_scenarios.py proof_protocol_roundtrip

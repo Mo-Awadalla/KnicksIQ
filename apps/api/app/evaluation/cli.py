@@ -16,12 +16,11 @@ identity, and scores only against a sealed, attested ledger.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import sys
 from pathlib import Path
 
-from app.evaluation import narrative_cli, runner
+from app.evaluation import runner
 from app.evaluation.attempt_ledger import Attestation, LedgerError, attest
 from app.evaluation.collection_transport import RunnerError
 from app.evaluation.labels import (
@@ -31,8 +30,7 @@ from app.evaluation.labels import (
     identity_digest,
     load_labels,
 )
-from app.evaluation.mapping import MappingError, RuntimeMapping, load_documents, load_mapping
-from app.evaluation.narrative_benchmark import NarrativeError
+from app.evaluation.mapping import MappingError, RuntimeMapping, load_mapping
 from app.evaluation.observations import ObservationError, load_responses
 from app.evaluation.provider_approval import ApprovalError
 from app.evaluation.provider_guard import RunBinding
@@ -42,29 +40,6 @@ from app.evaluation.scoring import score
 
 def _load_labels(args: argparse.Namespace) -> LabelSet:
     return load_labels(Path(args.questions), Path(args.expectations))
-
-
-def _load_mapping(args: argparse.Namespace) -> tuple[RuntimeMapping, str | None]:
-    mapping = load_mapping(Path(args.mapping))
-    documents = getattr(args, "documents", None)
-    if not documents:
-        return mapping, None
-    path = Path(documents)
-    return load_documents(path, mapping), hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _identity(
-    args: argparse.Namespace,
-    labels: LabelSet,
-    mapping: RuntimeMapping,
-    documents_sha256: str | None,
-) -> dict:
-    return evaluation_identity(
-        labels,
-        mapping_sha256=mapping.file_sha256,
-        documents_sha256=documents_sha256,
-        narrative_sha256=narrative_cli.labels_digest(args),
-    )
 
 
 def _write(path: Path | None, payload: dict) -> None:
@@ -128,7 +103,6 @@ def _labels_report(labels: LabelSet, mapping: RuntimeMapping, identity: dict) ->
             "approval_problems": list(labels.approval_problems),
             "semantic_case_ids": list(labels.semantic_ids),
             "identity_sha256": identity_digest(identity),
-            "narrative_labels_sha256": identity["narrative_labels_sha256"],
         },
         "mapping": {
             "version": mapping.version,
@@ -152,22 +126,9 @@ def _labels_report(labels: LabelSet, mapping: RuntimeMapping, identity: dict) ->
 
 def _command_labels(args: argparse.Namespace) -> int:
     labels = _load_labels(args)
-    mapping, documents_sha256 = _load_mapping(args)
-    identity = _identity(args, labels, mapping, documents_sha256)
+    mapping = load_mapping(Path(args.mapping))
+    identity = evaluation_identity(labels, mapping_sha256=mapping.file_sha256)
     _write(Path(args.output) if args.output else None, _labels_report(labels, mapping, identity))
-    return 0
-
-
-def _command_narrative(args: argparse.Namespace) -> int:
-    labels = _load_labels(args)
-    mapping, documents_sha256 = _load_mapping(args)
-    identity = _identity(args, labels, mapping, documents_sha256)
-    report = narrative_cli.evaluate(
-        args, primary_identity_sha256=identity_digest(identity), collect=args.collect
-    )
-    if report is None:
-        raise NarrativeError("Narrative scoring requires its source-labelled benchmark")
-    _write(Path(args.output) if args.output else None, report)
     return 0
 
 
@@ -235,8 +196,8 @@ def _service_proof(args: argparse.Namespace) -> tuple[RunBinding, Attestation]:
 
 def _command_score(args: argparse.Namespace) -> int:
     labels = _load_labels(args)
-    mapping, documents_sha256 = _load_mapping(args)
-    identity = _identity(args, labels, mapping, documents_sha256)
+    mapping = load_mapping(Path(args.mapping))
+    identity = evaluation_identity(labels, mapping_sha256=mapping.file_sha256)
     submission = load_responses(Path(args.responses))
     decisions = None
     if args.reviews:
@@ -255,7 +216,6 @@ def _command_score(args: argparse.Namespace) -> int:
                 "the run configuration binds evaluation identity "
                 f"{binding.identity_sha256}, not the loaded identity {loaded_identity}"
             )
-    narrative = narrative_cli.evaluate(args, primary_identity_sha256=identity_digest(identity))
     report = score(
         labels,
         mapping,
@@ -267,12 +227,10 @@ def _command_score(args: argparse.Namespace) -> int:
             "expectations": str(Path(args.expectations)),
             "mapping": str(Path(args.mapping)),
             "responses": str(Path(args.responses)),
-            "narrative_labels_sha256": identity["narrative_labels_sha256"],
             "identity_sha256": identity_digest(identity),
         },
         binding=binding,
         attestation=attestation,
-        narrative=narrative,
     )
     _write(Path(args.output) if args.output else None, report)
     if args.profile == "disabled" and submission.provider_requests:
@@ -292,12 +250,7 @@ def build_parser() -> argparse.ArgumentParser:
     labels = sub.add_parser("labels", help="load and validate labels without running anything")
     for name in ("questions", "expectations", "mapping"):
         labels.add_argument(f"--{name}", required=True)
-    labels.add_argument(
-        "--documents",
-        help="optional local index document identity mapping for narrative receipts",
-    )
     labels.add_argument("--output")
-    narrative_cli.add_arguments(labels)
     labels.set_defaults(handler=_command_labels)
 
     collect = sub.add_parser("collect", help="record one request-correlated response per case")
@@ -319,21 +272,9 @@ def build_parser() -> argparse.ArgumentParser:
     collect.add_argument("--responses", required=True)
     collect.set_defaults(handler=_command_collect)
 
-    narrative = sub.add_parser("narrative", help="collect or score real hybrid document retrieval")
-    for name in ("questions", "expectations", "mapping", "documents"):
-        narrative.add_argument(f"--{name}", required=True)
-    narrative_cli.add_arguments(narrative)
-    narrative.add_argument("--collect", action="store_true")
-    narrative.add_argument("--output")
-    narrative.set_defaults(handler=_command_narrative)
-
     score_parser = sub.add_parser("score", help="score recorded responses against expectations")
     for name in ("questions", "expectations", "mapping", "responses"):
         score_parser.add_argument(f"--{name}", required=True)
-    score_parser.add_argument(
-        "--documents",
-        help="optional local index document identity mapping for narrative receipts",
-    )
     score_parser.add_argument("--reviews")
     score_parser.add_argument("--profile", choices=("disabled", "service"), default="disabled")
     score_parser.add_argument(
@@ -345,7 +286,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="service profile only: the digest announced with that run configuration",
     )
     score_parser.add_argument("--output")
-    narrative_cli.add_arguments(score_parser)
     score_parser.set_defaults(handler=_command_score)
     return parser
 
@@ -363,7 +303,6 @@ def main(argv: list[str] | None = None) -> int:
         ApprovalError,
         LedgerError,
         RunnerError,
-        NarrativeError,
     ) as exc:
         print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
         return 2

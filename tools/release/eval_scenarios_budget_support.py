@@ -2,7 +2,7 @@
 
 One loopback fake wire, one approval builder that seals exactly as the operator
 does, one throwaway driver runner, and small ledger accessors. Nothing here
-talks to a provider, Redis, Qdrant or PostgreSQL.
+talks to a provider, Redis or PostgreSQL.
 """
 
 from __future__ import annotations

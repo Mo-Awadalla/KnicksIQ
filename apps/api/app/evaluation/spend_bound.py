@@ -1,4 +1,9 @@
-"""The price and request contract for one approved evaluation."""
+"""The price and request contract for one approved evaluation.
+
+A call is reserved at the price of the model's whole context plus the most output it may
+write, so the bound holds however long the planner's instructions, the writer's facts or
+the conversation grow. The settings cap calls per reply, and the attempt cap limits a run.
+"""
 
 from __future__ import annotations
 
@@ -18,6 +23,8 @@ COMPLETION_NANO_USD_PER_TOKEN = 480
 PROVIDER_MODEL = "deepseek/deepseek-v4.1-flash"
 PROVIDER_BASE_URL = "https://openrouter.ai/api/v1"
 ELIGIBLE_PROVIDER_TAGS = ("wafer/us",)
+# A chat reply is planned at 0, a stat is written at 0.2 and a take at 0.7. Reports don't stream.
+STREAM_TEMPERATURES = (0, 0.2, 0.7)
 
 
 class SpendError(ValueError):
@@ -122,9 +129,6 @@ class SpendBound:
         body["reasoning"] = {"effort": "none"}
         if body.get("stream") is True:
             body["usage"] = {"include": True}
-            # Wafer supports lookup tools but does not advertise the parallel scheduling flag.
-            if "tools" in body and body.get("parallel_tool_calls") is True:
-                del body["parallel_tool_calls"]
 
     def validate_request(self, raw: bytes, *, model: str) -> int:
         try:
@@ -149,7 +153,7 @@ class SpendBound:
         streaming = "stream" in body
         if streaming:
             required |= {"stream", "stream_options", "usage"}
-            allowed = required | {"tools", "tool_choice"}
+            allowed = required
         else:
             allowed = required | {"response_format"}
         if not required <= set(body) or set(body) - allowed:
@@ -162,7 +166,8 @@ class SpendBound:
             raise SpendError("completion limit exceeds the approved profile")
 
         temperature = body["temperature"]
-        if type(temperature) not in (int, float) or temperature != (0.7 if streaming else 0):
+        approved = STREAM_TEMPERATURES if streaming else (0,)
+        if type(temperature) not in (int, float) or temperature not in approved:
             raise SpendError("request temperature differs from the approved profile")
 
         if streaming:
@@ -206,8 +211,6 @@ class SpendBound:
         return maximum
 
     def _validate_stream(self, body: dict[str, Any]) -> None:
-        from app.conversation.persona import LOOKUP_TOOL
-
         if (
             body["stream"] is not True
             or type(body["stream_options"]) is not dict
@@ -218,15 +221,6 @@ class SpendBound:
             or body["usage"]["include"] is not True
         ):
             raise SpendError("stream must include terminal usage")
-        tool_fields = {"tools", "tool_choice"}
-        if tool_fields & set(body):
-            if (
-                not tool_fields <= set(body)
-                or json.dumps(body["tools"], sort_keys=True)
-                != json.dumps([LOOKUP_TOOL], sort_keys=True)
-                or body["tool_choice"] != "auto"
-            ):
-                raise SpendError("only the product lookup tool is approved")
         if (
             not isinstance(body["provider"], dict)
             or body["provider"].get("allow_fallbacks") is not False
@@ -235,66 +229,16 @@ class SpendBound:
         messages = body["messages"]
         if not isinstance(messages, list) or not messages:
             raise SpendError("stream must contain text messages")
-        pending: set[str] = set()
-        seen: set[str] = set()
         for message in messages:
-            if not isinstance(message, dict):
-                raise SpendError("stream contains an unapproved message")
-            role = message.get("role")
-            content = message.get("content")
-            if not isinstance(role, str):
-                raise SpendError("stream contains an unapproved role")
-            if role == "tool":
-                call_id = message.get("tool_call_id")
-                if (
-                    set(message) != {"role", "content", "tool_call_id"}
-                    or not isinstance(call_id, str)
-                    or call_id not in pending
-                    or not isinstance(content, str)
-                    or not content
-                ):
-                    raise SpendError("stream contains an unbound lookup result")
-                pending.remove(call_id)
-                continue
-            if pending:
-                raise SpendError("stream contains unanswered lookup calls")
-            if role == "assistant" and "tool_calls" in message:
-                calls = message["tool_calls"]
-                if (
-                    set(message) != {"role", "content", "tool_calls"}
-                    or (content is not None and not isinstance(content, str))
-                    or not isinstance(calls, list)
-                    or not 1 <= len(calls) <= 16
-                ):
-                    raise SpendError("stream contains an unapproved lookup continuation")
-                for call in calls:
-                    if not isinstance(call, dict) or set(call) != {"id", "type", "function"}:
-                        raise SpendError("stream contains an unapproved lookup call")
-                    call_id = call["id"]
-                    function = call["function"]
-                    if (
-                        not isinstance(call_id, str)
-                        or not call_id
-                        or call_id in seen
-                        or call["type"] != "function"
-                        or not isinstance(function, dict)
-                        or set(function) != {"name", "arguments"}
-                        or function["name"] != "lookup"
-                        or not isinstance(function["arguments"], str)
-                        or len(function["arguments"]) > 4096
-                    ):
-                        raise SpendError("stream contains an unapproved lookup call")
-                    pending.add(call_id)
-                    seen.add(call_id)
-            elif (
-                set(message) != {"role", "content"}
-                or role not in {"system", "user", "assistant"}
-                or not isinstance(content, str)
-                or not content
+            if (
+                not isinstance(message, dict)
+                or set(message) != {"role", "content"}
+                or message["role"] not in ("system", "user", "assistant")
+                or not isinstance(message["content"], str)
+                # A repair quotes the model's last draft, which can be empty.
+                or not (message["content"] or message["role"] == "assistant")
             ):
                 raise SpendError("stream contains an unapproved message or modality")
-        if pending:
-            raise SpendError("stream contains unanswered lookup calls")
 
     def usage(self, value: Any, *, output_limit: int) -> ReportedUsage | None:
         allowed = {

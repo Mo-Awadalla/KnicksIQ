@@ -1,0 +1,23 @@
+name: Check nightly archive observation
+on:
+  schedule:
+    - cron: '15 17 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  observe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check today's scheduled proof
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -m tools.radar.freshness schedule "$GITHUB_REPOSITORY"

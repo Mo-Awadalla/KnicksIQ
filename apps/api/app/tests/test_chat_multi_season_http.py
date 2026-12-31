@@ -1,13 +1,26 @@
+"""A published release replaces the last one between turns, never inside one."""
+
+import asyncio
 from datetime import UTC, date, datetime
 
-import httpx
 from app.models.box_score import PlayerGameStat
 from app.models.dataset_release import DatasetRelease
 from app.models.game import Game
 from app.models.player import Player
 from app.services.releases import activate_release
-from app.tests.support.chat_client import plan, runtime, text_call, token
-from app.tests.test_chat_fan_journeys import exchange, seed
+from app.tests.support.chat_client import (
+    client_for,
+    exchange,
+    generating,
+    plan,
+    plan_call,
+    release,
+    runtime,
+    state,
+    text_call,
+    token,
+)
+from app.tests.support.player_archive import add_team_boxes
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -65,96 +78,73 @@ async def add_current_year(url):
                         assists=9,
                     )
                 )
+            await add_team_boxes(db)
     finally:
         await engine.dispose()
 
 
+async def promote_next_season(url):
+    engine = create_async_engine(url)
+    try:
+        async with async_sessionmaker(engine)() as db, db.begin():
+            staged = await db.scalar(
+                select(DatasetRelease).where(DatasetRelease.version == "new-2027-28")
+            )
+            assert staged
+            await activate_release(db, staged)
+    finally:
+        await engine.dispose()
+
+
+SCORING = {
+    "queries": [
+        {
+            "id": "a",
+            "rows": "player_games",
+            "where": ["player=='Brunson'"],
+            "select": {"points": "avg(points)"},
+        }
+    ]
+}
+DRAFT = "Brunson averages {a.points}."
+
+
+async def test_turn_pins_its_evidence_during_cutover_but_next_turn_sees_new_games(runtime):
+    await add_current_year(runtime.url)
+    await plan(
+        runtime,
+        [plan_call(SCORING, "cutover"), plan_call(SCORING), text_call(DRAFT), text_call(DRAFT)],
+    )
+    question = "What is Brunson averaging this season?"
+    async with client_for(runtime) as client:
+        headers = token()
+        async with asyncio.TaskGroup() as group:
+            reply = group.create_task(exchange(client, headers, question))
+            try:
+                await generating(runtime, planners=1)
+                await promote_next_season(runtime.url)
+            finally:
+                await release(runtime, "cutover")
+        first, revision = reply.result()
+        assert first == "Brunson averages 34.0."
+        second, _ = await exchange(client, headers, question, revision)
+        assert second == "Brunson averages 35.0."
+    before, after = (r["messages"][0]["content"] for r in (await state(runtime))["requests"])
+    assert "The 2026-27 data" in before and "2027-28" not in before
+    assert "The 2027-28 data" in after
+
+
 async def test_opinions_switch_to_the_newly_published_release_without_a_restart(runtime):
     await add_current_year(runtime.url)
-    first = "Brunson is averaging 34.0 points."
-    second = "Brunson is averaging 35.0 points in 2027-28."
-    await plan(runtime, [text_call(first), text_call(first), text_call(second)])
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}, timeout=20
-    ) as client:
+    await plan(
+        runtime,
+        [
+            text_call("Washed? He's at {s27.brunson.points} a night."),
+            text_call("Washed? He's at {s28.brunson.points} a night."),
+        ],
+    )
+    async with client_for(runtime) as client:
         question = "is Brunson washed?"
-        assert (await exchange(client, token(), question, 0))[0] == first
-        engine = create_async_engine(runtime.url)
-        try:
-            async with async_sessionmaker(engine)() as db, db.begin():
-                staged = await db.scalar(
-                    select(DatasetRelease).where(DatasetRelease.version == "new-2027-28")
-                )
-                assert staged
-                await activate_release(db, staged)
-        finally:
-            await engine.dispose()
-        assert (await exchange(client, token(), question, 0))[0] == second
-
-
-async def test_published_season_selects_the_scope_not_just_a_label(runtime):
-    await add_current_year(runtime.url)
-    conversations = [
-        [
-            ("How has our offense changed since the championship?", ("can't verify", "title")),
-        ],
-        [
-            ("What are the latest Knicks results?", ("2026-11-03", "BOS", "101", "97")),
-            ("When was the last Knicks game?", ("2026-11-03", "BOS", "101", "97")),
-            ("What happened on the last play of that game?", ("play-by-play", "2026-11-03")),
-        ],
-        [
-            ("What season are you using?", ("2026-27", "2026-11-03", "2025-26")),
-            ("How many games have the Knicks played this year?", ("1 game", "2026-27")),
-        ],
-        [
-            ("What is Brunson averaging in points this season?", ("34.0", "2026-27")),
-            ("And last season?", ("25.0", "2025-26")),
-            ("How many total points did he score?", ("50", "2025-26")),
-            ("What about this season?", ("34", "2026-27")),
-        ],
-        [
-            ("How many points did Brunson score on January 1, 2026?", ("20", "2026-01-01")),
-            ("What was the final score of that game?", ("111", "100")),
-        ],
-        [
-            ("What was the Knicks record in 2025–26?", ("3 wins", "2025-26")),
-            ("And this year?", ("1 win", "2026-27")),
-        ],
-        [
-            ("What is the Knicks record this season?", ("1 win", "2026-27")),
-            ("What about last year?", ("3 wins", "2025-26")),
-        ],
-        [
-            ("What was Brunson’s scoring average in 2025-26?", ("25.0", "2025-26")),
-            ("How many points did Brunson have on November 3, 2026?", ("34", "2026-11-03")),
-        ],
-    ]
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
-    ) as client:
-        failures = []
-        for sequence in conversations:
-            headers, rev = token(), 0
-            for question, expected in sequence:
-                text, rev = await exchange(client, headers, question, rev)
-                if not all(term in text for term in expected):
-                    failures.append((question, expected, text))
-        for season in ("2024-25", "2027-28"):
-            text, _ = await exchange(
-                client, token(), f"How many points did Brunson average in {season}?", 0
-            )
-            assert (
-                season in text and "35.0" not in text and "34.0" not in text and "25.0" not in text
-            ), text
-        assert not failures, failures
-
-
-async def test_recent_form_explains_change_using_adjacent_regular_windows(runtime):
-    await seed(runtime)
-    async with httpx.AsyncClient(
-        base_url=runtime.base_url, headers={"X-Forwarded-Proto": "https"}
-    ) as client:
-        result, _ = await exchange(client, token(), "What’s going wrong with the Knicks lately?", 0)
-        assert all(s in result for s in ("2026-02-24", "120.0", "95.0", "5 losses")), result
-        assert "2026-02-27" not in result
+        assert (await exchange(client, token(), question))[0] == "Washed? He's at 34.0 a night."
+        await promote_next_season(runtime.url)
+        assert (await exchange(client, token(), question))[0] == "Washed? He's at 35.0 a night."

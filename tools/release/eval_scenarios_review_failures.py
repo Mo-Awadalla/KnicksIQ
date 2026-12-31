@@ -121,7 +121,7 @@ def scenario_omitted_fact_review_is_measured(directory: Path) -> list[str]:
     return problems
 
 
-def scenario_legacy_semantic_behavior_is_not_recall(directory: Path) -> list[str]:
+def scenario_legacy_semantic_behavior_measured(directory: Path) -> list[str]:
     problems: list[str] = []
     questions, expectations = write_dataset(directory)
     mapping = dump(directory / "runtime-mapping.json", synthetic_mapping())
@@ -158,13 +158,6 @@ def scenario_legacy_semantic_behavior_is_not_recall(directory: Path) -> list[str
             "valid structured/clarification behavior earns credit",
             problems,
         )
-    narrative = report["metrics"].get("narrative_recall_at_5")
-    expect(narrative is not None, "a separate narrative retrieval gate is required", problems)
-    if narrative is not None:
-        expect(
-            narrative["status"] == "blocked", "absent narrative evidence stays blocked", problems
-        )
-        expect(narrative["numerator"] == 0, "SQL and clarification cannot invent recall", problems)
     return problems
 
 
@@ -174,7 +167,7 @@ def main() -> int:
         for name, scenario in (
             ("wrong_disposition", scenario_wrong_disposition_review_is_measured),
             ("omitted_fact", scenario_omitted_fact_review_is_measured),
-            ("route_aware", scenario_legacy_semantic_behavior_is_not_recall),
+            ("route_aware", scenario_legacy_semantic_behavior_measured),
         ):
             directory = Path(temporary) / name
             directory.mkdir()

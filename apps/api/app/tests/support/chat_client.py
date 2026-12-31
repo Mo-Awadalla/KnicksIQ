@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 import uuid
@@ -11,12 +12,8 @@ from app.tests.support.conversation_runtime import ConversationRuntime
 from redis.asyncio import Redis
 
 
-def packet(text=None, *, finish=None, tool_calls=None):
-    delta = {}
-    if text is not None:
-        delta["content"] = text
-    if tool_calls is not None:
-        delta["tool_calls"] = tool_calls
+def packet(text=None, *, finish=None):
+    delta = {} if text is None else {"content": text}
     return {"choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
 
 
@@ -28,12 +25,32 @@ def text_call(text, gate=None):
     return {"steps": steps}
 
 
+def plan_call(reply, gate=None):
+    """Answer the next calculation-plan request."""
+    return {"stage": "planner", **text_call(json.dumps(reply), gate)}
+
+
+def client_for(runtime, timeout=20):
+    return httpx.AsyncClient(
+        base_url=runtime.base_url, timeout=timeout, headers={"X-Forwarded-Proto": "https"}
+    )
+
+
 def message(text="What exactly is a fast break?", revision=0):
     return {
         "kind": "message",
         "request_id": str(uuid.uuid4()),
         "expected_revision": revision,
         "message": text,
+    }
+
+
+def retry_of(command, snapshot):
+    return {
+        "kind": "retry",
+        "request_id": str(uuid.uuid4()),
+        "expected_revision": snapshot["revision"],
+        "exchange_id": command["request_id"],
     }
 
 
@@ -65,6 +82,20 @@ async def state(runtime):
         response = await client.get("/__control__/state")
         response.raise_for_status()
         return response.json()
+
+
+async def generating(runtime, *, writers=0, planners=0):
+    """Wait until that many requests of a stage arrived and the last is still being answered."""
+    async with asyncio.timeout(10):
+        while True:
+            seen = await state(runtime)
+            if (
+                seen["active"]
+                and len(seen["requests"]) >= writers
+                and len(seen["plan_requests"]) >= planners
+            ):
+                return seen
+            await asyncio.sleep(0.02)
 
 
 async def release(runtime, gate):
@@ -105,6 +136,11 @@ def settled(items):
     return next(payload["snapshot"] for name, payload in items if name == "settled")
 
 
+def said(items):
+    """Everything a watching fan was shown."""
+    return "".join(payload["text"] for name, payload in items if name == "delta")
+
+
 def public_only(items):
     allowed = {
         "accepted": {"request_id", "exchange_id", "revision"},
@@ -122,6 +158,22 @@ def public_only(items):
             for exchange in snap["exchanges"]:
                 assert set(exchange) == {"id", "message", "reply"}
                 assert set(exchange["reply"]) <= {"id", "text", "status", "reason"}
+
+
+async def exchange(client, headers, question, revision=0):
+    """One completed turn. The stream, the saved chat and a replay must all agree."""
+    command = message(question, revision)
+    items = await turn(client, headers, command)
+    public_only(items)
+    saved = await current(client, headers)
+    assert saved == settled(items)
+    reply = saved["exchanges"][-1]["reply"]
+    assert reply["status"] == "complete", reply
+    assert reply["text"] == said(items)
+    assert [name for name, _ in items] == ["accepted", "checking", "delta", "settled"]
+    replay = await turn(client, headers, command)
+    assert [name for name, _ in replay] == ["settled"] and settled(replay) == saved
+    return reply["text"], saved["revision"]
 
 
 async def ledger(runtime):

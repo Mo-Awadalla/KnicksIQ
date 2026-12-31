@@ -59,16 +59,6 @@ services:
         value: https://www.knicksiq.win
       - key: TRUSTED_HOSTS
         value: '["api.knicksiq.win","127.0.0.1","localhost"]'
-      - key: QDRANT_URL
-        sync: false
-      - key: QDRANT_API_KEY
-        sync: false
-      - key: RAG_QDRANT_ENABLED
-        value: "true"
-      - key: RAG_QDRANT_CLOUD_INFERENCE
-        value: "true"
-      - key: RAG_HYBRID_ENABLED
-        value: "true"
 
   - type: web
     name: knicksiq-web

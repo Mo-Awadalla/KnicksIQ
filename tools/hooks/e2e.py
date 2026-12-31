@@ -154,7 +154,6 @@ def main():
                 "graphify-out/graph.json",
                 "dist/bundle.js",
                 "release-artifacts/bundle.json",
-                "rag-artifacts/index.json",
             )
         },
     )

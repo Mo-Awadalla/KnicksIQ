@@ -14,14 +14,34 @@ body cap, per-client rate limits and the security headers, and allows the
   release smoke also requires `data_version`, `chat.store` equal to `ok` and
   `chat.provider` equal to `configured`. This verifies a session read and the
   provider configuration, not a paid model response.
-  Qdrant reports `checking` while its first probe is pending, `ok` or `degraded`
-  after a probe completes, and `disabled` when off. A pending refresh keeps the
-  last completed result.
 - `POST /chat/turns`, `GET /chat/current`, `POST /chat/cancel`: the conversation.
 
 Nothing else is routed in production. The former archive, game, player, team,
 report and analysis endpoints are retired from every public profile. Games,
 reports, calculations, ingestion and MCP tools remain internal.
+
+### Archive coverage
+
+`GET /health/ready` returns `archive: null` when no validated active release can
+be read. Otherwise `archive` describes the release identified by `data_version`:
+
+```json
+{
+  "season": "2025-26",
+  "through": "2025-10-25",
+  "games": 3,
+  "game_ids_sha256": "ed7f1303aa5a65c316a62901987f48309e5c0642125fd40f526d4d268f43ad17",
+  "play_by_play_games": 2
+}
+```
+
+`games` counts completed Knicks games, including box-only games. `through` is
+the latest such game date, or `null` for zero games. `play_by_play_games` counts
+only games marked `events_ready` or `analysis_ready`. The fingerprint is the
+SHA-256 of sorted NBA game IDs with leading zeros, joined by a single newline
+without a trailing newline. Compare the first four fields with Radar's
+`coverage.json` → `archive`, not the latest league game or today's date.
+Readiness measures availability, not freshness or full play coverage.
 
 ## Conversation
 
@@ -65,8 +85,8 @@ line:
 | Event | Data | Meaning |
 | --- | --- | --- |
 | `accepted` | `request_id`, `exchange_id`, `revision` | The attempt began at this revision. |
-| `checking` | `request_id` | A quiet cue that exact facts are being checked. |
-| `delta` | `request_id`, `text` | Released text, already saved in the snapshot. |
+| `checking` | `request_id` | A quiet cue that work on the reply has started. |
+| `delta` | `request_id`, `text` | The whole checked reply, already saved in the snapshot. |
 | `settled` | `request_id`, `snapshot` | The canonical snapshot after settlement. |
 | `recovery` | `request_id`, `code`, `retryable` | The outcome is not established by this stream. |
 
@@ -119,8 +139,8 @@ listing or delete endpoint. New chat abandons the capability.
 
 ## Development-only routes
 
-The development router adds `GET /health` and `GET /health/rag`. Run ingestion
-offline with `uv run --package knicksiq-worker knicksiq-cache-season`.
+The development router adds `GET /health`. Run ingestion offline with
+`uv run --package knicksiq-worker knicksiq-cache-season`.
 Postgame reports are generated offline with
 `python -m app.services.report_generator GAME_ID`. Production data is published
 through validated release bundles or the nightly Radar refresh.

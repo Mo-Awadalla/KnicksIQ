@@ -51,7 +51,6 @@ os.environ.update(
         "LOG_JSON": "true",
         "LOG_LEVEL": "INFO",
         "AI_PROVIDER": "mock",
-        "RAG_QDRANT_ENABLED": "false",
         "REQUIRE_ACTIVE_RELEASE": "false",
     }
 )
@@ -61,8 +60,6 @@ for _secret in (
     "REDIS_URL",
     "OPENROUTER_API_KEY",
     "AI_API_KEY",
-    "QDRANT_URL",
-    "QDRANT_API_KEY",
 ):
     os.environ.pop(_secret, None)
 

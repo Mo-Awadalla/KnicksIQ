@@ -243,13 +243,13 @@ def scenario_review_decisions(directory: Path) -> list[str]:
         )
         expect(report["dataset"]["frozen"] is True, "a verified freeze is recorded", problems)
         expect(
-            report["gates"]["narrative_recall_at_5"]["status"] == "blocked",
-            "approved primary labels do not approve or supply narrative retrieval evidence",
+            report["gates"]["internal_evidence_grounding"]["status"] == "blocked",
+            "approved labels and reviews do not supply missing source rows",
             problems,
         )
         expect(
             report["release_blocked"] is True,
-            "a missing narrative benchmark must block the complete release decision",
+            "one blocked gate must block the complete release decision",
             problems,
         )
     return problems

@@ -23,7 +23,7 @@ A missing or invalid blueprint blocks promotion.
 
 The record certifies application code, not season data. The nightly publisher validates and
 activates data separately, so a new game never makes a code release stale. A release never
-changes the active season or search aliases.
+changes the active season.
 
 Keep the tested checkout clean. Set `tested_commit` and `candidate.source_sha256`
 from that checkout's `candidate_identity()`. Set `evaluation_archive.data_version` to the
@@ -36,7 +36,7 @@ An approval for another commit is rejected.
 Point `checks.evaluation.path` to the full provider scorer report. Use that file's SHA-256
 for both `checks.evaluation.sha256` and `hashes.evaluation`. A label file or a copied
 score summary cannot replace the report. The deploy command checks the clean checkout,
-question IDs, scored denominators, provider proofs and separate narrative results.
+question IDs, scored denominators and provider proofs.
 
 Point `checks.fan_conversations.path` to the reviewed conversation report. See
 [fan conversations](evaluation.md#fan-conversations) for collection and the pass mark.

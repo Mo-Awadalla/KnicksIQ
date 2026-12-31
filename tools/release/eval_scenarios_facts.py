@@ -66,11 +66,6 @@ def scenario_clean(directory: Path) -> list[str]:
         problems,
     )
     expect(
-        metric(report, "narrative_recall_at_5")["status"] == "blocked",
-        "missing separate narrative evidence blocks, never passes",
-        problems,
-    )
-    expect(
         all(case["reviewed"] for case in report["cases"]),
         "every one of the 120 responses carries a bound review",
         problems,

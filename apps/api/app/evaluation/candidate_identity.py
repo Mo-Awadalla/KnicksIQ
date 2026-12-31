@@ -61,7 +61,6 @@ _EXCLUDED = {
     ".github",
     "graphify-out",
     "release-artifacts",
-    "rag-artifacts",
     "node_modules",
     ".venv",
     ".pnpm-store",

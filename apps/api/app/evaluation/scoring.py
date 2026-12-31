@@ -21,10 +21,10 @@ from app.evaluation.scoring_metrics import (
     disposition_metrics,
     latency_entries,
     review_metrics,
-    semantic_metrics,
+    semantic_metric,
 )
 
-SCHEMA = "evaluation-report-v3"
+SCHEMA = "evaluation-report-v4"
 
 
 def _label_blockers(labels: LabelSet) -> list[dict[str, str]]:
@@ -247,7 +247,6 @@ def score(
     dataset_paths: dict[str, str],
     binding: RunBinding | None = None,
     attestation: Attestation | None = None,
-    narrative: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if profile not in {"disabled", "service"}:
         raise ValueError(f"unknown evaluation profile {profile!r}")
@@ -316,7 +315,7 @@ def score(
         for item in (
             *disposition_metrics(scores, review_blockers),
             *answer_metrics(answer_scores),
-            *semantic_metrics(
+            semantic_metric(
                 [item for item in scores if item.case.semantic_member],
                 review_blockers,
             ),
@@ -324,12 +323,6 @@ def score(
         )
     }
     metrics.update(latency_entries(submission))
-    if narrative is not None:
-        metrics.update(narrative["metrics"])
-        blockers.extend(
-            {"code": code, "detail": "separate document-level narrative benchmark"}
-            for code in narrative["blockers"]
-        )
 
     gates = _gates(metrics, blockers)
     for name, gate in gates.items():
@@ -444,7 +437,6 @@ def score(
             "cases": len(labels.semantic_cases),
             "case_ids": list(labels.semantic_ids),
         },
-        "narrative": narrative,
         "dispositions": {
             "expected": labels.dispositions,
             "observed": _observed(submission),

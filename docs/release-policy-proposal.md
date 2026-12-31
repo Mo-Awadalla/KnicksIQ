@@ -19,17 +19,21 @@ Keep all other required checks, quality thresholds, the 120-case denominator,
 content-bound approvals and final record-hash authorization. Numeric gold values
 and all original semantic case IDs remain fixed. The internal evidence grounding
 gate replaces public citation scoring without changing its 58 answer cases or
-95% threshold. The historical `analyst_p95_ms` and `archive_p95_ms` warm-load
-metric names remain, measuring chat turns and readiness.
+95% threshold. The `chat-load-v1` report measures archive questions and
+opinion follow-ups separately at concurrency ten. At least 95% of
+replies on each path must settle within 6 seconds. Both first content and
+settlement are measured on the client, and routes are checked against turn
+logs. Readiness, the initial archive request and rate-window waits are outside
+the warm percentiles and error denominators. An initial request is not proof
+of a cold service start. A scripted rehearsal cannot satisfy the release gate.
 
 ## Authorization sequence
 
-1. Request staging-write authorization naming the destination, candidate bundle,
-   release version and physical collections. No alias promotion, active release
-   change or serving deployment is included.
+1. Request staging-write authorization naming the destination, candidate bundle and
+   release version. No active release change or serving deployment is included.
 2. After authorized staging creates those resources, verify staged schema,
-   loaded rows, vectors, counts, payloads, filters, release isolation, dependencies,
-   rollback availability and the conversation configuration. Keep evidence local.
+   loaded rows, counts, release isolation, dependencies, rollback availability and
+   the conversation configuration. Keep evidence local.
    Paid evaluation traffic needs its own bounded authorization. No production load
    or failure injection is included.
 3. Complete the release record and hash it. Obtain final promotion authorization

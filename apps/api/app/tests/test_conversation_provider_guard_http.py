@@ -17,7 +17,6 @@ from http.server import ThreadingHTTPServer
 
 import httpx
 import pytest
-from app.conversation.persona import LOOKUP_TOOL
 from app.conversation.provider import (
     Completion,
     ProviderConfig,
@@ -37,7 +36,7 @@ from app.evaluation.spend_bound import (
     PROVIDER_MODEL,
     SpendBound,
 )
-from app.tests.support.conversation_stream import StreamingUpstream
+from app.tests.support.conversation_stream import PLANNER, StreamingUpstream
 
 USAGE = {"prompt_tokens": 80, "completion_tokens": 4, "total_tokens": 84}
 
@@ -144,7 +143,6 @@ def _request(origin):
     return config, request_body(
         replace(config, base_url="https://openrouter.ai/api/v1"),
         [{"role": "system", "content": "Fixture policy"}, {"role": "user", "content": "Hi"}],
-        None,
     )
 
 
@@ -416,46 +414,26 @@ async def test_ordinary_production_keeps_original_body_and_client(upstream):
     assert body["usage"] == {"include": True}
 
 
-async def test_tool_followup_and_attempt_limit_share_the_same_guard(
-    tmp_path, monkeypatch, upstream
-):
+async def test_plan_reply_and_attempt_limit_share_the_same_guard(tmp_path, monkeypatch, upstream):
     source, origin, requests = upstream
-    source.plan([{"steps": _complete()}, {"steps": _complete()}])
+    source.plan([{"stage": "planner", "steps": _complete()}, {"steps": _complete()}])
     guard = _guard(tmp_path, monkeypatch, origin, attempts=2)
-    config, body = _request(origin)
-    body = request_body(
+    config, reply = _request(origin)
+    plan = request_body(
         replace(config, base_url="https://openrouter.ai/api/v1"),
-        body["messages"],
-        [LOOKUP_TOOL],
+        [{"role": "system", "content": PLANNER}, {"role": "user", "content": "Hi"}],
+        0.0,
     )
     async with httpx.AsyncClient(trust_env=False) as client:
-        await _consume(client, config, body)
-        body["messages"].extend(
-            [
-                {
-                    "role": "assistant",
-                    "content": None,
-                    "tool_calls": [
-                        {
-                            "id": "call_fixture",
-                            "type": "function",
-                            "function": {"name": "lookup", "arguments": '{"question":"Fixture?"}'},
-                        }
-                    ],
-                },
-                {"role": "tool", "tool_call_id": "call_fixture", "content": '{"status":"found"}'},
-            ]
-        )
-        await _consume(client, config, body)
+        await _consume(client, config, plan)
+        await _consume(client, config, reply)
         with pytest.raises(ProviderError) as error:
-            await _consume(client, config, body)
+            await _consume(client, config, reply)
     assert error.value.kind == "guard"
     assert len(requests) == guard.ledger.used == 2
-    for raw in requests:
-        sent = json.loads(raw)
-        assert "parallel_tool_calls" not in sent
-        assert sent["tools"] == [LOOKUP_TOOL] and sent["tool_choice"] == "auto"
-    assert json.loads(requests[1])["messages"][-1]["role"] == "tool"
+    sent = [json.loads(raw) for raw in requests]
+    assert [body["temperature"] for body in sent] == [0.0, 0.7]
+    assert not any("tools" in body for body in sent)
     assert len(guard.ledger.snapshot().settlements) == 2
 
 

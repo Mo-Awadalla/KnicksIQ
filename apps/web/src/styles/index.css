@@ -374,9 +374,10 @@ textarea {
 .composer-note {
   margin: 8px 0 0;
   text-align: center;
-  font-size: 11px;
-  line-height: 1.4;
-  color: #6b717b;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  text-wrap: balance;
 }
 .sr-only {
   position: absolute;
@@ -416,13 +417,6 @@ textarea {
   }
   .user-message {
     max-width: 94%;
-  }
-  .assistant-message {
-    font-size: 15px;
-    line-height: 1.8;
-  }
-  .composer-note {
-    font-size: 10px;
   }
   .status-line {
     padding-inline: 4px;

@@ -265,33 +265,6 @@ def scenario_invalid_trace_no_behavior_credit(directory: Path) -> list[str]:
     return problems
 
 
-def scenario_legacy_trace_does_not_supply_narrative_gold(directory: Path) -> list[str]:
-    """A legacy possession trace cannot invent independently labelled narrative gold."""
-    problems: list[str] = []
-    questions, expectations = write_dataset(directory)
-    mapping = dump(directory / "runtime-mapping.json", synthetic_mapping())
-    rows = baseline_observations(synthetic_questions())
-    entry = ranked(103, 1, collection="possessions")
-    rows[0] = observation(
-        "answer-001",
-        answer_response(
-            game=103,
-            value=61,
-            trace_entry=trace(103, candidates=[entry], selected=[entry]),
-        ),
-    )
-    result, report = score_reviewed(directory, questions, expectations, mapping, rows)
-    if report is None:
-        return problems + [f"no report written: {result.stderr[-500:]}"]
-    expect(
-        metric(report, "narrative_recall_at_5")["numerator"] == 0
-        and metric(report, "narrative_recall_at_5")["status"] == "blocked",
-        "a game-level trace earns no document-retrieval credit",
-        problems,
-    )
-    return problems
-
-
 def scenario_denominator_not_sample_size(directory: Path) -> list[str]:
     """A required denominator is compared with the denominator, not the sample size."""
     problems: list[str] = []

@@ -2,7 +2,7 @@
 
 These are the pieces every service scenario shares, not scenarios themselves. The
 candidate stand-in signs like the real bound entrypoint, so a service collection
-can be driven end to end without a provider, Redis, Qdrant or PostgreSQL.
+can be driven end to end without a provider, Redis or PostgreSQL.
 """
 
 from __future__ import annotations
@@ -176,9 +176,7 @@ def synthetic_identity(
     mapping_path = dump(directory / "runtime-mapping.json", synthetic_mapping())
     labels = load_labels(questions, expectations)
     mapping = load_mapping(mapping_path)
-    identity = identity_digest(
-        evaluation_identity(labels, mapping_sha256=mapping.file_sha256, documents_sha256=None)
-    )
+    identity = identity_digest(evaluation_identity(labels, mapping_sha256=mapping.file_sha256))
     return identity, labels.labels_sha256, mapping_path
 
 

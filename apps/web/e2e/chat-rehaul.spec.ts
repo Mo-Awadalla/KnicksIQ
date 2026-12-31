@@ -12,6 +12,7 @@ import {
   sentenceInView,
   state,
   textbox,
+  writing,
 } from './chat-proof'
 
 test('root is the only product page and makes no archive requests', async ({
@@ -88,6 +89,31 @@ for (const [label, viewport] of [
   })
 }
 
+test('fans can see the date and play coverage of the published games', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await expect(page.locator('time[datetime="2026-01-03"]')).toHaveText(
+    'Jan 3, 2026'
+  )
+  await expect(page.locator('.composer-note')).toContainText('3 games')
+  await expect(page.locator('.composer-note')).toContainText('Box scores only')
+  await expect(textbox(page)).toBeEditable()
+})
+
+test('missing coverage never blocks chat or claims current data', async ({
+  page,
+}) => {
+  await page.route('**/health/ready', (route) => route.abort())
+  await page.goto('/')
+  await expect(page.locator('.composer-note')).toContainText(
+    'Game coverage unavailable'
+  )
+  await textbox(page).fill('What exactly is a fast break?')
+  await expect(button(page, 'Send message')).toBeEnabled()
+  await expect(page.locator('time')).toHaveCount(0)
+})
+
 test('keyboard composition, first-send focus, and utility menu', async ({
   page,
   request,
@@ -125,7 +151,7 @@ test('keyboard composition, first-send focus, and utility menu', async ({
   await expect(menu).toBeFocused()
 })
 
-test('team opinions stay private until the complete draft passes review', async ({
+test('a draft stays private until every sentence passes the check', async ({
   page,
   request,
 }) => {
@@ -142,18 +168,22 @@ test('team opinions stay private until the complete draft passes review', async 
   ])
   await page.goto('/')
   await send(page, 'Were we contenders?')
-  await expect.poll(async () => (await state(request)).active).toBe(1)
+  await writing(request)
   await expect(page.getByText('The Knicks had a real edge.')).toHaveCount(0)
   await release(request, 'review')
-  await expect(page.getByText('I would not call them contenders yet.')).toBeVisible()
+  await expect(
+    page.getByText('I would not call them contenders yet.')
+  ).toBeVisible()
   await page.reload()
   await expect(page.getByText('Were we contenders?')).toBeVisible()
-  await expect(page.getByText('I would not call them contenders yet.')).toBeVisible()
+  await expect(
+    page.getByText('I would not call them contenders yet.')
+  ).toBeVisible()
   await expect(page.getByText(/real edge|999 points/)).toHaveCount(0)
   expect((await state(request)).requests).toHaveLength(2)
 })
 
-test('actual upstream text appears before completion and refresh does not regenerate', async ({
+test('the finished reply arrives at once and refresh does not regenerate', async ({
   page,
   request,
 }) => {
@@ -175,16 +205,16 @@ test('actual upstream text appears before completion and refresh does not regene
   ])
   await page.goto('/')
   await send(page, 'What exactly is a fast break?')
+  await writing(request)
+  await expect(button(page, 'Stop reply')).toBeVisible()
   await expect(
     page.getByText('The Knicks had a real edge.', { exact: false })
-  ).toBeVisible()
-  expect((await state(request)).gates.completion).toBe(false)
-  await expect(button(page, 'Stop reply')).toBeVisible()
+  ).toHaveCount(0)
   await textbox(page).fill('Keep this draft')
   await expect(textbox(page)).toBeInViewport()
   await release(request, 'completion')
   await expect(
-    page.getByText('The bench mattered too.', { exact: false })
+    page.getByText('The Knicks had a real edge. The bench mattered too.')
   ).toBeVisible()
   await finish(request)
   await page.reload()
@@ -197,7 +227,7 @@ test('actual upstream text appears before completion and refresh does not regene
   expect(archiveRequests).toEqual([])
 })
 
-test('reader can leave the live edge and jump back during real streaming', async ({
+test('a reader who scrolled up stays there when the reply arrives and can jump back', async ({
   page,
   request,
 }) => {
@@ -205,12 +235,11 @@ test('reader can leave the live edge and jump back during real streaming', async
     35
   )
   await plan(request, [
+    { steps: [packet(paragraph), ...done] },
     {
       steps: [
-        packet(paragraph),
         { gate: 'more' },
-        packet('Another fresh sentence arrives now. '),
-        { gate: 'end' },
+        packet(`Another fresh sentence arrives now. ${paragraph}`),
         ...done,
       ],
     },
@@ -218,17 +247,16 @@ test('reader can leave the live edge and jump back during real streaming', async
   await page.setViewportSize({ width: 375, height: 667 })
   await page.goto('/')
   await send(page, 'What is a fast break?')
-  await expect(
-    page.getByText('Knicks basketball is full of interesting choices.', {
-      exact: false,
-    })
-  ).toBeVisible()
   const opening = page.getByText(
     'Knicks basketball is full of interesting choices.',
     { exact: false }
   )
+  await expect(opening).toBeVisible()
+  await finish(request)
+  await send(page, 'Tell me more')
+  await writing(request, 2)
   await opening.hover()
-  await page.mouse.wheel(0, -2000)
+  await page.mouse.wheel(0, -4000)
   await expect(button(page, 'Jump to latest')).toBeVisible()
   await release(request, 'more')
   const latest = page.getByText('Another fresh sentence arrives now.', {
@@ -240,21 +268,18 @@ test('reader can leave the live edge and jump back during real streaming', async
     .poll(() => sentenceInView(latest, 'Another fresh sentence arrives now.'))
     .toBe(false)
   await button(page, 'Jump to latest').click()
-  await expect
-    .poll(() => sentenceInView(latest, 'Another fresh sentence arrives now.'))
-    .toBe(true)
-  await release(request, 'end')
+  await expect(button(page, 'Jump to latest')).toHaveCount(0)
   await finish(request)
 })
 
-test('Stop preserves the prefix, Retry replaces the reply, and refresh keeps one user message', async ({
+test('Stop shows no unfinished text, Retry replaces the reply, and refresh keeps one user message', async ({
   page,
   request,
 }) => {
   await plan(request, [
     {
       steps: [
-        packet('A durable opening sentence. '),
+        packet('An unfinished opening sentence. '),
         { gate: 'stopped' },
         packet('A late sentence.'),
         ...done,
@@ -264,9 +289,7 @@ test('Stop preserves the prefix, Retry replaces the reply, and refresh keeps one
   ])
   await page.goto('/')
   await send(page, 'What is a fast break?')
-  await expect(
-    page.getByText('A durable opening sentence.', { exact: false })
-  ).toBeVisible()
+  await writing(request)
   const cancellation = page.waitForResponse(
     (response) =>
       response.url().endsWith('/chat/cancel') &&
@@ -279,10 +302,10 @@ test('Stop preserves the prefix, Retry replaces the reply, and refresh keeps one
   await release(request, 'stopped')
   await finish(request)
   await page.reload()
+  await expect(page.getByText('Reply stopped.')).toBeVisible()
   await expect(
-    page.getByText('A durable opening sentence.', { exact: false })
-  ).toBeVisible()
-  await expect(page.getByText('A late sentence.')).toHaveCount(0)
+    page.getByText(/unfinished opening sentence|late sentence/)
+  ).toHaveCount(0)
   await page.getByRole('button', { name: /retry/i }).click()
   await expect(page.getByText('A fresh retry sentence.')).toBeVisible()
   await finish(request)
@@ -304,7 +327,7 @@ test('New chat fences late old events and starts an independent conversation', a
   await plan(request, [
     {
       steps: [
-        packet('Old prefix is visible. '),
+        packet('Old text is unfinished. '),
         { gate: 'old' },
         packet('Old late text leaks.'),
         ...done,
@@ -314,9 +337,7 @@ test('New chat fences late old events and starts an independent conversation', a
   ])
   await page.goto('/')
   await send(page, 'What is a fast break?')
-  await expect(
-    page.getByText('Old prefix is visible.', { exact: false })
-  ).toBeVisible()
+  await writing(request)
   await button(page, 'New chat').click()
   await expect(textbox(page)).toBeFocused()
   await expect(page.getByText('What is a fast break?')).toHaveCount(0)
@@ -324,7 +345,7 @@ test('New chat fences late old events and starts an independent conversation', a
   await finish(request)
   await send(page, 'New question')
   await expect(page.getByText('Fresh conversation answer.')).toBeVisible()
-  await expect(page.getByText('Old late text leaks.')).toHaveCount(0)
+  await expect(page.getByText(/Old text|Old late text/)).toHaveCount(0)
   await finish(request)
 })
 
@@ -402,7 +423,7 @@ test('capability and private upstream content never enter rendered text or telem
   }
   expect(posts.join('\n')).not.toContain('KIQ_BROWSER_PRIVATE')
   expect(body).not.toMatch(
-    /Scripted upstream failure|tool_calls|evidence_id|semantic_summary/
+    /Scripted upstream failure|calculation plan|"none"|queries/
   )
 })
 
@@ -492,11 +513,11 @@ test('SDK agent discovers and controls the composer', async ({ page }) => {
     .toBe('Agent draft')
 })
 
-test('private lookup arguments do not appear in chat or telemetry', async ({
+test('the private calculation plan does not appear in chat or telemetry', async ({
   page,
   request,
 }) => {
-  const marker = 'KIQ_PRIVATE_LOOKUP_PAYLOAD'
+  const marker = 'KIQ_PRIVATE_PLAN_PAYLOAD'
   const telemetry: string[] = []
   page.on('request', (req) => {
     if (
@@ -506,57 +527,26 @@ test('private lookup arguments do not appear in chat or telemetry', async ({
       telemetry.push(`${req.url()} ${req.postData() || ''}`)
     }
   })
+  const calculation = {
+    want: marker,
+    queries: [
+      { id: 'a', rows: 'team_games', select: { wins: 'count(won)' } },
+    ],
+  }
   await plan(request, [
     {
-      steps: [
-        {
-          data: {
-            choices: [
-              {
-                index: 0,
-                delta: {
-                  tool_calls: [
-                    {
-                      index: 0,
-                      id: 'private_call',
-                      type: 'function',
-                      function: {
-                        name: 'lookup',
-                        arguments: JSON.stringify({ question: marker }),
-                      },
-                    },
-                  ],
-                },
-                finish_reason: null,
-              },
-            ],
-          },
-        },
-        {
-          data: {
-            choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }],
-          },
-        },
-        {
-          data: {
-            choices: [],
-            usage: {
-              prompt_tokens: 20,
-              completion_tokens: 10,
-              total_tokens: 30,
-            },
-          },
-        },
-        { data: '[DONE]' },
-      ],
+      stage: 'planner',
+      steps: [packet(JSON.stringify(calculation)), ...done],
     },
-    { steps: [packet('The lookup is complete.'), ...done] },
+    { steps: [packet('The Knicks have {a.wins} wins.'), ...done] },
   ])
   await page.goto('/')
   await send(page, 'Tell me about the Knicks')
-  await expect(page.getByText('The lookup is complete.')).toBeVisible()
+  await expect(page.getByText('The Knicks have 3 wins.')).toBeVisible()
   await finish(request)
-  expect((await state(request)).requests).toHaveLength(2)
+  const seen = await state(request)
+  expect(seen.plan_requests).toHaveLength(1)
+  expect(seen.requests).toHaveLength(1)
   expect(await page.locator('body').innerText()).not.toContain(marker)
   expect(telemetry.join('\n')).not.toContain(marker)
 })

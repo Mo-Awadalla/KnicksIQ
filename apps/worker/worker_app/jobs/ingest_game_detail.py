@@ -15,7 +15,6 @@ from app.models.game import Game
 from app.models.game_event import GameEvent
 from app.models.player import Player
 from app.models.scoring_run import ScoringRun
-from app.services.rag import upsert_game_documents
 from basketball_core.parsers.play_by_play import parse_events
 from sqlalchemy import delete, select
 
@@ -90,7 +89,6 @@ async def ingest_game_detail(
             await db.execute(delete(GameEvent).where(GameEvent.game_id == game.id))
 
             events = parse_events(game.id, raw_events)
-            event_rows: list[GameEvent] = []
             unresolved_players = 0
             for ev in events:
                 payload = ev.model_dump(exclude_none=True, exclude={"id"})
@@ -100,9 +98,7 @@ async def ingest_game_detail(
                 elif nba_pid is not None and nba_pid not in player_id_map:
                     payload["player_id"] = None
                     unresolved_players += 1
-                event_row = GameEvent(**payload)
-                db.add(event_row)
-                event_rows.append(event_row)
+                db.add(GameEvent(**payload))
 
             game.data_status = "events_ready" if events else "summary_only"
             game.source_name = raw.get("source_name", source.__class__.__name__)
@@ -110,9 +106,6 @@ async def ingest_game_detail(
             game.source_game_id = raw.get("source_game_id", game.nba_game_id)
             game.source_fetched_at = datetime.now(UTC)
             game.source_payload_hash = raw.get("source_payload_hash")
-            await db.flush()
-            await upsert_game_documents(db, game, event_rows)
-
             await db.commit()
 
             result = {

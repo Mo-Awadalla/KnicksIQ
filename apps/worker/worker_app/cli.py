@@ -6,13 +6,11 @@ import argparse
 import asyncio
 import json
 import sys
-from pathlib import Path
 from typing import Any
 
 from app.models.game import Game
 from app.models.game_event import GameEvent
 from app.models.ingest_run import IngestRun
-from app.services.rag_index import GAME_ORDER_CHOICES, build_rag_artifacts
 from sqlalchemy import func, select
 
 from worker_app.core.config import get_settings
@@ -74,8 +72,6 @@ async def _cache_season(
     include_playoffs: bool,
     *,
     demo_ready: bool = False,
-    rag_out_dir: str = "rag-artifacts",
-    reset_qdrant: bool = False,
 ) -> dict:
     if team != "NYK":
         raise ValueError("Only NYK season caching is supported for the public demo")
@@ -123,7 +119,6 @@ async def _cache_season(
             detail_results.append({"game_id": game_id, "error": str(exc)})
 
     detect_results: list[dict[str, Any]] = []
-    rag_result: dict[str, Any] | None = None
     if demo_ready:
         for game in await _team_games(team, season):
             try:
@@ -138,16 +133,6 @@ async def _cache_season(
                         "error": str(exc),
                     }
                 )
-        try:
-            async with AsyncSessionLocal() as db:
-                rag_result = await build_rag_artifacts(
-                    db,
-                    season=season,
-                    out_dir=Path(rag_out_dir),
-                    reset_qdrant=reset_qdrant,
-                )
-        except Exception as exc:  # noqa: BLE001
-            rag_result = {"error": str(exc)}
 
     async with AsyncSessionLocal() as db:
         games = (
@@ -167,21 +152,11 @@ async def _cache_season(
             "analysis_ready": sum(1 for g in games if g.data_status == "analysis_ready"),
         }
         failed_games = [row for row in [*detail_results, *detect_results] if row.get("error")]
-        rag_selected_games = (
-            int(rag_result.get("selected_game_count", 0)) if isinstance(rag_result, dict) else 0
-        )
-        rag_chunks = (
-            int(rag_result.get("possession_chunk_count", 0)) if isinstance(rag_result, dict) else 0
-        )
         ready = (
             demo_ready
             and len(games) > 0
             and not failed_games
             and status_counts["analysis_ready"] == len(games)
-            and rag_result is not None
-            and "error" not in rag_result
-            and rag_selected_games == len(games)
-            and rag_chunks > 0
         )
         summary = {
             "team": team,
@@ -197,8 +172,6 @@ async def _cache_season(
             "detail_results": detail_results,
             "detect_results": detect_results,
             "failed_games": failed_games,
-            "rag_artifacts_built": bool(rag_result is not None and "error" not in rag_result),
-            "rag_result": rag_result,
         }
         db.add(
             IngestRun(
@@ -224,11 +197,9 @@ def _cache_season_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Build a strict demo cache: backfill missing data, run analysis, "
-            "rebuild RAG artifacts, and fail unless every cached game is ready."
+            "and fail unless every cached game is ready."
         ),
     )
-    parser.add_argument("--rag-out-dir", default="rag-artifacts")
-    parser.add_argument("--reset-qdrant", action="store_true")
     return parser
 
 
@@ -241,8 +212,6 @@ def cache_season_main() -> None:
             args.season,
             args.include_playoffs,
             demo_ready=args.demo_ready,
-            rag_out_dir=args.rag_out_dir,
-            reset_qdrant=args.reset_qdrant,
         )
     )
     print(json.dumps(result, indent=2, default=str))
@@ -260,70 +229,4 @@ def cache_rosters_main() -> None:
     parser.add_argument("--season", default="2025-26")
     args = parser.parse_args()
     result = asyncio.run(_cache_rosters(args.season))
-    print(json.dumps(result, indent=2, default=str))
-
-
-async def _build_rag_index(
-    season: str,
-    out_dir: str,
-    game_limit: int | None,
-    game_order: str,
-    reset_qdrant: bool,
-    data_version: str | None = None,
-) -> dict:
-    async with AsyncSessionLocal() as db:
-        return await build_rag_artifacts(
-            db,
-            season=season,
-            out_dir=Path(out_dir),
-            game_limit=game_limit,
-            game_order=game_order,
-            reset_qdrant=reset_qdrant,
-            data_version=data_version,
-        )
-
-
-def _build_rag_index_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Build derived RAG artifacts from the current cached DB only"
-    )
-    parser.add_argument("--season", default="2025-26")
-    parser.add_argument("--out-dir", default="rag-artifacts")
-    parser.add_argument(
-        "--data-version",
-        help="Validated release version; builds candidate collections without promoting aliases.",
-    )
-    parser.add_argument(
-        "--game-limit",
-        type=int,
-        default=None,
-        help="Limit indexing to N selected games. Omit to index all cached games.",
-    )
-    parser.add_argument(
-        "--game-order",
-        choices=GAME_ORDER_CHOICES,
-        default="date",
-        help="Select games by chronological date order or most recent first.",
-    )
-    parser.add_argument(
-        "--reset-qdrant",
-        action="store_true",
-        help="Recreate the configured possessions collection before upserting.",
-    )
-    return parser
-
-
-def build_rag_index_main() -> None:
-    parser = _build_rag_index_parser()
-    args = parser.parse_args()
-    result = asyncio.run(
-        _build_rag_index(
-            args.season,
-            args.out_dir,
-            args.game_limit,
-            args.game_order,
-            args.reset_qdrant,
-            args.data_version,
-        )
-    )
     print(json.dumps(result, indent=2, default=str))

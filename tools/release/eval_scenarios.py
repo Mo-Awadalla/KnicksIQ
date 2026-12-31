@@ -3,7 +3,7 @@
 Every scenario drives the real ``app.evaluation.cli`` (or the standalone
 ``tools/release/eval_runner.py``) as a subprocess against synthetic label
 artifacts, crafted runtime responses and local fake HTTP endpoints. Nothing
-contacts a provider, Qdrant, Redis, PostgreSQL or a remote host, and nothing
+contacts a provider, Redis, PostgreSQL or a remote host, and nothing
 here is a label approval or a real measurement.
 
 Run: uv run --package knicksiq-api python tools/release/eval_scenarios.py [name ...]
@@ -29,7 +29,7 @@ from eval_scenarios_citations import (
     scenario_calculation_receipt_reuse,
     scenario_calculation_receipts,
     scenario_missing_trace_and_rank,
-    scenario_possession_document_receipts,
+    scenario_possession_citation_rejected,
     scenario_receipt_prefix_is_not_identity,
 )
 from eval_scenarios_collection import (
@@ -110,13 +110,12 @@ from eval_scenarios_provenance import (
     scenario_denominator_not_sample_size,
     scenario_foreign_release_receipt_rejected,
     scenario_invalid_trace_no_behavior_credit,
-    scenario_legacy_trace_does_not_supply_narrative_gold,
     scenario_per_claim_support_required,
     scenario_scoreline_extra_field_fails,
     scenario_source_content_verified,
 )
 from eval_scenarios_review_failures import (
-    scenario_legacy_semantic_behavior_is_not_recall,
+    scenario_legacy_semantic_behavior_measured,
     scenario_omitted_fact_review_is_measured,
     scenario_wrong_disposition_review_is_measured,
 )
@@ -150,7 +149,7 @@ from eval_scenarios_service import (
 
 SCENARIOS: dict[str, Callable[[Path], list[str]]] = {
     "candidate_approval_source_binding": scenario_candidate_approval_source_binding,
-    "legacy_semantic_behavior_is_not_recall": scenario_legacy_semantic_behavior_is_not_recall,
+    "legacy_semantic_behavior_measured": scenario_legacy_semantic_behavior_measured,
     "omitted_fact_review_is_measured": scenario_omitted_fact_review_is_measured,
     "wrong_disposition_review_is_measured": scenario_wrong_disposition_review_is_measured,
     "clean": scenario_clean,
@@ -187,7 +186,7 @@ SCENARIOS: dict[str, Callable[[Path], list[str]]] = {
     "margin_extreme_projection": scenario_margin_extreme_projection,
     "scoreline_and_signed_facts": scenario_scoreline_and_signed_facts,
     "scoreline_scope_projection": scenario_scoreline_scope_projection,
-    "possession_document_receipts": scenario_possession_document_receipts,
+    "possession_citation_rejected": scenario_possession_citation_rejected,
     "malformed_labels_digest": scenario_malformed_labels_digest,
     "unverifiable_labels_digest": scenario_unverifiable_labels_digest,
     "real_dataset": scenario_real_dataset,
@@ -233,7 +232,6 @@ SCENARIOS: dict[str, Callable[[Path], list[str]]] = {
     "per_claim_support_required": scenario_per_claim_support_required,
     "foreign_release_receipt_rejected": scenario_foreign_release_receipt_rejected,
     "invalid_trace_no_behavior_credit": scenario_invalid_trace_no_behavior_credit,
-    "legacy_trace_is_not_narrative_gold": scenario_legacy_trace_does_not_supply_narrative_gold,
     "denominator_not_sample_size": scenario_denominator_not_sample_size,
     "unmapped_references_do_not_verify": scenario_unmapped_references_do_not_verify,
     "additional_claim_other_subject": scenario_additional_claim_other_subject,
