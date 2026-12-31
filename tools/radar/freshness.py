@@ -13,7 +13,9 @@ GITHUB = "https://api.github.com"
 
 
 def _get(url: str) -> dict:
-    request = Request(url, headers={"Cache-Control": "no-cache"})
+    # Cloudflare refuses urllib's default client name with a 403.
+    headers = {"Cache-Control": "no-cache", "User-Agent": "KnicksIQ-Nightly-Check/1.0"}
+    request = Request(url, headers=headers)
     if url.startswith(GITHUB + "/repos/") and (token := os.getenv("GITHUB_TOKEN")):
         request.add_unredirected_header("Authorization", f"Bearer {token}")
     with urlopen(request, timeout=15) as response:
